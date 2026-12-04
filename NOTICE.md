@@ -1,0 +1,9 @@
+# What is under which licence
+
+| What | Licence |
+|---|---|
+| The engines, the application, the command line, the journey rig and the docs in this repository | Business Source License 1.1, see `LICENSE`. Each version becomes GNU General Public License 2.0 or later four years after its first public release. |
+| The brushes, papers, palettes and templates under `library/` | CC0 1.0. Use them in anything you make. |
+| The films the journeys make under `journeys/out/` | CC0 1.0. They are made by the journey rig in the real product; take them, change them, use them. |
+
+A film you make with Pegbar is yours. The licence covers the software, not what you draw with it.
