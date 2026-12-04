@@ -60,21 +60,45 @@ camera centre sliders (`Camera centre across`, `Camera centre down`) that piece 
 
 ### Pass B — sound (after the sound workstream lands)
 
-**Goal:** pieces 10 and 11.
+**Goal:** pieces 10 and 11. The engine and the boundary are done; this is the interface.
+
+The boundary's methods, all on `engine` (the wasm session):
+
+| Method | What it does |
+| --- | --- |
+| `peaks(soundId, buckets)` | the waveform |
+| `startPlayback(sceneId, sampleRate)` | rebuild the chunked playback after an edit or a seek |
+| `playbackChunk(frames)` | `{ sampleRate, channels, data }` or `null` at the scene's end |
+| `mixSceneLevels(sceneId, sampleRate)` | the whole mix with its `peak` and `rms`, for the export meter |
+| `lipSyncWith(sceneId, startFrame, text, framesPerSyllable, wordGap, closeMouth, dialogueCue, replace)` | viseme cues for a line |
+| `startRecording(sceneId, startFrame, sampleRate, channels, maxSeconds)` | opens a take and mints the gesture |
+| `pushRecording(samples)` | one block of interleaved `f32`, returns how many were kept |
+| `finishRecording()` | `{ track, clip }`, the take placed on the scratch track as one undo |
 
 1. A sound panel: tracks (add, rename, gain, pan, mute), clips placed against the exposure sheet,
    and a waveform drawn from the engine's `peaks`.
-2. Playback of the scene's mix in time with the frames, from the engine's chunked mix.
-3. Recording: a record button that captures the microphone into a clip on a scratch track while
-   the film plays. Nothing records without a user gesture, and no automated run may open a
-   microphone.
-4. Import: WAV through the engine; MP3 and OGG decoded in the browser and handed to the engine.
+2. Playback of the scene's mix in time with the frames: `startPlayback` when the film changes or
+   the playhead jumps, then `playbackChunk` on a Web Audio schedule so sound and picture hold
+   together.
+3. Recording: a Record control that captures the microphone while the film plays. The app opens
+   the device with `getUserMedia` inside the Record press handler and calls `startRecording`
+   there — the gesture is minted at the boundary, so nothing else can start a take. Feed the
+   capture blocks to `pushRecording` and end with `finishRecording`. No automated run may open a
+   real microphone: the rig passes `--use-fake-device-for-media-stream` for a piece that exports
+   `mic: true`.
+4. Import: hand the file's bytes to the engine's `importInto` and let it detect the kind. WAV,
+   MP3 and Ogg Vorbis all decode inside the engine now; there is no browser-side decoder to write.
 5. Mouth shapes: the exposure sheet's cue column shows viseme cues (`CueKind::Viseme`), and a
-   "Lip-sync this line" action calls the engine's `lip_sync` for a dialogue cue.
-6. Export with sound: MP4 and WebM carry the mix.
+   "Lip-sync this line" action calls `lipSyncWith` for a dialogue cue.
+6. Export with sound: the export panel's MP4 and WebM carry the mix (the encoders are pass C).
+7. The two session setters this milestone owes: the film title and the active scene, so both are
+   saved with the project.
 
 Test ids to provide: `sound-panel`, `track-add`, `track-remove`, `clip-add`, `record`,
-`sound-import`, `waveform`, `lipsync`.
+`sound-import`, `waveform`, `lipsync`, `film-title`, `active-scene`.
+
+The rig's fixture for piece 10 is `journeys/fixtures/bed.mp3` (sixty seconds, mono MP3), which
+the journey imports through `importInto`.
 
 ### Pass C — video (the boundary is ready)
 
