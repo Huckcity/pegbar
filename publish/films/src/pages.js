@@ -1,11 +1,15 @@
-// Server-rendered pages. No script runs on these pages and every value is escaped.
-// They are phone first: one column, fluid media, nothing wider than the viewport.
+// Server-rendered pages. Every value is escaped. The player page loads one
+// external script for its manage view and CC toggle; everything else here runs
+// with no script at all. Pages are phone first: one column, fluid media,
+// nothing wider than the viewport.
 
+import { PLAYER_SCRIPT_PATH } from "./player-script.js";
 import { formatDuration, htmlEscape } from "./util.js";
 
 export const PAGE_CSP =
-  "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; " +
-  "form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+  "default-src 'none'; img-src 'self'; media-src 'self'; script-src 'self'; " +
+  "connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; " +
+  "base-uri 'none'; frame-ancestors 'none'";
 
 const STYLE = `
   :root { color-scheme: light; }
@@ -30,8 +34,43 @@ const STYLE = `
   .stage video, .stage img { display: block; width: 100%; height: auto; max-height: 78vh; }
   .stage video { background: #000; }
   .stage img { object-fit: contain; }
+  /* Captions in the page's own type on a dark plate, legible over any frame.
+     ::cue is the browser's caption box; the plate keeps it readable on a bright
+     frame and the shadow keeps it readable on a dark one. */
+  video::cue {
+    color: #fffdf8;
+    background-color: rgba(22, 25, 28, 0.86);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 1.05em;
+    font-weight: 600;
+    line-height: 1.35;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+    white-space: pre-line;
+  }
   .meta { color: #5d666e; font-size: 14px; margin: 10px 0 0; }
   .meta a { color: #9b3a2b; }
+  /* A CC button is revealed by the player script only when a caption track is
+     there, so a no-script viewer never gets a dead control. */
+  button.cc-toggle { margin: 0 0 0 4px; padding: 1px 7px; border: 1px solid #b9b2a3;
+    border-radius: 4px; background: #fffdf8; color: #1c2126; font: inherit;
+    font-size: 12px; font-weight: 700; letter-spacing: 0.04em; line-height: 1.5;
+    cursor: pointer; vertical-align: 1px; }
+  button.cc-toggle[aria-pressed="true"] { background: #1c2126; border-color: #1c2126;
+    color: #fff; }
+  button.cc-toggle:hover { background: #e7e2d6; }
+  button.cc-toggle[aria-pressed="true"]:hover { background: #333b42; }
+  [hidden] { display: none !important; }
+  .manage { background: #fff7ea; border: 1px solid #d8b48a; border-radius: 10px;
+    margin: 18px 0 22px; padding: 14px 16px; }
+  .manage h2 { margin: 0 0 4px; }
+  .manage p { color: #5d666e; font-size: 14px; margin: 0 0 10px; }
+  .manage button { margin-top: 0; background: #9b3a2b; }
+  .manage button:hover { background: #b44533; }
+  .manage button[disabled] { opacity: 0.65; cursor: progress; }
+  .manage-status { min-height: 1.5em; margin: 10px 0 0; color: #1c2126; font-size: 14px; }
+  .gone { margin-top: 28px; }
+  .gone h1 { margin-top: 0; }
+  .gone p { color: #5d666e; }
   .report { margin-top: 36px; border-top: 1px solid #d8d3c7; padding-top: 16px; }
   .report p { color: #5d666e; font-size: 14px; }
   label { display: block; font-weight: 600; margin: 6px 0 4px; }
@@ -62,7 +101,7 @@ const STYLE = `
   footer a { color: #5d666e; }
 `;
 
-function page(title, body) {
+function page(title, body, { script = false } = {}) {
   return `<!doctype html>
 <html lang="en-GB">
 <head>
@@ -72,7 +111,7 @@ function page(title, body) {
 <meta name="theme-color" content="#f3f1ea">
 <title>${htmlEscape(title)} · Pegbar</title>
 <style>${STYLE}</style>
-</head>
+${script ? `<script src="${PLAYER_SCRIPT_PATH}" defer></script>\n` : ""}</head>
 <body>
 <main>
 ${body}
@@ -98,10 +137,11 @@ function runningTime(film) {
 export function playerPage(film) {
   const mediaSrc = `/media/${film.filmKey}`;
   const poster = film.posterKey ? `/media/${film.posterKey}` : "";
+  const isVideo = String(film.mime).startsWith("video/");
   const captions = film.captionsKey
-    ? `<track kind="captions" src="/media/${film.captionsKey}" srclang="en" label="Captions" default>`
+    ? `<track kind="captions" src="/media/${htmlEscape(film.captionsKey)}" srclang="en" label="Captions" default>`
     : "";
-  const stage = String(film.mime).startsWith("video/")
+  const stage = isVideo
     ? `<video controls playsinline preload="metadata"${poster ? ` poster="${htmlEscape(poster)}"` : ""}>
 <source src="${htmlEscape(mediaSrc)}" type="${htmlEscape(film.mime)}">
 ${captions}
@@ -116,18 +156,34 @@ ${captions}
   // A timed caption track needs a video element; an image film links the
   // WebVTT file instead, so the captions are still one click away.
   const captionsLink =
-    film.captionsKey && !String(film.mime).startsWith("video/")
-      ? ` · <a href="/media/${film.captionsKey}">Captions (WebVTT)</a>`
+    film.captionsKey && !isVideo
+      ? ` · <a href="/media/${htmlEscape(film.captionsKey)}">Captions (WebVTT)</a>`
+      : "";
+
+  // Revealed by the player script only when the video has a caption track, so
+  // no-script viewers are left with the browser's own controls rather than a
+  // button that cannot work.
+  const captionsToggle =
+    isVideo && film.captionsKey
+      ? ` <button type="button" class="cc-toggle" id="cc-toggle" aria-pressed="true" aria-label="Captions" title="Captions are on" hidden>CC</button>`
       : "";
 
   return page(
     film.title,
     `${masthead()}
-<article>
+<article class="film" data-film-id="${htmlEscape(film.id)}">
+<section class="manage" id="manage" data-testid="manage-section" aria-labelledby="manage-heading" hidden>
+<h2 id="manage-heading">Manage this film</h2>
+<p>This link carries the film's manage key. The key stays in your browser until you press the button, then it goes only with the unpublish request.</p>
+<button type="button" id="manage-unpublish" data-testid="manage-unpublish">Unpublish this film</button>
+</section>
+<p class="manage-status" id="manage-status" data-testid="manage-result" role="status" hidden></p>
+<div id="film-view">
 <h1>${htmlEscape(film.title)}</h1>
 <p class="byline">by ${htmlEscape(film.author || "Anonymous")}</p>
 <div class="stage">${stage}</div>
-<p class="meta">${htmlEscape(runningTime(film))}${captionsLink} · <a href="#report">Report this film</a></p>
+<p class="meta">${htmlEscape(runningTime(film))}${captionsLink}${captionsToggle} · <a href="#report">Report this film</a></p>
+</div>
 <section class="report" id="report">
 <h2>Report this film</h2>
 <p>Tell us what is wrong with it. Reports go to the person who runs Pegbar.</p>
@@ -137,7 +193,12 @@ ${captions}
 <button type="submit">Send report</button>
 </form>
 </section>
+<section class="gone" id="unpublished" hidden>
+<h1 id="unpublished-heading" tabindex="-1">This film is no longer published</h1>
+<p>The share link has stopped working and the gallery no longer lists it.</p>
+</section>
 </article>`,
+    { script: true },
   );
 }
 
