@@ -170,6 +170,17 @@ export class Harness {
     await this.page.keyboard.press(key);
   }
 
+  /**
+   * Move a range slider to about `fraction` of its travel by clicking the track, the way a
+   * person does. The control is found by its accessible label, which is how the camera lane
+   * names its sliders.
+   */
+  async setSliderByLabel(label, fraction) {
+    const box = await this.page.getByLabel(label).boundingBox();
+    if (!box) throw new Error(`no slider labelled ${label}`);
+    await this.page.mouse.click(box.x + box.width * fraction, box.y + box.height / 2);
+  }
+
   /** Go to a frame and wait until the light table has painted it. */
   async gotoFrame(frame) {
     await this.page.getByTestId(`sheet-${frame}`).click();
