@@ -8,9 +8,6 @@ export default defineConfig({
   // emitted path is relative.
   base: "./",
   plugins: [react()],
-  // Relative asset paths, so the built studio works at a domain root and under a prefix such as
-  // /app/, where the product site mounts it.
-  base: "./",
   build: {
     target: "es2022",
     outDir: "dist",
