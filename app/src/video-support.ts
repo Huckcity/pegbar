@@ -2,9 +2,10 @@
  * What this browser can encode as video.
  *
  * WebCodecs is the only encoder the page has, and the two muxers take specific codecs: MP4 is
- * H.264 with AAC, WebM is VP9 with Opus and an optional alpha plane. Playwright's bundled
- * Chromium has no AAC encoder, and neither does Chrome on Linux, so MP4 is offered only when
- * both encoders answer yes; otherwise the export panel leaves it out and says why.
+ * H.264 with AAC or Opus, WebM is VP9 with Opus and an optional alpha plane. Playwright's
+ * bundled Chromium has no AAC encoder, and neither does Chrome on Linux, so an MP4 with sound
+ * carries Opus there; MP4 is left out only when the browser has no H.264 encoder, or no audio
+ * encoder at all for a film that has sound.
  *
  * `probeVideoSupport` runs on the main thread for the format list. The worker probes again with
  * the same rules before it starts, because a worker and the page can differ in what they expose.
@@ -134,8 +135,8 @@ export function videoSupportReason(
 /**
  * Ask the browser what it can encode for a film of this size and sound.
  *
- * `hasSound` matters because a silent MP4 needs only H.264; a film with sound also needs AAC.
- * The size matters because a codec level that cannot hold 1080p must not be offered there.
+ * `hasSound` matters because a silent MP4 needs only H.264; a film with sound also needs AAC or
+ * Opus. The size matters because a codec level that cannot hold 1080p must not be offered there.
  */
 export async function probeVideoSupport(
   width: number,

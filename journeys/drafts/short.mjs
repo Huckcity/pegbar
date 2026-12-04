@@ -100,8 +100,9 @@ export default {
     const expected = key ? [1920, 1080] : [960, 540];
 
     await h.page.getByTestId("export-format").selectOption("mp4");
-    await h.page.getByTestId("export-size").selectOption(key ? "1" : "0.5");
     if (!key) {
+      // The free tier refuses the field size, and says exactly why; the proof then runs at half.
+      await h.page.getByTestId("export-size").selectOption("1");
       await h.press("export");
       await h.page.waitForFunction(
         () => /Free exports are limited to 720 pixels high/.test(document.body.textContent ?? ""),
@@ -110,6 +111,7 @@ export default {
       );
       h.note("the free tier refused the field-size export, as it should");
     }
+    await h.page.getByTestId("export-size").selectOption(key ? "1" : "0.5");
     // A thousand frames at 1080p takes a while to encode.
     const path = await h.download(() => h.press("export"), "short.mp4", 900_000);
     const info = readMp4(await readFile(path));
