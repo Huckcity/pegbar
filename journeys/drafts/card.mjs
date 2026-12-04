@@ -1,0 +1,117 @@
+/**
+ * Piece 18: a birthday card made from a template and published as a link that plays on a phone.
+ *
+ * The template brings the card's timing and its fold; the candle is drawn here, the film is
+ * published, and the share link is opened in a phone-sized browser where it has to play.
+ *
+ * Draft against the frozen test ids in docs/WAVE3.md; it moves into journeys/pieces when the
+ * wave lands.
+ */
+
+import { check } from "../lib/harness.mjs";
+
+export default {
+  name: "card",
+  piece: 18,
+  browser: "chrome",
+
+  async run(h) {
+    await h.page.context().addInitScript(() => localStorage.setItem("pegbar.firstRunDone", "1"));
+    await h.open();
+
+    await h.press("templates");
+    await h.press("template-birthday-card");
+    await h.press("template-open");
+    const film = await h.film();
+    const scene = film.scenes[0];
+    check(scene.length >= 120, `the card template is ${scene.length} frames`);
+
+    const plane = scene.planes.find((candidate) => candidate.kind !== "reference") ?? scene.planes[0];
+    const first = plane.exposures.find((exposure) => exposure.drawing !== null);
+    check(first, "the card has a drawing to draw on");
+    await h.gotoFrame(first.start);
+    await h.press("tool-pencil");
+    await h.setSlider("brush-size", 14);
+    await h.page.getByTestId("colour").fill("#b3261e");
+    // A candle and its flame.
+    await h.stroke(
+      [
+        [960, 640],
+        [960, 430],
+      ],
+      { steps: 3 },
+    );
+    await h.stroke(
+      [
+        [930, 410],
+        [960, 350],
+        [990, 410],
+      ],
+      { steps: 3 },
+    );
+    await h.shot("02-card");
+
+    // Publish it.
+    await h.press("publish");
+    await h.page.getByTestId("publish-format").selectOption("mp4");
+    await h.page.getByTestId("publish-listed").uncheck();
+    await h.press("publish-submit");
+    await h.page.waitForFunction(
+      () => (document.querySelector('[data-testid="publish-url"]')?.value ?? "") !== "",
+      null,
+      { timeout: 240_000 },
+    );
+    const url = await h.page.getByTestId("publish-url").inputValue();
+    const manage = await h.page.getByTestId("publish-manage-url").inputValue();
+    check(url.startsWith("http"), `the share link is a url (${url})`);
+    check(manage.includes("#manage="), "the manage link carries its key in the fragment");
+
+    // It plays on a phone.
+    const phone = await h.page.context().browser().newContext({
+      viewport: { width: 380, height: 800 },
+      deviceScaleFactor: 2,
+    });
+    const small = await phone.newPage();
+    const errors = [];
+    small.on("pageerror", (error) => errors.push(String(error)));
+    await small.goto(url, { waitUntil: "load" });
+    const played = await small.evaluate(async () => {
+      const video = document.querySelector("video");
+      if (!video) return { video: false, overflow: document.documentElement.scrollWidth - window.innerWidth };
+      video.muted = true;
+      await video.play();
+      await new Promise((done) => setTimeout(done, 1500));
+      return {
+        video: true,
+        time: video.currentTime,
+        width: video.videoWidth,
+        height: video.videoHeight,
+        readyState: video.readyState,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    check(played.video, "the player page has a video element");
+    check(played.time > 0.2, `the film plays (${Number(played.time).toFixed(2)} s in)`);
+    check(played.width > 0, `the film has picture (${played.width} by ${played.height})`);
+    check(played.overflow <= 0, `no horizontal overflow on a phone (${played.overflow} px)`);
+    check(errors.length === 0, `the player page raised no errors (${errors.join("; ")})`);
+    await small.screenshot({ path: `${h.outDir}/03-phone-player.png` });
+    await phone.close();
+
+    // The manage link unpublishes it.
+    await h.press("publish-unpublish");
+    await h.waitFor(async () => (await fetch(url)).status === 404, {
+      timeout: 60_000,
+      message: "the share link still answers after unpublishing",
+    });
+
+    return {
+      state: "good",
+      notes: [
+        `a ${scene.length}-frame card from the template, published as ${url}`,
+        `it played on a 380 px phone: ${played.width} by ${played.height}, ${Number(played.time).toFixed(2)} s in, no overflow`,
+        "the manage link unpublished it and the share link answered 404",
+      ],
+    };
+  },
+};

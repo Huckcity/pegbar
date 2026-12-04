@@ -11,7 +11,9 @@ const WWW = `www.${APEX}`;
 // Worker replaces the header for the studio's paths, so exactly one policy applies there.
 const STUDIO_CSP =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
-  "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; font-src 'self'; " +
+  "img-src 'self' data: blob:; media-src 'self' blob:; " +
+  "connect-src 'self' blob: https://pegbar-films.adam-p-gibbons.workers.dev; " +
+  "worker-src 'self' blob:; font-src 'self'; " +
   "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 export default {

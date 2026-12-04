@@ -241,6 +241,12 @@ test("the studio's own paths allow blob media and the microphone, and the site d
   // studio's paths or those two features are dead on the deployed site and alive everywhere else.
   const studio = await worker.fetch(new Request('https://pegbar.app/app/'), env);
   assert.match(studio.headers.get('content-security-policy'), /media-src 'self' blob:/);
+  // The studio publishes to the films Worker, which is another origin: without this the upload
+  // is refused by the browser before it leaves the page.
+  assert.match(
+    studio.headers.get('content-security-policy'),
+    /connect-src[^;]*https:\/\/pegbar-films\.adam-p-gibbons\.workers\.dev/,
+  );
   assert.equal(studio.headers.get('permissions-policy'), 'camera=(), microphone=(self), geolocation=()');
 
   const site = await worker.fetch(new Request('https://pegbar.app/'), env);

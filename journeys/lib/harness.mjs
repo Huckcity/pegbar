@@ -51,6 +51,16 @@ export class Harness {
     this.log.push(text);
   }
 
+  /** Poll `test` until it holds, or fail with `message`. */
+  async waitFor(test, { timeout = 60_000, interval = 250, message = "timed out" } = {}) {
+    const deadline = Date.now() + timeout;
+    for (;;) {
+      if (await test()) return;
+      if (Date.now() > deadline) throw new Error(message);
+      await this.page.waitForTimeout(interval);
+    }
+  }
+
   /** Save a screenshot of the page. */
   async shot(name, options = {}) {
     await mkdir(this.outDir, { recursive: true });
