@@ -1,6 +1,7 @@
 // The pages for the jobs people search for. Every step names a control that is in the studio and
 // every figure is real output: an export or a studio screenshot from the showcase journeys
-// (docs/SHOWCASE.md), copied into static/made/. Nothing here is a mock-up.
+// (docs/SHOWCASE.md), in static/made/. tools/shots.mjs retakes the studio screenshots from the
+// built studio. Nothing here is a mock-up.
 import { PRODUCT, MAKES, TEMPLATES } from './config.mjs';
 import { esc } from './layout.mjs';
 
@@ -37,9 +38,9 @@ function onTable({ pictures, caption, clear = false, eager = false }) {
  * and the line under it, because a 1440-pixel window shrunk to a phone is a grey smudge.
  */
 // A narrow screen gets the paper cut out of the screenshot, so a caption that points at the
-// exposure sheet or the export bar has a second wording for that crop. styles.css shows one of
+// exposure sheet or the Export menu has a second wording for that crop. styles.css shows one of
 // the two at the same 760px line the picture switches on.
-function shot({ name, alt, caption, narrow, paper = [824, 502], eager = false }) {
+function shot({ name, alt, caption, narrow, paper = [796, 483], eager = false }) {
   const words = narrow
     ? `<span class="shot__full">${caption}</span><span class="shot__paper">${narrow}</span>`
     : caption;
@@ -104,13 +105,13 @@ function plans({ free, pro }) {
       <div>
         <h3>Free</h3>
         <p class="tier__price">${PRODUCT.prices.free} <span>to start</span></p>
-        <p>The browser studio, with no account and no time limit. Exports stop at 720 pixels high, which on the standard 1920 by 1080 field means Half (960 by 540) or Quarter (480 by 270), and they carry a small “Made with Pegbar” mark in the corner.</p>
+        <p>The whole studio, with no account and no time limit. Exports are up to 720 pixels high, which on the standard 1920 by 1080 field means Two-thirds (1280 by 720), Half (960 by 540) or Quarter (480 by 270), and they carry a small “Made with Pegbar” mark in the corner.</p>
         <p>${free}</p>
       </div>
       <div>
         <h3>Pro</h3>
         <p class="tier__price">${PRODUCT.prices.pro} <span>once</span></p>
-        <p>One payment. The mark comes off, and exports go up to Field size (1920 by 1080) and Double (3840 by 2160). The licence key arrives by email after checkout and goes into the Licence panel in the studio.</p>
+        <p>One payment. The mark comes off, and exports go up to 2160 pixels high: Field size (1920 by 1080) and Double (3840 by 2160). The licence key arrives by email after checkout and goes into the Licence panel in the studio’s Film tab.</p>
         <p>${pro}</p>
         <p><a class="link-arrow" href="${PRODUCT.proLink}">Buy Pro, ${PRODUCT.prices.pro} once</a></p>
       </div>
@@ -190,7 +191,7 @@ function spriteSheets() {
         ${spec([
           ['The sheet', 'One PNG. The grid is as close to square as the count allows: 6 drawings make 3 by 2, 8 make 3 by 3 with one cell empty, and 12 make 4 by 3.'],
           ['A cell', 'One for each drawing while the camera is still. A drawing held for several frames gets one cell, and the atlas says how many frames it is held for. A scene with camera moves gets a cell for every frame.'],
-          ['Cell size', 'The whole field at the export size: Quarter is 480 by 270, Half is 960 by 540 and Field size is 1920 by 1080. Cells sit edge to edge with no padding.'],
+          ['Cell size', 'The whole field at the export size: Quarter is 480 by 270, Half is 960 by 540, Two-thirds is 1280 by 720 and Field size is 1920 by 1080. Cells sit edge to edge with no padding.'],
           ['Background', 'Tick Transparent background and everything you have not drawn on is clear. Leave it unticked and the cells are white.'],
           ['The atlas', 'JSON: x, y, w and h for each cell, the first film frame it shows and the number of frames it lasts.'],
         ])}`,
@@ -203,15 +204,15 @@ function spriteSheets() {
           ['Draw the first pose', `The pencil is in hand, and ${k('P')} picks it up again after another tool. Draw the pose on the paper. ${k('E')} is the eraser and ${k('F')} is Fill, which drops flat colour into a closed shape.`],
           ['Draw the next pose', `On the walk cycle sheet, ${k('.')} steps to the next drawing. On a blank film, ${k('N')} adds a new sheet and ${k('D')} duplicates the drawing you are on. The light table shows the poses either side through the paper in two tints, and ${k('L')} turns it on and off.`],
           ['Set the timing', `${k('H')} holds a drawing for one more frame, and the Add frames box on the exposure sheet takes any number. ${k('Space')} plays the cycle in a loop. The frame rate is beside the film strip: 12, 24, 25 or 30 frames a second.`],
-          ['Take the guides off', 'On the walk cycle sheet the ground line and the construction figure are a plane of their own, called Ground, and they would be drawn into every cell. Click the Ground column at the top of the exposure sheet, then choose Remove plane.'],
-          ['Export the sheet', 'In the bar at the top choose Sprite sheet in the Format list and pick an Export size. Tick Transparent background if the game draws its own. Press Export and the PNG downloads.'],
-          ['Download the atlas', 'Press Atlas JSON, beside Export. It downloads the atlas for the sheet you have just exported.'],
+          ['Take the guides off', 'On the walk cycle sheet the ground line and the construction figure are a plane of their own, called Ground, and they would be drawn into every cell. Click the Ground column at the top of the exposure sheet, open Planes under the sheet and choose Remove plane.'],
+          ['Export the sheet', 'Press Export at the top right to open the menu. Choose Sprite sheet in the Format list and pick an Export size. Tick Transparent background if the game draws its own. Press the Export button in the menu and the PNG downloads.'],
+          ['Download the atlas', 'Open the Export menu again and press Atlas JSON, beside the Export button. It downloads the atlas for the sheet you have just exported.'],
         ]),
       ),
       shot({
         name: 'studio-run',
-        alt: 'The Pegbar studio with a stick-figure run pose on the paper, the exposure sheet on the right and the film strip along the bottom.',
-        caption: 'The run cycle in the studio. The exposure sheet on the right lists the drawings A1, A2 and A3, each held for two frames, and the export bar at the top is set to Quarter, 480 by 270.',
+        alt: 'The Pegbar studio with a stick-figure run pose on the paper, the Export menu open at the top right and the film strip along the bottom.',
+        caption: 'The run cycle in the studio, with the Export menu open on Sprite sheet at Quarter, 480 by 270. The film strip along the bottom shows the six drawings, A1 to A6, each held for two frames.',
         narrow: 'The first pose of the run cycle on the paper in the studio. The line under the paper reads frame 1 of 12, drawing A1.',
       }),
       section(
@@ -223,7 +224,7 @@ function spriteSheets() {
         <p>The <code>image</code> field always reads <code>sheet.png</code>. The PNG itself downloads under the film’s title, so rename the file or change that field to match.</p>`,
       ),
       plans({
-        free: 'A sprite sheet exports with cells up to 720 pixels high, and every cell carries the mark. That is enough to try the art in your game.',
+        free: 'A sprite sheet exports with cells up to 1280 by 720, and every cell carries the mark. That is enough to try the art in your game.',
         pro: 'Cells go up to 1920 by 1080 or 3840 by 2160, and no cell has a mark.',
       }),
       limits([
@@ -267,7 +268,7 @@ function gif() {
         ${spec([
           ['Loop', 'For ever. The last frame runs straight into the first.'],
           ['Timing', 'The film’s frame rate: 12, 24, 25 or 30 frames a second. A GIF counts time in hundredths of a second, so at 24 frames a second most frames last 4 hundredths and every sixth lasts 5, and a second of film is a second of GIF.'],
-          ['Size', 'Quarter is 480 by 270, Half is 960 by 540 and Field size is 1920 by 1080.'],
+          ['Size', 'Quarter is 480 by 270, Half is 960 by 540, Two-thirds is 1280 by 720 and Field size is 1920 by 1080.'],
           ['Colour', 'Up to 256 colours in each frame, chosen frame by frame.'],
           ['Transparency', 'Tick Transparent background. A GIF pixel is either clear or solid, so a soft edge becomes a hard one.'],
           ['Other formats', 'APNG and animated WebP are in the same Format list for when 256 colours are too few. MP4 and WebM are there for video.'],
@@ -278,10 +279,10 @@ function gif() {
         'Make a GIF in Pegbar',
         steps([
           ['Open the studio', 'Pegbar opens with one sheet of paper on the light table and the pencil in hand. The field is 1920 by 1080 pixels at 24 frames a second.'],
-          ['Draw the first frame', `Draw on the paper with a mouse or a pen. Size sets the pencil’s width and the palette sets its colour. ${k('E')} is the eraser. ${k('F')} is Fill, which closes small gaps in an outline before it pours the colour in.`],
+          ['Draw the first frame', `Draw on the paper with a mouse or a pen. In the Draw tab on the left, Size sets the pencil’s width and the Palette sets its colour. ${k('E')} is the eraser. ${k('F')} is Fill, which closes small gaps in an outline before it pours the colour in.`],
           ['Add the next frames', `${k('N')} adds a new sheet. ${k('D')} duplicates the drawing you are on, which is the quick way to change one detail, like the blink in the sticker above. The light table shows the sheets either side through the paper.`],
           ['Set the timing', `${k('H')} holds a drawing for one more frame, and the Add frames box on the exposure sheet takes any number: the sticker’s open eyes are held for 30 frames and its blink for 6. ${k('Space')} plays the loop.`],
-          ['Export the GIF', 'In the bar at the top the Format list already reads GIF. Choose an Export size, tick Transparent background for a sticker, and press Export. The file downloads under the film’s title.'],
+          ['Export the GIF', 'Press Export at the top right to open the menu. The Format list already reads GIF. Choose an Export size, tick Transparent background for a sticker, and press the Export button. The file downloads under the film’s title.'],
         ]),
       ),
       shot({
@@ -295,7 +296,7 @@ function gif() {
         caption: 'A bouncing ball on twos, exported from Pegbar at 960 by 540: twelve drawings, 24 frames, one second.',
       }),
       plans({
-        free: 'A GIF exports at Half or Quarter with the mark in the bottom right corner, as in both GIFs on this page.',
+        free: 'A GIF exports at up to 1280 by 720 with the mark in the bottom right corner. Both GIFs on this page were exported on the free tier and carry it.',
         pro: 'GIFs export at Field size and Double, with no mark.',
       }),
       limits([
@@ -357,7 +358,7 @@ function frameByFrame() {
           ['Flip it', `${k('←')} and ${k('→')} step one frame at a time, which is flipping the stack. ${k('Space')} plays the scene in a loop.`],
           ['Change the timing', `Every drawing is held for two frames to start with. ${k('H')} holds the current drawing one frame longer, and Delete frame on the exposure sheet takes a frame away.`],
           ['Clean up and colour', `${k('2')} moves the pencil to the ink channel for a clean line over the rough, and ${k('3')} to the paint channel for colour underneath. The rough stays on the pencil channel.`],
-          ['Export and save', 'Choose a Format and an Export size in the bar at the top and press Export. Save .pegbar keeps the project, with its drawings and its timing, as a file you can open again.'],
+          ['Export and save', 'Press Export at the top right, choose a Format and an Export size in the menu, and press the Export button. Save .pegbar, in the Film tab, keeps the project, with its drawings and its timing, as a file you can open again.'],
         ]),
       ),
       shot({
@@ -369,19 +370,18 @@ function frameByFrame() {
       section(
         'app',
         'A drawing animation app with nothing to install',
-        `<p>Pegbar is a web page. It opens in Chrome or Chromium, and you draw with a mouse or a pen tablet. The film is written to the browser after every step, and Save .pegbar downloads it as a project file.</p>
+        `<p>Pegbar is a web page. It opens in Chrome or Chromium, and you draw with a mouse or a pen tablet. The film is written to the browser after every step, and Save .pegbar in the Film tab downloads it as a project file.</p>
         <p>A scene can have more than one plane and a camera over them. In the film below, a figure of 24 poses walks in front of a background that was drawn once and held, while the camera pans across the paper.</p>`,
       ),
       shot({
         name: 'studio-cutout',
-        paper: [824, 432],
-        alt: 'The Pegbar studio playing a scene with a stick figure in front of hills and a sun, with camera controls under the paper.',
-        caption: 'Two planes and a camera. The exposure sheet has a column for each plane, and the camera lane under the paper has a key at each end of the pan, at 140 per cent zoom.',
-        narrow: 'The scene on the paper in the studio, seen through the camera at frame 24 of 96: a figure in front of a painted background.',
+        alt: 'The Pegbar studio with a stick figure in front of hills and a sun on the paper, and the camera lane open under it.',
+        caption: 'Two planes and a camera. The exposure sheet has a column for each plane, and the camera lane under the paper is open, with a key at each end of the pan and the zoom at 140 per cent.',
+        narrow: 'The scene on the paper in the studio, seen through the camera at frame 24 of 96: a figure in front of a painted background, with the poses either side showing through.',
       }),
       plans({
-        free: 'Drawing, the light table, the exposure sheet, planes, the camera and sound are all in the free studio.',
-        pro: 'Films export at full field size and at 4K, with no mark.',
+        free: 'Drawing, the light table, the exposure sheet, planes, the camera, sound and every export format are all in the free studio.',
+        pro: 'Films export at Field size and Double, with no mark.',
       }),
       limits([
         'Pegbar does not draw the frames between two poses. There are no tweens, vector shapes or bone rigs, and every frame on screen is a drawing.',
@@ -411,8 +411,8 @@ function rotoscoping() {
       second: { href: '#steps', label: 'See the steps' },
       figure: onTable({
         eager: true,
-        pictures: { src: 'roto-reference.webp', w: 796, h: 448, alt: 'A frame of a test video on the Pegbar light table: a yellow block figure on a dark ground, labelled as reference guides that do not export.' },
-        caption: 'The first frame of a 24-frame test clip on the light table in Pegbar. The label in the corner says it is a reference guide and does not export.',
+        pictures: { src: 'roto-reference.webp', w: 796, h: 449, alt: 'A frame of a test video on the Pegbar light table: a yellow block figure on a dark ground, labelled as reference guides that do not export, under a note that the sheet is blank.' },
+        caption: 'The first frame of a 24-frame test clip on the light table in Pegbar. The label in the corner says it is a reference guide and does not export, and the note across the middle says the sheet in front of it is still blank.',
       }),
     }) +
     body(
@@ -433,12 +433,12 @@ function rotoscoping() {
         'Trace a clip in Pegbar',
         steps([
           ['Open the studio', 'Start with a blank film: one empty sheet at 24 frames a second.'],
-          ['Import the video', 'In the Film panel on the left choose Import video and pick the clip. The status line counts the frames while it reads them, then says how many landed on the reference plane. The scene becomes as long as the clip.'],
+          ['Import the video', 'Open the Film tab on the left, choose Import video and pick the clip. The status line counts the frames while it reads them, then says how many landed on the reference plane. The scene becomes as long as the clip.'],
           ['Trace the first frame', `The pencil is still on your own plane, so draw straight over the picture. The pencil starts near black, so on dark footage pick a lighter colour from the palette. ${k('E')} is the eraser.`],
           ['Step and trace', `${k('→')} moves to the next frame. Draw again and Pegbar starts a new drawing on that frame. Trace every frame for full motion.`],
           ['Or work on twos', `Trace a frame and press ${k('H')} to hold the drawing over the next one. Then press ${k('→')} twice and trace again. That is half the drawings, with the stepped look of film drawn on twos.`],
           ['Play it', `${k('Space')} plays the scene, with the clip under your lines.`],
-          ['Export the drawing', 'Choose a Format and an Export size in the bar at the top and press Export. The film holds your lines and nothing of the clip. To lay the trace back over the footage in a video editor, tick Transparent background and choose WebM or PNG sequence.'],
+          ['Export the drawing', 'Press Export at the top right, choose a Format and an Export size in the menu, and press the Export button. The film holds your lines and nothing of the clip. To lay the trace back over the footage in a video editor, tick Transparent background and choose WebM or PNG sequence.'],
         ]),
       ),
       shot({
@@ -453,7 +453,7 @@ function rotoscoping() {
       }),
       plans({
         free: 'Importing a clip and tracing it are in the free studio. The export follows the same limit as any other film.',
-        pro: 'The trace exports at full field size and at 4K, with no mark.',
+        pro: 'The trace exports at Field size and Double, with no mark.',
       }),
       limits([
         'The tracing is done by hand. Pegbar does not find edges, follow a shape or cut a matte for you.',
@@ -477,7 +477,7 @@ function storyboard() {
   const panel = (n, label) => ({
     src: `panel-${n}.webp`,
     w: 796,
-    h: 448,
+    h: 449,
     label,
     alt: `Storyboard panel ${Number(n)}: a rough pencil drawing of a sun, a horizon and a building.`,
   });
@@ -506,8 +506,8 @@ function storyboard() {
           ['Length', 'A hold, counted in frames. A panel held for 24 frames lasts one second at 24 frames a second.'],
           ['Shots', 'Scenes. The + Scene button adds one with its own length and planes, and each scene has a name you can change.'],
           ['Dialogue and notes', 'Cues in the Cue column of the exposure sheet, placed at the playhead: Dialogue, Sound, Music or Note.'],
-          ['Captions', 'Dialogue cues show as captions over the paper when Captions is ticked, and download as a WebVTT file.'],
-          ['Sound', 'Import a WAV, MP3 or OGG file onto a track, or press Record for a scratch take from the microphone.'],
+          ['Captions', 'Dialogue cues show as captions over the paper when Captions, under the paper, is ticked, and download as a WebVTT file from the Export menu.'],
+          ['Sound', 'In the Sound tab, import a WAV, MP3 or OGG file onto a track, or press Record for a scratch take from the microphone.'],
           ['Camera', 'Key a push-in or a pan across a panel: zoom, turn and centre on any frame.'],
           ['Output', 'MP4 or WebM with the sound mix, a silent GIF, or a published link that plays on a phone.'],
         ])}`,
@@ -517,12 +517,12 @@ function storyboard() {
         'From first panel to animatic',
         steps([
           ['Open the studio', `The two-minute explainer opens with eight blank panels on six-second holds, a layout guide that does not export and ten dialogue cues already on the sheet. <a href="${app()}">A blank studio</a> opens with one sheet.`],
-          ['Draw the first panel', 'Draw with the pencil. The library on the left has a Storyboard palette: card white, graphite, blue pencil, red marker and three greys.'],
+          ['Draw the first panel', 'Draw with the pencil. The Library tab on the left has a Storyboard palette: card white, graphite, blue pencil, red marker and three greys.'],
           ['Give it its length', 'On a blank film a new drawing lasts one frame. Type 23 in the Add frames box on the exposure sheet and press Add 23 frames, and the panel lasts 24 frames, which is one second.'],
           ['Draw the next panel', `${k('N')} adds a new sheet after the panel you are on. Draw it and set its length the same way. The scene’s running time is shown beside the film strip.`],
           ['Play the board', `${k('Space')} plays it. Panels cut on their holds, so a panel that runs long is fixed with Delete frame and one that runs short with Add frames.`],
-          ['Add sound and dialogue', 'Import sound puts a music bed or a voice track under the panels, and Record takes a scratch voice from the microphone. For a line of dialogue, put the playhead on its frame, choose Dialogue, type the line and press Add cue.'],
-          ['Export or publish', 'Choose MP4 or WebM in the Format list for an animatic with its sound, and press Export. Publish puts the film on a link you can send to someone, and Captions (.vtt) downloads the dialogue as a captions file.'],
+          ['Add sound and dialogue', 'In the Sound tab, Import sound puts a music bed or a voice track under the panels, and Record takes a scratch voice from the microphone. For a line of dialogue, put the playhead on its frame, open Cues and lip-sync under the exposure sheet, choose Dialogue, type the line and press Add cue.'],
+          ['Export or publish', 'Press Export at the top right and choose MP4 or WebM in the Format list for an animatic with its sound, then press the Export button. Captions (.vtt), in the same menu, downloads the dialogue as a captions file. Publish, beside Export, puts the film on a link you can send to someone.'],
         ]),
       ),
       shot({
@@ -533,13 +533,13 @@ function storyboard() {
       }),
       shot({
         name: 'studio-captions',
-        alt: 'The Pegbar studio with a caption over the paper, a sound track with a recorded clip and a dialogue cue on the exposure sheet.',
-        caption: 'A two-minute film with a recorded take on the Scratch track, a dialogue cue on frame 1 of the exposure sheet and its caption over the paper.',
+        alt: 'The Pegbar studio with a caption over the paper, the Sound tab showing a track with a recorded clip, and a dialogue cue on the exposure sheet.',
+        caption: 'A two-minute film with the Sound tab open: a recorded take on the Scratch track, a dialogue cue on frame 1 of the exposure sheet and its caption over the paper.',
         narrow: 'A two-minute film in the studio with Captions ticked. The dialogue cue on this frame shows as a caption over the paper, and the dashed layout guides do not export.',
       }),
       plans({
-        free: 'An animatic exports as MP4, WebM or GIF at Half or Quarter size with the mark, and it can be published as a link.',
-        pro: 'The animatic exports at full field size and at 4K, with no mark.',
+        free: 'An animatic exports as MP4, WebM or GIF at up to 1280 by 720 with the mark, and it can be published as a link.',
+        pro: 'The animatic exports at Field size and Double, with no mark.',
       }),
       limits([
         'Pegbar does not lay panels out on a page or export a board as a PDF. The board is the film strip, and what comes out is a film.',
@@ -596,8 +596,8 @@ function beginners() {
           ['Step to the next drawing', `${k('.')} steps forward one drawing. Draw the ball on the next ring along the path. The light table shows your last ball in blue, so you can see how far it has moved.`],
           ['Squash it on the ground', 'Where the ball meets the ground line, draw it wider and flatter. The squash is what gives the ball its weight.'],
           ['Play it', `${k('Space')} plays the film in a loop. Go back to a drawing that looks wrong with ${k(',')} and ${k('.')}. ${k('E')} is the eraser, and ${k('Ctrl')} or ${k('Cmd')} with ${k('Z')} undoes the last stroke.`],
-          ['Take the guides away', 'When the bounce reads without them, click the Guides column at the top of the exposure sheet and choose Remove plane.'],
-          ['Export a GIF and save the film', 'Choose an Export size in the bar at the top and press Export. The Format list already reads GIF. Save .pegbar downloads the project so you can open it again.'],
+          ['Take the guides away', 'When the bounce reads without them, click the Guides column at the top of the exposure sheet, open Planes under the sheet and choose Remove plane.'],
+          ['Export a GIF and save the film', 'Press Export at the top right. The Format list already reads GIF and the size is the largest the free studio writes, 1280 by 720. Press the Export button in the menu. Save .pegbar, in the Film tab, downloads the project so you can open it again.'],
         ]),
       ),
       shot({
@@ -609,14 +609,14 @@ function beginners() {
       section(
         'next',
         'What to try next',
-        `<p>The walk cycle sheet is the second exercise: eight drawings over a construction figure. <a href="${app('walk-cycle')}">Open the walk cycle sheet</a>, or choose New film from a template in the Library panel for a title card, a four-panel comic and the other templates.</p>
-        <p>A blank studio shows a short note the first time it opens, with the keys for the pencil, the next sheet, a hold and play.</p>`,
+        `<p>The walk cycle sheet is the second exercise: eight drawings over a construction figure. <a href="${app('walk-cycle')}">Open the walk cycle sheet</a>, or press Templates at the top of the studio for a title card, a four-panel comic and the other templates.</p>
+        <p>A blank studio shows a one-line note above the paper the first time it opens, with the keys for the next sheet, a hold and play, and buttons to start drawing, start from a template or see all the keys.</p>`,
       ),
       shot({
         name: 'studio-first-run',
-        paper: [824, 613],
+        paper: [795, 560],
         alt: 'A blank Pegbar studio with a note above the paper that reads “One sheet is on the table” and lists the first keys.',
-        caption: 'A blank studio on its first visit: one sheet on the table and a note with the keys for the pencil, the next sheet, a hold and play.',
+        caption: 'A blank studio on its first visit: one sheet on the table and a note with the keys for the next sheet, a hold and play.',
       }),
       plans({
         free: 'Everything on this page is done in the free studio.',
@@ -652,8 +652,8 @@ function chromebookLinux() {
       figure: shot({
         eager: true,
         name: 'studio-short',
-        alt: 'The whole Pegbar studio in a browser window: tools on the left, a stick figure on a hill on the paper, the exposure sheet on the right and the film strip along the bottom.',
-        caption: 'The whole studio in one Chrome tab on Linux: tools, paper, camera, exposure sheet and film strip. The film is a sixty-second short with a sound track, and the line under the export bar says which video encoders this browser has.',
+        alt: 'The whole Pegbar studio in a browser window: the Sound tab on the left, a stick figure on a hill on the paper, the Export menu open on the right and the film strip along the bottom.',
+        caption: 'The whole studio in one Chrome tab on Linux, with the Sound tab and the Export menu open. The film is a sixty-second short with a sound track, and the note in the Export menu says which video encoders this browser has.',
         narrow: 'The paper of a sixty-second short in the studio, in a Chrome tab on Linux. The line under it reads frame 32 of 1440.',
       }),
     }) +
@@ -662,10 +662,10 @@ function chromebookLinux() {
         'tab',
         'What runs in the tab',
         spec([
-          ['Install', 'There is nothing to install. The studio is a web page, and it downloads about 950 KB to start.'],
+          ['Install', 'There is nothing to install. The studio is a web page, and it downloads about 1 MB to start.'],
           ['Browser', 'Chrome or Chromium. Those are the two it is tested in.'],
           ['Your files', 'Drawing, playback and export all happen in the browser, and the drawings stay on your machine until you export or publish a film.'],
-          ['Saving', 'The film is written to the browser after every step. Save .pegbar downloads a project file that you can copy to another machine and open there.'],
+          ['Saving', 'The film is written to the browser after every step. Save .pegbar, in the Film tab, downloads a project file that you can copy to another machine and open there.'],
           ['Drawing', 'A mouse or a trackpad draws an even line. A pen that reports pressure, tilt and speed shapes the line with them.'],
           ['Exports', 'GIF, APNG, animated WebP, PNG sequence, sprite sheet, layered PSD and OpenRaster are written by Pegbar itself. MP4 and WebM use the browser’s video encoders.'],
         ]),
@@ -680,16 +680,15 @@ function chromebookLinux() {
         'linux',
         'On Linux',
         `<p>The films in Pegbar’s own showcase were made in Chrome and Chromium on a Linux desktop. There is no Wine prefix, Flatpak or package to keep up to date.</p>
-        <p>Video is the one place where the browser matters. MP4 needs an H.264 encoder. Chrome has one, and a Chromium build without it leaves MP4 off the Format list and offers WebM with VP9. Where the browser has no AAC encoder, as on the Linux machine the pictures on this page were taken on, an MP4 with sound carries Opus audio. The line under the export bar always says which encoders were found.</p>
+        <p>Video is the one place where the browser matters. MP4 needs an H.264 encoder. Chrome has one, and a Chromium build without it leaves MP4 off the Format list and offers WebM with VP9. Where the browser has no AAC encoder, as on the Linux machine the pictures on this page were taken on, an MP4 with sound carries Opus audio. The note under the Export button in the Export menu always says which encoders were found.</p>
         <p>Layered files go out as PSD or OpenRaster with a layer for each plane, and a PSD or OpenRaster file made in Pegbar comes back in with its planes.</p>
         <p>Adobe Animate and Moho are sold for Windows and macOS only. Pegbar is a different kind of program from either: every frame is drawn by hand, and there are no tweens or rigs.</p>`,
       ),
       shot({
         name: 'studio-psd',
-        paper: [824, 613],
-        alt: 'The Pegbar studio after importing a layered PSD: a stick figure on a hill on the paper and two plane columns on the exposure sheet.',
-        caption: 'A layered PSD exported from Pegbar and imported again into a fresh studio. Its two planes come back as two columns on the exposure sheet, and the status line reads “Imported 2 drawings”.',
-        narrow: 'A layered PSD exported from Pegbar and imported again into a fresh studio. Its two planes are back on the paper, under the note a first visit shows.',
+        alt: 'The Pegbar studio after importing a layered PSD: the Film tab on the left, a stick figure on a hill on the paper and two plane columns on the exposure sheet.',
+        caption: 'A layered PSD exported from Pegbar and imported again into a fresh studio, through Import image in the Film tab. Its two planes come back as two columns on the exposure sheet, and the status line reads “Imported 2 drawings”.',
+        narrow: 'A layered PSD exported from Pegbar and imported again into a fresh studio. Its two planes are back on the paper: the figure and the hill.',
       }),
       section(
         'steps',
@@ -697,13 +696,13 @@ function chromebookLinux() {
         steps([
           ['Open the studio in Chrome', 'It opens with one sheet on the light table. Nothing is installed and there is no sign-in.'],
           ['Draw and time a few sheets', `${k('P')} is the pencil, ${k('N')} the next sheet, ${k('H')} a hold and ${k('Space')} play. ${k('?')} lists every key.`],
-          ['Keep the film', 'The chip at the top of the studio shows the autosave. Press Save .pegbar for a project file of your own.'],
-          ['Export', 'Choose a Format and an Export size in the bar at the top and press Export. The file arrives in your downloads.'],
+          ['Keep the film', 'The chip at the top of the studio shows the autosave. Open the Film tab and press Save .pegbar for a project file of your own.'],
+          ['Export', 'Press Export at the top right, choose a Format and an Export size in the menu, and press the Export button. The file arrives in your downloads.'],
         ]),
       ),
       plans({
         free: 'The free studio is the same on a Chromebook, on Linux and anywhere else Chrome runs.',
-        pro: 'The key is checked in the browser, so Pro is the same on every machine too.',
+        pro: 'The key is checked in the browser, so Pro is the same on every machine too. Paste it once in each browser you use.',
       }),
       limits([
         'Firefox and Safari are not tested.',
@@ -733,7 +732,7 @@ function stickFigure() {
       second: { href: '#steps', label: 'See the steps' },
       figure: onTable({
         eager: true,
-        pictures: { src: 'studio-walk-template-paper.webp', w: 824, h: 502, alt: 'The walk cycle sheet on the Pegbar light table: a construction figure, a centre line and a ground line drawn in blue.' },
+        pictures: { src: 'studio-walk-template-paper.webp', w: 796, h: 483, alt: 'The walk cycle sheet on the Pegbar light table: a construction figure, a centre line and a ground line drawn in blue.' },
         caption: 'The walk cycle sheet as it opens in Pegbar: a construction figure, a centre line and a ground line in blue, ready for the first pose to be drawn over them.',
       }),
     }) +
@@ -755,12 +754,12 @@ function stickFigure() {
         'Animate a stick figure walk',
         steps([
           ['Open the walk cycle sheet', 'It opens with eight blank drawings on twos at 12 frames a second, over a Ground plane that holds the guides.'],
-          ['Set the line', 'The pencil is in hand. Set Size to about 10 pixels, so the lines still read when the film is exported small.'],
+          ['Set the line', 'The pencil is in hand. In the Draw tab on the left, set Size to about 10 pixels, so the lines still read when the film is exported small.'],
           ['Draw the first pose', 'Draw the head, spine, arms and legs over the construction figure, with both feet on the ground line and the legs at their widest.'],
           ['Step and draw the next pose', `${k('.')} steps to the next drawing. Draw the figure again with the legs a little closer together. The light table shows the pose before in blue.`],
           ['Carry on through the cycle', 'Bring the legs together, pass one in front of the other, and open them again with the other leg forward. The last pose should lead back into the first.'],
           ['Play it', `${k('Space')} loops the walk. If a pose jumps, go back to it with ${k(',')}, rub out the limb with ${k('E')} and redraw it with ${k('P')}.`],
-          ['Remove the guides and export', 'Click the Ground column at the top of the exposure sheet and choose Remove plane. Then choose a Format and an Export size in the bar at the top and press Export.'],
+          ['Remove the guides and export', 'Click the Ground column at the top of the exposure sheet, open Planes under the sheet and choose Remove plane. Then press Export at the top right, choose a Format and an Export size in the menu, and press the Export button.'],
         ]),
       ),
       onTable({
@@ -771,7 +770,7 @@ function stickFigure() {
         'blank',
         'On a blank sheet',
         `<p>Without the template, draw the first pose and press ${k('D')} to duplicate it onto a new sheet. Rub out the arms and legs with the eraser and redraw them in their next position. The head and spine stay where they were. Press ${k('H')} to hold each pose for a second frame.</p>
-        <p>For a background, choose Add plane behind on the exposure sheet, draw the ground once and hold it for the length of the scene with Add frames.</p>`,
+        <p>For a background, open Planes under the exposure sheet and choose Add plane behind. Draw the ground once and hold it for the length of the scene with Add frames.</p>`,
       ),
       onTable({
         pictures: { src: 'run-sheet.png', w: 1440, h: 540, alt: 'Six stick-figure run poses side by side in a grid.' },
@@ -779,7 +778,7 @@ function stickFigure() {
       }),
       plans({
         free: 'The hill film and the run on this page were drawn in the free studio and exported with the mark.',
-        pro: 'The same films export at full field size and at 4K, with no mark.',
+        pro: 'The same films export at Field size and Double, with no mark.',
       }),
       limits([
         'Pegbar has no stick figure to pose. There are no joints, pivots or bones, and it does not fill in the frames between two poses.',

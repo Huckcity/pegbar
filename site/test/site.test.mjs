@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from '../tools/build.mjs';
-import { TIERS } from '../src/tiers.mjs';
+import { TIERS, TODAY, PLANNED, FREE_LINES, PRO_LINES } from '../src/tiers.mjs';
 import { MAKES, TEMPLATES } from '../src/config.mjs';
 import { JOBS } from '../src/jobs.mjs';
 import worker from '../worker.js';
@@ -51,7 +51,7 @@ test('the product page states every price and links Pro to Stripe', () => {
   const text = visible(home);
   for (const price of ['£0', '£79', '£12', '£9 to £19']) assert.ok(text.includes(price), `price ${price}`);
   for (const tier of ['Free', 'Pro', 'Studio', 'Content packs']) assert.ok(text.includes(tier), `tier ${tier}`);
-  for (const label of ['Included today', 'Coming in M2', 'Coming in M3', 'Coming in M4', 'What is not here yet']) {
+  for (const label of ['Included today', 'Planned', 'What is not here yet']) {
     assert.ok(text.includes(label), label);
   }
   // The Pro call to action is a Stripe-hosted payment link, and nothing in the build is left as a
@@ -65,18 +65,92 @@ test('the product page states every price and links Pro to Stripe', () => {
   assert.ok(!text.includes('VAT'), 'no VAT line');
 });
 
-test('the price table keeps M1 and every milestone separate', () => {
-  const allowed = new Set(['Included today', 'Coming in M2', 'Coming in M3', 'Coming in M4']);
-  const later = /desktop app|4K|8K|sound|MP4|WebM|APNG|WebP|PSD|OpenRaster|share link|hosted|rotoscope|lip-sync|scripting|camera that moves|batch rendering/i;
+test('the price table says what each tier does today and keeps planned work apart', () => {
+  // The limits are the engine's own: crates/pegbar-core/src/licence.rs gives the free tier 720
+  // lines with the mark and Pro 2160 without it.
+  const licence = readFileSync(join(ROOT, '..', 'crates/pegbar-core/src/licence.rs'), 'utf8');
+  const limits = [...licence.matchAll(/max_export_height: (\d+),\s*watermark: (true|false)/g)].map((m) => [Number(m[1]), m[2]]);
+  assert.deepEqual(limits[0], [FREE_LINES, 'true'], 'the free limit is the engine’s');
+  assert.deepEqual(limits[1], [PRO_LINES, 'false'], 'the Pro limit is the engine’s');
+  assert.equal(FREE_LINES, 720);
+  assert.equal(PRO_LINES, 2160);
+
+  const today = (name) => (TIERS.find((tier) => tier.name === name).groups.find((group) => group.label === TODAY)?.items ?? []).join(' ');
   for (const tier of TIERS) {
-    const labels = tier.groups.map((group) => group.label);
-    assert.ok(labels.includes('Included today'), `${tier.name} has Included today`);
-    for (const label of labels) assert.ok(allowed.has(label), `${tier.name}: ${label}`);
-    const included = tier.groups.find((group) => group.label === 'Included today').items.join(' ');
-    assert.ok(!later.test(included), `${tier.name} Included today claims a later feature: ${included}`);
+    for (const group of tier.groups) assert.ok([TODAY, PLANNED].includes(group.label), `${tier.name}: ${group.label}`);
+    // What is not built is never under Included today, in any tier.
+    assert.ok(
+      !/desktop app|scripting|accounts?\b|(?<!lip-)sync|review|batch rendering|shared library|hosted/i.test(today(tier.name)),
+      `${tier.name} Included today claims something that is not built: ${today(tier.name)}`,
+    );
   }
-  const pro = TIERS.find((tier) => tier.name === 'Pro');
-  assert.ok(pro.groups.find((group) => group.label === 'Coming in M4').items.some((item) => /desktop app/i.test(item)));
+
+  // The whole studio is free, up to 720 pixels high with the mark.
+  const free = today('Free');
+  assert.ok(free.includes('720 pixels high') && free.includes('1280 by 720') && free.includes('Made with Pegbar'), 'the free limit and the mark');
+  for (const feature of [/sound/i, /camera/i, /lip-sync/i, /captions/i, /reference plane/i, /templates/i, /library/i, /packs/i, /share link/i, /GIF/, /APNG/, /WebP/, /PNG sequence/, /sprite sheet/, /PSD/, /OpenRaster/, /WebM/, /MP4/]) {
+    assert.match(free, feature, `Free includes ${feature}`);
+  }
+
+  // Pro changes the mark and the size, and claims no feature as its own.
+  const pro = today('Pro');
+  assert.ok(pro.includes('Everything in Free') && pro.includes('No mark') && pro.includes('2160 pixels high'), 'Pro is the mark and the size');
+  assert.ok(pro.includes('3840 by 2160') && pro.includes('1920 by 1080'));
+  assert.ok(!/sound|camera|lip-sync|rotoscope|PSD|OpenRaster|WebM|MP4|APNG|WebP|sprite/i.test(pro), 'Pro claims no feature the free studio has');
+  assert.ok(!/1080p|4K export/.test(JSON.stringify(TIERS)));
+
+  // Studio is planned: nothing under Included today and nothing to press.
+  const studio = TIERS.find((tier) => tier.name === 'Studio');
+  assert.equal(studio.planned, true);
+  assert.ok(!studio.groups.some((group) => group.label === TODAY), 'Studio includes nothing today');
+  assert.equal(studio.action, '');
+  assert.match(studio.body, /not on sale yet/);
+  const home = read('index.html');
+  const row = home.match(/<li class="tier">\s*<span class="tier__n">03<\/span>[\s\S]*?<\/li>\s*<li class="tier/)[0];
+  assert.ok(!/<a\b/.test(row), 'the Studio row has no link or button');
+  assert.ok(!home.includes('Ask about Studio'));
+});
+
+test('no page describes the first release or the old layout', () => {
+  for (const [path, source] of html()) {
+    const text = visible(source);
+    assert.ok(!/Coming in M\d/.test(text), `${path} has a Coming in Mx label`);
+    assert.ok(!/\bM[1-5]\b/.test(text), `${path} names a milestone code`);
+    for (const stale of [/export bar/i, /bar at the top/i, /Film panel/, /Library panel/, /Hold 1|Hold 2/, /Import PNG/, /Half or Quarter/, /does not read PSD/, /1080p/]) {
+      assert.ok(!stale.test(text), `${path} matches ${stale}`);
+    }
+  }
+  for (const job of JOBS) {
+    const text = visible(read(jobFile(job)));
+    assert.ok(text.includes('Two-thirds (1280 by 720)'), `${jobFile(job)} names the largest free size`);
+    assert.ok(text.includes('2160 pixels high'), `${jobFile(job)} names the Pro limit`);
+  }
+  const manual = visible(read('manual/index.html'));
+  for (const size of ['Double (3840 by 2160)', 'Field size (1920 by 1080)', 'Two-thirds (1280 by 720)', 'Half (960 by 540)', 'Quarter (480 by 270)']) {
+    assert.ok(manual.includes(size), `the manual lists ${size}`);
+  }
+  for (const word of ['GIF', 'APNG', 'Animated WebP', 'PNG sequence', 'Sprite sheet', 'PSD (layered)', 'OpenRaster', 'WebM', 'MP4', 'Atlas JSON', 'Captions (.vtt)', 'Templates', 'Publish', 'Draw', 'Film', 'Sound', 'Library', 'Planes', 'Cues and lip-sync', 'Camera', 'Slip back', 'Delete frame', 'Share link'.toLowerCase(), 'manage link']) {
+    assert.ok(manual.includes(word), `the manual names ${word}`);
+  }
+  const start = visible(read('start/index.html'));
+  assert.ok(start.includes('Two-thirds, 1280 by 720') && start.includes('720 pixels high'));
+});
+
+test('the manual lists every key the studio has', () => {
+  const source = readFileSync(join(ROOT, '..', 'app/src/shortcuts.ts'), 'utf8');
+  const table = source.slice(source.indexOf('export const SHORTCUTS'), source.indexOf('];', source.indexOf('export const SHORTCUTS')));
+  const shortcuts = [...table.matchAll(/cap: "([^"]+)", what: "([^"]+)"/g)].map((m) => ({ cap: m[1], what: m[2] }));
+  assert.ok(shortcuts.length >= 18, `read ${shortcuts.length} shortcuts`);
+  const section = read('manual/index.html').match(/<section id="keyboard"[\s\S]*?<\/section>/)[0];
+  const keys = new Set([...section.matchAll(/<kbd>([^<]+)<\/kbd>/g)].map((m) => m[1]));
+  for (const { cap, what } of shortcuts) {
+    // "Ctrl/⌘ ⇧ Z" is written out as Ctrl or ⌘ + Shift + Z; every other cap is one key.
+    const last = cap.split(' ').pop();
+    assert.ok(keys.has(last), `the manual has the key for “${what}” (${cap})`);
+  }
+  const rows = (section.match(/<tr><td>/g) || []).length;
+  // ← and →, and , and ., share a row each; Ctrl+Y is the one key the table adds.
+  assert.equal(rows, shortcuts.length - 2 + 1, 'the manual has a row for every shortcut');
 });
 
 test('the legal pages carry the settled seller block and terms', () => {
@@ -123,9 +197,11 @@ test('the JSON-LD parses and the home graph carries the offers', () => {
   assert.ok(blocks.length >= 1);
   const app = blocks.flatMap((b) => b['@graph'] || [b]).find((node) => node['@type'] === 'SoftwareApplication');
   assert.ok(app, 'SoftwareApplication node');
+  // Only what is on sale is an offer: Studio and paid packs are planned.
   const prices = app.offers.map((offer) => offer.price ?? offer.lowPrice).sort();
-  assert.deepEqual(prices, ['0', '12', '79', '9']);
-  assert.ok(app.offers.some((offer) => offer.highPrice === '19'));
+  assert.deepEqual(prices, ['0', '79']);
+  assert.match(app.offers.find((offer) => offer.name === 'Free').description, /720 pixels high/);
+  assert.match(app.offers.find((offer) => offer.name === 'Pro').description, /2160 pixels high/);
   for (const path of ['start/index.html', 'manual/index.html', 'switch/index.html', ...jobPages]) {
     const source = read(path);
     const json = [...source.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
@@ -186,9 +262,6 @@ test('every job page answers its search with a title, a description, steps, a re
     // The primary button goes into the studio, from a library template where one fits.
     const buttons = [...source.matchAll(/<a class="buy" href="([^"]+)"/g)].map((match) => match[1]);
     assert.ok(buttons.some((href) => href.startsWith('/app/')), `${file} has a button into the studio`);
-    for (const match of source.matchAll(/href="\/app\/\?template=([^"]*)"/g)) {
-      assert.ok(TEMPLATES.includes(match[1]), `${file} names a template the library has: ${match[1]}`);
-    }
 
     // What is free and what Pro costs are on the page, from the same prices as the price table.
     assert.ok(text.includes('£0') && text.includes('£79'), `${file} states the prices`);
@@ -209,6 +282,20 @@ test('every job page answers its search with a title, a description, steps, a re
     assert.equal(node.primaryImageOfPage.url, `https://pegbar.app${job.image}`);
     assert.ok(existsSync(join(out, job.image)), `${file} picture ${job.image}`);
   }
+});
+
+test('every link into the studio names a template the library has', () => {
+  const library = JSON.parse(readFileSync(join(ROOT, '..', 'library/manifest.json'), 'utf8'));
+  const ids = library.templates.map((template) => template.id);
+  assert.deepEqual([...TEMPLATES].sort(), [...ids].sort(), 'the site knows the library’s templates');
+  let links = 0;
+  for (const [page, source] of html()) {
+    for (const match of source.matchAll(/href="\/app\/\?template=([^"]*)"/g)) {
+      links += 1;
+      assert.ok(ids.includes(match[1]), `${page} names a template the library has: ${match[1]}`);
+    }
+  }
+  assert.ok(links >= 8, `${links} template links`);
 });
 
 test('every picture on a job page is a file in the build, with its size and a description', () => {

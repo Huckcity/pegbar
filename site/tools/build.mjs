@@ -22,12 +22,12 @@ const webPageLd = (path, title, description) => ({
 const meta = {
   '/start/': {
     title: `Getting started | ${PRODUCT.name}`,
-    description: 'Draw a first frame, add a sheet, time it on the exposure sheet and export a GIF.',
+    description: 'Draw a first frame, add a sheet, time it on the exposure sheet, play it and export a GIF from the Pegbar studio.',
   },
   '/manual/': {
     title: `Manual | ${PRODUCT.name}`,
     description:
-      'Every control in the Pegbar studio: tools, sheets, exposure sheet timing, saving, importing and exporting.',
+      'Every control in the Pegbar studio: the Draw, Film, Sound and Library tabs, the exposure sheet, the camera, the Export menu, publishing and the keyboard.',
   },
   '/switch/': {
     title: `An Adobe Animate alternative for hand-drawn animation | ${PRODUCT.name}`,
