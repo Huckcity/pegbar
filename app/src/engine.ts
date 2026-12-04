@@ -415,6 +415,11 @@ export class Engine {
     return wrap(() => this.session.renderFrame(scene, frame, opts));
   }
 
+  /** A frame as an export writes it: with the free tier's mark when the licence asks for one. */
+  renderFrameForExport(scene: number, frame: number, opts: RenderOpts): Uint8Array {
+    return wrap(() => this.session.renderFrameForExport(scene, frame, opts));
+  }
+
   frameSize(): [number, number] {
     const [width, height] = this.session.frameSize();
     return [width ?? 0, height ?? 0];

@@ -155,6 +155,25 @@ impl WasmSession {
         to_js(&self.inner.validate())
     }
 
+    /// Render one frame the way an export writes it: with the free tier's mark when the licence
+    /// asks for one. The light table uses `renderFrame`, which never carries the mark.
+    #[wasm_bindgen(js_name = renderFrameForExport)]
+    pub fn render_frame_for_export(
+        &mut self,
+        scene_id: u32,
+        frame: u32,
+        opts: JsValue,
+    ) -> Result<Uint8Array, JsValue> {
+        let opts: RenderOpts = from_js(opts)?;
+        let pixels = self
+            .inner
+            .render_frame_for_export(scene(scene_id), frame, &opts)
+            .map_err(err)?;
+        // SAFETY: as renderFrame: the slice points into the session's frame buffer, which lives
+        // as long as the session; the application must copy or upload it before rendering again.
+        Ok(unsafe { Uint8Array::view(pixels) })
+    }
+
     /// Bytes of memory the session holds.
     #[wasm_bindgen(js_name = memoryBytes)]
     pub fn memory_bytes(&self) -> usize {

@@ -57,7 +57,11 @@ export interface VideoProgress {
 export interface VideoSession {
   film(): Film;
   entitlements(): Entitlements;
-  renderFrame(scene: number, frame: number, opts: RenderOpts): Uint8Array;
+  /**
+   * A frame as an export writes it, so a free-tier film carries the same mark in a video as it
+   * does in every other format.
+   */
+  renderFrameForExport(scene: number, frame: number, opts: RenderOpts): Uint8Array;
   mixScene(scene: number, sampleRate: number): AudioChunk;
 }
 
@@ -397,7 +401,11 @@ export async function exportVideo(
     try {
       for (const ref of frames) {
         if (fatal) break;
-        const rendered = session.renderFrame(ref.scene, ref.frame, renderOptions(film, ref, opts));
+        const rendered = session.renderFrameForExport(
+          ref.scene,
+          ref.frame,
+          renderOptions(film, ref, opts),
+        );
         if (rendered.length !== opts.width * opts.height * 4) {
           throw new Error(`Frame ${ref.index} rendered ${rendered.length} bytes, not a picture.`);
         }
@@ -523,7 +531,11 @@ export async function exportVideo(
     try {
       for (const ref of frames) {
         if (fatal) break;
-        const rendered = session.renderFrame(ref.scene, ref.frame, renderOptions(film, ref, opts));
+        const rendered = session.renderFrameForExport(
+          ref.scene,
+          ref.frame,
+          renderOptions(film, ref, opts),
+        );
         if (rendered.length !== opts.width * opts.height * 4) {
           throw new Error(`Frame ${ref.index} rendered ${rendered.length} bytes, not a picture.`);
         }

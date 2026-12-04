@@ -41,7 +41,7 @@ mod zipio;
 
 pub use container::{save_to_buffer, LoadedFilm, CONTAINER_VERSION};
 pub use export::export_to_buffer;
-pub use mark::TEXT as WATERMARK_TEXT;
+pub use mark::{draw as draw_mark, TEXT as WATERMARK_TEXT};
 pub use mp4::{Mp4Codec, Mp4Muxer};
 pub use webm::WebmMuxer;
 

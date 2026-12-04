@@ -598,6 +598,31 @@ impl Session {
         Ok(&self.frame.rgba)
     }
 
+    /// Render one frame the way an export writes it: the frame itself, and the free tier's mark
+    /// when this session's licence asks for one. A video export renders frame by frame in a
+    /// worker and cannot borrow the exporter's marked frames, so it asks for them here; the
+    /// light table keeps using `render_frame`, which never carries the mark.
+    pub fn render_frame_for_export(
+        &mut self,
+        scene: SceneId,
+        frame: u32,
+        opts: &RenderOpts,
+    ) -> Result<&[u8]> {
+        use pegbar_core::traits::Compositor as _;
+        self.compositor.render_into(
+            &self.film,
+            &self.rasters,
+            scene,
+            frame,
+            opts,
+            &mut self.frame,
+        )?;
+        if self.entitlements.watermark {
+            files::draw_mark(&mut self.frame);
+        }
+        Ok(&self.frame.rgba)
+    }
+
     /// The last rendered frame's pixels.
     pub fn frame_pixels(&self) -> &[u8] {
         &self.frame.rgba
@@ -1379,6 +1404,28 @@ mod tests {
         );
         assert_eq!(session.frame_at(0.5, true), 6);
         assert_eq!(session.play_range(), (0, 11));
+    }
+
+    #[test]
+    fn a_frame_rendered_for_export_carries_the_free_tier_mark() {
+        let mut session = session();
+        // The mark is about 108 pixels wide at its smallest, so a 64-pixel frame would not hold it.
+        let opts = RenderOpts::export(360, 360);
+        let plain = session
+            .render_frame(SCENE, 0, &opts)
+            .expect("render")
+            .to_vec();
+        let marked = session
+            .render_frame_for_export(SCENE, 0, &opts)
+            .expect("render")
+            .to_vec();
+        assert_eq!(plain.len(), marked.len());
+        assert_ne!(plain, marked, "the free tier's mark is on the export frame");
+        assert_eq!(
+            &plain[..360 * 4],
+            &marked[..360 * 4],
+            "the mark sits in the bottom-right corner, so the top row is untouched"
+        );
     }
 
     #[test]
