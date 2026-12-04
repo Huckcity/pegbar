@@ -1181,8 +1181,9 @@ pub struct ImportReport {
 
 /// Brings files into a film.
 pub trait Importer: Send {
-    /// Merge a file into the open film. Imports are not undoable: the application snapshots the
-    /// project first.
+    /// Merge a file into the open film. This call keeps no history; an implementation that can
+    /// return the single step that reverts an import offers it beside the trait, as
+    /// `Files::import_into_with_op` does, and the session records that instead.
     fn import_into(
         &mut self,
         film: &mut Film,

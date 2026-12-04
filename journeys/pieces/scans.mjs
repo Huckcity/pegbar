@@ -173,7 +173,7 @@ export default {
       state: "good",
       notes: [
         `${SCANS} scans imported as a run of drawings on twos`,
-        `GIF with ${probe.stdout.trim()} frames`,
+        `GIF with ${info.frameCount} frames`,
         "the scans are made by the journey, standing in for a scanner",
       ],
     };

@@ -700,13 +700,15 @@ impl Session {
 
     /// Merge a file into the open film.
     pub fn import_into(&mut self, bytes: &[u8], opts: &ImportOpts) -> Result<ImportReport> {
-        self.files.import_into(
+        let (report, op) = self.files.import_into_with_op(
             &mut self.film,
             &mut self.rasters,
             &mut self.mixer,
             bytes,
             opts,
-        )
+        )?;
+        self.record(op);
+        Ok(report)
     }
 
     /// Supply the host's video encoder.

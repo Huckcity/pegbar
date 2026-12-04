@@ -16,7 +16,7 @@ the released build and worth showing).
 | 4 | A hand-lettered title card that writes itself on over two seconds | M1 | `title` | good |
 | 5 | A six-frame run cycle exported as a sprite sheet with a JSON atlas, for a game | M1 | `sprites` | good |
 | 6 | A twenty-second film of a figure crossing a hill: saved, closed, reopened, exported as a PNG sequence | M1 | `hill` | good |
-| 7 | A pencil test made from scans of paper drawings | M1 | `scans` | rough |
+| 7 | A pencil test made from scans of paper drawings | M1 | `scans` | good |
 | 8 | A twelve-panel storyboard that plays back as a silent animatic | M1 | `animatic` | good |
 | 9 | A thirty-second title sequence with a camera push-in over three planes | M2 | `pushin` | not started |
 | 10 | A sixty-second short film with a sound track, exported as 1080p MP4 | M2 | `short` | not started |
