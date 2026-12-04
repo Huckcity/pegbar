@@ -1,0 +1,63 @@
+{
+  "ranAt": "2026-12-04T03:23:55.312Z",
+  "url": "https://pegbar-site.adam-p-gibbons.workers.dev/app/",
+  "rows": [
+    {
+      "id": "cold-start",
+      "label": "Cold start to a ready light table",
+      "limit": 2500,
+      "unit": "ms",
+      "value": 715,
+      "ok": true
+    },
+    {
+      "id": "first-stroke",
+      "label": "Pointer down to the stroke on screen",
+      "limit": 50,
+      "unit": "ms",
+      "value": 25,
+      "ok": true
+    },
+    {
+      "id": "new-sheet",
+      "label": "New sheet",
+      "limit": 80,
+      "unit": "ms",
+      "value": 55,
+      "ok": true
+    },
+    {
+      "id": "undo",
+      "label": "Undo a stroke",
+      "limit": 60,
+      "unit": "ms",
+      "value": 37,
+      "ok": true
+    },
+    {
+      "id": "playback",
+      "label": "Playback frames shown in two seconds",
+      "limit": 40,
+      "unit": "frames",
+      "floor": true,
+      "value": 46,
+      "ok": true
+    },
+    {
+      "id": "export",
+      "label": "GIF export of 61 frames at 960x540",
+      "limit": 7625,
+      "unit": "ms",
+      "value": 1428,
+      "ok": true
+    },
+    {
+      "id": "download",
+      "label": "Application and engine, gzipped",
+      "limit": 3500,
+      "unit": "KB",
+      "value": 699,
+      "ok": true
+    }
+  ]
+}

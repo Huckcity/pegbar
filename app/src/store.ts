@@ -71,6 +71,8 @@ export interface State {
   redoLabel: string | null;
   entitlements: Entitlements | null;
   licenceError: string | null;
+  /** The key this browser is working under, so the export worker and a reload can apply it. */
+  licenceKey: string | null;
   status: string;
   /** True while the worker is writing an export; the interface stays usable. */
   exporting: boolean;
@@ -199,6 +201,7 @@ const state: State = {
   redoLabel: null,
   entitlements: null,
   licenceError: null,
+  licenceKey: null,
   status: "Warming up the light table",
   exporting: false,
   revision: 0,
@@ -529,6 +532,22 @@ export async function init(): Promise<void> {
       state.error = `The last session could not be opened (${messageOf(error)}), so the studio started a new film.`;
     }
     if (!engine) engine = Engine.create(24, 1, 1920, 1080, 1);
+
+    // A key this browser remembered is applied to the new session, so Pro survives a reload and
+    // the export worker can carry it.
+    const remembered = storedLicence();
+    if (remembered) {
+      try {
+        state.entitlements = engine.setLicence(
+          remembered,
+          LICENCE_PUBLIC_KEY_BYTES,
+          Math.floor(Date.now() / 1000),
+        );
+        state.licenceKey = remembered;
+      } catch {
+        rememberLicence(null);
+      }
+    }
 
     state.recovered = recovered;
     state.firstRun = !restored && !firstRunSeen();
@@ -1245,6 +1264,26 @@ export function removeSwatch(index: number): void {
 
 // ------------------------------------------------------------------ licence
 
+const LICENCE_STORAGE_KEY = "pegbar.licenceKey";
+
+/** The key this browser remembered, if any. */
+function storedLicence(): string | null {
+  try {
+    return localStorage.getItem(LICENCE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberLicence(key: string | null): void {
+  try {
+    if (key === null) localStorage.removeItem(LICENCE_STORAGE_KEY);
+    else localStorage.setItem(LICENCE_STORAGE_KEY, key);
+  } catch {
+    // A browser that refuses storage keeps the key for this session only.
+  }
+}
+
 /** Verify a licence key against the embedded public key and apply what it allows. */
 export function applyLicence(key: string): void {
   try {
@@ -1258,6 +1297,8 @@ export function applyLicence(key: string): void {
       Math.floor(Date.now() / 1000),
     );
     state.entitlements = entitlements;
+    state.licenceKey = trimmed;
+    rememberLicence(trimmed);
     state.licenceError = null;
     state.error = null;
     state.status = `Licence accepted: ${entitlements.tier}`;
@@ -1273,6 +1314,8 @@ export function applyLicence(key: string): void {
 export function clearLicence(): void {
   requireEngine().clearLicence();
   state.entitlements = requireEngine().entitlements();
+  state.licenceKey = null;
+  rememberLicence(null);
   state.licenceError = null;
   state.status = "Licence removed; the studio is on the free tier";
   emit();
@@ -1435,7 +1478,7 @@ function workerExport(
     worker.onerror = (event) =>
       finish(() => reject(new Error(event.message || "the export worker did not start")));
     exportCancel = () => finish(() => reject(new ExportCancelled()));
-    worker.postMessage({ project, opts }, [project.buffer as ArrayBuffer]);
+    worker.postMessage({ project, opts, licence: state.licenceKey }, [project.buffer as ArrayBuffer]);
   });
 }
 

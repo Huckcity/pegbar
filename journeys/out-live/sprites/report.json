@@ -1,12 +1,16 @@
 {
   "piece": 5,
   "journey": "sprites",
-  "state": "rough",
+  "state": "good",
   "notes": [
-    "page.waitForFunction: Timeout 30000ms exceeded."
+    "6 drawings, 12 frames",
+    "sprite sheet 1440x540 with a 6-entry JSON atlas"
   ],
-  "log": [],
-  "failure": "page.waitForFunction: Timeout 30000ms exceeded.",
-  "seconds": 30.3,
-  "ranAt": "2026-12-04T03:17:24.675Z"
+  "log": [
+    "atlas 1440x540 with 6 frames",
+    "every cell of the sheet holds a different pose"
+  ],
+  "failure": null,
+  "seconds": 14.7,
+  "ranAt": "2026-12-04T03:23:08.093Z"
 }

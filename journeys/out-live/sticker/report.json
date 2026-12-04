@@ -1,12 +1,16 @@
 {
   "piece": 3,
   "journey": "sticker",
-  "state": "rough",
+  "state": "good",
   "notes": [
-    "page.waitForFunction: Timeout 30000ms exceeded."
+    "4 drawings, 72 frames, a three-second loop",
+    "GIF 480x270 with 72 frames and a transparent background"
   ],
-  "log": [],
-  "failure": "page.waitForFunction: Timeout 30000ms exceeded.",
-  "seconds": 30.3,
-  "ranAt": "2026-12-04T03:17:54.980Z"
+  "log": [
+    "the first and last sheets match: 10175 ink pixels in a box within 24px",
+    "GIF 480x270, 72 frames, transparent background"
+  ],
+  "failure": null,
+  "seconds": 11.5,
+  "ranAt": "2026-12-04T03:23:19.662Z"
 }

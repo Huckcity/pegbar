@@ -1,12 +1,15 @@
 {
   "piece": 4,
   "journey": "title",
-  "state": "rough",
+  "state": "good",
   "notes": [
-    "page.waitForFunction: Timeout 30000ms exceeded."
+    "6 drawings, 36 frames: the word writes itself on in two seconds",
+    "ink grows 5609 to 37782 pixels"
   ],
-  "log": [],
-  "failure": "page.waitForFunction: Timeout 30000ms exceeded.",
-  "seconds": 30.2,
-  "ranAt": "2026-12-04T03:18:25.242Z"
+  "log": [
+    "ink grows from 5609 to 37782 pixels across the word"
+  ],
+  "failure": null,
+  "seconds": 5.5,
+  "ranAt": "2026-12-04T03:23:25.225Z"
 }

@@ -1,12 +1,17 @@
 {
   "piece": 7,
   "journey": "scans",
-  "state": "rough",
+  "state": "good",
   "notes": [
-    "page.waitForFunction: Timeout 30000ms exceeded."
+    "12 scans imported as a run of drawings on twos",
+    "GIF with 24 frames",
+    "the scans are made by the journey, standing in for a scanner"
   ],
-  "log": [],
-  "failure": "page.waitForFunction: Timeout 30000ms exceeded.",
-  "seconds": 30.3,
-  "ranAt": "2026-12-04T03:16:54.381Z"
+  "log": [
+    "12 scans written and zipped",
+    "imported 12 scans as 24 frames on twos"
+  ],
+  "failure": null,
+  "seconds": 2.9,
+  "ranAt": "2026-12-04T03:22:53.377Z"
 }
