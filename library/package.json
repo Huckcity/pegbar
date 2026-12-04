@@ -1,7 +1,7 @@
 {
   "name": "pegbar-library",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "description": "The starter brushes, papers, palettes, templates, films and packs Pegbar opens with.",
   "scripts": {

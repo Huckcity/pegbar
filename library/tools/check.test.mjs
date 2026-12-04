@@ -121,7 +121,7 @@ test("the manifest lists unique, licensed files that exist", async () => {
   assert.ok(manifest.papers.length >= 4);
   assert.ok(manifest.palettes.length >= 5);
   assert.equal(manifest.templates.length, 7, "seven templates");
-  assert.equal(manifest.films.length, 2, "two sample films");
+  assert.equal(manifest.films.length, 6, "six sample films");
   assert.equal(manifest.packs.length, 2, "two packs");
   const fields = {
     brushes: ["id", "name", "path", "licence", "blurb"],

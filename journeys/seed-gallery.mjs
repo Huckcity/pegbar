@@ -4,15 +4,18 @@
  *
  * Every piece unpublishes what it makes, so the gallery is empty when a release's journeys
  * finish, and an empty gallery linked from the product page is worse than none. This publishes
- * three films a person can watch — the library's two sample films and the bouncing ball the rig
- * made in the real product — and writes their manage links to
- * `publish/.sandbox/gallery-seeds.json` (gitignored, mode 0600) so they can be taken down later.
+ * the library's sample films, every one `library/manifest.json` lists, and writes their manage
+ * links to `publish/.sandbox/gallery-seeds.json` (gitignored, mode 0600) so they can be taken
+ * down later.
  *
  *   PEGBAR_URL=https://<the deployed origin>/app/ node journeys/seed-gallery.mjs
  *
  * It is safe to run again: a film the gallery already lists, and whose key this file already
- * holds, is left alone. Nothing here makes sound: the browser is muted and the films are
- * published without a take.
+ * holds, is left alone. Each key is recorded with the library file it was published from. A key
+ * recorded for a file that is no longer seeded (the journey rig's own bouncing ball was, before
+ * the library had one) is used to take that film down first, so the gallery never shows the old
+ * film beside the new one under the same title. Nothing here makes sound: the browser is muted
+ * and the films are published without a take.
  */
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -27,15 +30,22 @@ const root = resolve(here, "..");
 const external = process.env.PEGBAR_URL;
 const seedsPath = join(root, "publish", ".sandbox", "gallery-seeds.json");
 const manifest = JSON.parse(await readFile(join(root, "library", "manifest.json"), "utf8"));
-const libraryTitle = (file) =>
-  manifest.films?.find((entry) => file.endsWith(entry.path))?.name ?? null;
 
-const FILMS = [
-  { file: join(root, "library", "films", "paper-boat.pegbar") },
-  { file: join(root, "library", "films", "kite.pegbar") },
-  // The rig's own film has no title of its own, so it is given one here.
-  { file: join(root, "journeys", external ? "out-live" : "out", "ball", "ball.pegbar"), title: "Bouncing ball" },
-].map((film) => ({ ...film, title: film.title ?? libraryTitle(film.file) }));
+// Every film the library ships, in the manifest's order. `source` is what a key is recorded
+// against, so a later run can tell which file a published film came from.
+const FILMS = (manifest.films ?? []).map((entry) => ({
+  file: join(root, "library", entry.path),
+  title: entry.name,
+  source: `library/${entry.path}`,
+}));
+
+// Keys written before sources were recorded. Two of those films were the library's and are the
+// same files today; the third was the journey rig's ball, which is no longer seeded.
+const EARLIER_SOURCES = {
+  "Paper boat": "library/films/paper-boat.pegbar",
+  Kite: "library/films/kite.pegbar",
+  "Bouncing ball": "journeys/out/ball/ball.pegbar",
+};
 
 const value = (page, testId) => page.getByTestId(testId).inputValue();
 
@@ -44,6 +54,33 @@ async function saveSeeds(seeds) {
   await writeFile(seedsPath, `${JSON.stringify({ seededAt: new Date().toISOString(), seeds }, null, 2)}\n`, {
     mode: 0o600,
   });
+}
+
+/** Take a film down through its manage page, the way a person holding the link would. */
+async function takeDown(browser, seed) {
+  const context = await browser.newContext({ viewport: { width: 380, height: 800 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(seed.manage, { waitUntil: "load" });
+    await page.getByTestId("manage-unpublish").click();
+    // The result line says "Taking the film down…" while the request is in flight, so wait for
+    // it to settle.
+    await page.waitForFunction(
+      () =>
+        /taken down|no longer|unpublished|not right|gone/i.test(
+          document.querySelector('[data-testid="manage-result"]')?.textContent ?? "",
+        ),
+      null,
+      { timeout: 30_000 },
+    );
+    const outcome = ((await page.getByTestId("manage-result").textContent()) ?? "").trim();
+    // "No longer" and "gone" mean someone already took it down, which is the state wanted.
+    if (!/taken down|no longer|unpublished|gone/i.test(outcome)) {
+      throw new Error(`could not take down ${seed.title} (${seed.url}): ${outcome}`);
+    }
+  } finally {
+    await context.close();
+  }
 }
 
 async function main() {
@@ -63,15 +100,25 @@ async function main() {
   } catch {
     /* the first run has no keys yet */
   }
+  seeds = seeds.map((seed) => ({ ...seed, source: seed.source ?? EARLIER_SOURCES[seed.title] ?? null }));
 
   try {
+    // A key for a file that is no longer seeded: take that film down before anything is
+    // published, and drop the key only once the film is gone.
+    for (const seed of seeds.filter((item) => !FILMS.some((film) => film.source === item.source))) {
+      await takeDown(browser, seed);
+      seeds = seeds.filter((item) => item !== seed);
+      await saveSeeds(seeds);
+      console.log(`took down ${seed.title} (${seed.source ?? "source not recorded"}); it is no longer seeded`);
+    }
+
     await harness.open();
     // The gallery's origin, once a key is in hand; the first run has none and publishes all.
     let origin = seeds.length > 0 ? new URL(seeds[0].url).origin : null;
     for (const film of FILMS) {
       if (!film.title) throw new Error(`no title for ${film.file}`);
       // A film already listed, with its key in this file, is left alone.
-      if (origin && seeds.some((seed) => seed.title === film.title)) {
+      if (origin && seeds.some((seed) => seed.source === film.source)) {
         const listed = await (await fetch(`${origin}/gallery`)).text();
         if (listed.includes(film.title)) {
           console.log(`${film.title} is already published; leaving it`);
@@ -91,7 +138,7 @@ async function main() {
         statusBefore,
         { timeout: 30_000 },
       );
-      // A film with no title of its own is given one here, and the field is checked afterwards.
+      // The library's films carry their titles; if one does not, it is given its manifest name.
       if ((await harness.film()).meta.title !== film.title) {
         await page.getByTestId("film-title").fill(film.title);
         await page.getByTestId("film-title").press("Tab");
@@ -132,7 +179,7 @@ async function main() {
       const listed = await (await fetch(`${origin}/gallery`)).text();
       if (!listed.includes(title)) throw new Error(`the gallery does not list ${title} at ${url}`);
 
-      seeds = [...seeds.filter((seed) => seed.title !== title), { title, url, manage }];
+      seeds = [...seeds.filter((seed) => seed.source !== film.source), { title, url, manage, source: film.source }];
       console.log(`published ${title} at ${url}`);
       // Keep each key as it is made: a later film failing must not lose this one's only key.
       await saveSeeds(seeds);
