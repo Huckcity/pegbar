@@ -1,0 +1,90 @@
+{
+  "base": "http://127.0.0.1:5199/",
+  "at": "2026-12-04T09:05:24.022Z",
+  "proof": [
+    {
+      "name": "9: the template button is the first thing in the library panel",
+      "detail": "top 192 vs brushes 232"
+    },
+    {
+      "name": "8: the brush editor's Name row sits below the whole Scatter row",
+      "detail": "name 1491 > scatter 1074"
+    },
+    {
+      "name": "9+8 at 380x800: both hold",
+      "detail": "button 385 in view"
+    },
+    {
+      "name": "1: the reference plane reads as guides on the sheet and the paper",
+      "detail": "Reference guides · they do not export"
+    },
+    {
+      "name": "1: the template dialog says the guides do not export",
+      "detail": ""
+    },
+    {
+      "name": "6: the status names the camera key the trim took",
+      "detail": "Removed 1 frame; 1 camera key went with it"
+    },
+    {
+      "name": "7: the negative hold is refused",
+      "detail": "A hold cannot be negative. Use Delete frame to take frames away."
+    },
+    {
+      "name": "10: the caption is over the paper on the frame it is written on",
+      "detail": "501..525 inside 177..535"
+    },
+    {
+      "name": "6 at 380x800: the status names the camera key",
+      "detail": "Removed 1 frame; 1 camera key went with it"
+    },
+    {
+      "name": "7 at 380x800: the negative hold is refused",
+      "detail": "A hold cannot be negative. Use Delete frame to take frames away."
+    },
+    {
+      "name": "1 at 380x800: the template dialog says the guides never export",
+      "detail": ""
+    },
+    {
+      "name": "1+10 at 380x800: badge, guides tag and caption all hold",
+      "detail": ""
+    },
+    {
+      "name": "2: both links are whole in the dialog at 1280x900",
+      "detail": "146 chars shown"
+    },
+    {
+      "name": "2: both links are whole in the dialog at 380x800",
+      "detail": "146 chars shown"
+    },
+    {
+      "name": "3: the field shows the film's author and the upload carries it",
+      "detail": "Pegbar"
+    },
+    {
+      "name": "3 at 380x800: the byline shows the film's author",
+      "detail": "Pegbar"
+    },
+    {
+      "name": "5: the first press arms without unpublishing",
+      "detail": "Unpublishing takes the film off its link for good: t…"
+    },
+    {
+      "name": "5: the confirm unpublishes and clears the links",
+      "detail": ""
+    },
+    {
+      "name": "5 at 380x800: the armed step and its confirm fit",
+      "detail": ""
+    },
+    {
+      "name": "4 at 1280x900: refused in 85ms before any export",
+      "detail": "Free exports are limited to 720 pixels high; this one is 216"
+    },
+    {
+      "name": "4 at 380x800: refused in 87ms before any export",
+      "detail": "Free exports are limited to 720 pixels high; this one is 216"
+    }
+  ]
+}
