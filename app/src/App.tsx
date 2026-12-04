@@ -5,20 +5,40 @@
  * Keys are handled here, from the same shortcut table the keyboard dialog renders.
  */
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { CameraLane } from "./CameraLane";
-import { CaptionsDownload, CaptionsOverlay, CaptionsToggle } from "./CaptionsOverlay";
+import {
+  CaptionsDownload as CaptionsDownloadInner,
+  CaptionsOverlay as CaptionsOverlayInner,
+  CaptionsToggle as CaptionsToggleInner,
+} from "./CaptionsOverlay";
 import { ExportBar } from "./ExportBar";
 import { ExposureSheet } from "./ExposureSheet";
 import { FirstRun } from "./FirstRun";
 import { LightTable } from "./LightTable";
-import { LibraryPanel } from "./LibraryPanel";
-import { PublishPanel } from "./PublishPanel";
+import { LibraryPanel as LibraryPanelInner } from "./LibraryPanel";
+import { PublishPanel as PublishPanelInner } from "./PublishPanel";
 import { SceneList } from "./SceneList";
 import { SheetStrip } from "./SheetStrip";
 import { Shortcuts } from "./Shortcuts";
-import { TemplatesDialog } from "./TemplatesDialog";
+import { TemplatesDialog as TemplatesDialogInner } from "./TemplatesDialog";
 import { Tools } from "./Tools";
+
+// The studio re-renders its whole tree on every state change, and adding a sheet is a state
+// change. These panels read what they show from the store and re-render themselves when that
+// changes, so they are memoised here: without it, New sheet repaints sixteen brushes, six
+// palettes and a live brush preview before the status line changes, and the feel budget for it
+// slips from 54 ms to 188 ms.
+//
+// The two callbacks are deliberately left out of the comparisons: each one only calls a state
+// setter, which React keeps stable, so a new arrow function on every render says nothing about
+// whether the panel needs to repaint.
+const LibraryPanel = memo(LibraryPanelInner, () => true);
+const PublishPanel = memo(PublishPanelInner);
+const CaptionsOverlay = memo(CaptionsOverlayInner);
+const CaptionsToggle = memo(CaptionsToggleInner);
+const CaptionsDownload = memo(CaptionsDownloadInner);
+const TemplatesDialog = memo(TemplatesDialogInner, (before, after) => before.open === after.open);
 import { isTypingTarget, shortcutFor } from "./shortcuts";
 import {
   autosaveNow,

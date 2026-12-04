@@ -42,8 +42,13 @@ async function downloadSize() {
   const walk = async (dir) => {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else files.push(path);
+      if (entry.isDirectory()) {
+        // The library is fetched piece by piece when a person opens a template, a brush or a
+        // pack, so it is not part of what the studio downloads to start.
+        if (entry.name !== "library") await walk(path);
+      } else {
+        files.push(path);
+      }
     }
   };
   await walk(dist);
