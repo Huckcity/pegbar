@@ -43,7 +43,9 @@ const MAX_CAPTIONS = 256 * 1024;
 const MAX_UPLOAD = MAX_FILM + MAX_POSTER + MAX_CAPTIONS + 64 * 1024;
 const MAX_REPORT = 8 * 1024;
 
-const UPLOADS_PER_HOUR = 10;
+// A person publishing a batch of films is not an attacker: thirty an hour leaves room for a
+// session's worth of uploads while still bounding what one address can store.
+const UPLOADS_PER_HOUR = 30;
 const MANAGE_FAILURES_PER_HOUR = 10;
 const REPORTS_PER_HOUR = 20;
 const GALLERY_SIZE = 60;

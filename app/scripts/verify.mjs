@@ -161,11 +161,14 @@ async function unnamedControls(page) {
     for (const element of document.querySelectorAll("button, input, select, textarea")) {
       if (!(element instanceof HTMLElement)) continue;
       if (element.hidden || element.offsetParent === null) continue;
+      const labelText = [...(element.labels ?? [])]
+        .map((label) => label.textContent?.trim() ?? "")
+        .join(" ")
+        .trim();
       const name =
         element.getAttribute("aria-label") ??
         element.getAttribute("aria-labelledby") ??
-        element.textContent?.trim() ??
-        "";
+        (labelText || element.textContent?.trim() || "");
       if (name.length === 0) {
         unnamed.push(`${element.tagName.toLowerCase()}:${element.getAttribute("data-testid") ?? ""}`);
       }

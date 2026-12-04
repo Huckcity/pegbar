@@ -81,16 +81,7 @@ export default {
     check(vtt.includes(lines[0].text), "the first caption carries its line");
 
     // Published, the captions reach the player page.
-    await h.press("publish");
-    await h.page.getByTestId("publish-format").selectOption("mp4");
-    await h.page.getByTestId("publish-listed").uncheck();
-    await h.press("publish-submit");
-    await h.page.waitForFunction(
-      () => (document.querySelector('[data-testid="publish-url"]')?.value ?? "") !== "",
-      null,
-      { timeout: 240_000 },
-    );
-    const url = await h.page.getByTestId("publish-url").inputValue();
+    const url = await h.publish({ format: "mp4", listed: false });
 
     const phone = await h.page.context().browser().newContext({ viewport: { width: 380, height: 800 } });
     const small = await phone.newPage();

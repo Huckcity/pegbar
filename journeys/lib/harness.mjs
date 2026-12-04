@@ -72,6 +72,38 @@ export class Harness {
     await this.page.getByTestId("templates-dialog").waitFor({ state: "hidden", timeout: 30_000 });
   }
 
+  /**
+   * Publish the film and return its share link. A films Worker that is rate limiting this
+   * address says so in the status line; wait and try again rather than failing the piece.
+   */
+  async publish({ format = "mp4", listed = false, author = null } = {}) {
+    await this.press("publish");
+    await this.page.getByTestId("publish-format").selectOption(format);
+    if (listed) await this.page.getByTestId("publish-listed").check();
+    else await this.page.getByTestId("publish-listed").uncheck();
+    if (author !== null) await this.page.getByTestId("publish-author").fill(author);
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await this.press("publish-submit");
+      const outcome = await this.page
+        .waitForFunction(
+          () => {
+            const url = document.querySelector('[data-testid="publish-url"]')?.value ?? "";
+            const status = document.querySelector('[data-testid="publish-status"]')?.textContent ?? "";
+            if (url !== "") return "published";
+            if (/try again|too many|wait/i.test(status)) return "limited";
+            return false;
+          },
+          null,
+          { timeout: 240_000 },
+        )
+        .then((handle) => handle.jsonValue());
+      if (outcome === "published") return this.page.getByTestId("publish-url").inputValue();
+      this.note("the films Worker was rate limiting this address; waiting before trying again");
+      await this.page.waitForTimeout(30_000);
+    }
+    throw new Error("the films Worker kept refusing the upload");
+  }
+
   /** Save a screenshot of the page. */
   async shot(name, options = {}) {
     await mkdir(this.outDir, { recursive: true });
@@ -180,7 +212,11 @@ export class Harness {
    * input cannot be typed into, and its exact value does not matter to a journey.
    */
   async setSlider(testId, value, min = 1, max = 120) {
-    const box = await this.page.getByTestId(testId).boundingBox();
+    const slider = this.page.getByTestId(testId);
+    // A control below the fold of a scrolling column has to be brought into view first, or the
+    // click lands on whatever is painted at those coordinates.
+    await slider.scrollIntoViewIfNeeded();
+    const box = await slider.boundingBox();
     if (!box) throw new Error(`no slider ${testId}`);
     const fraction = Math.min(Math.max((value - min) / (max - min), 0), 1);
     await this.page.mouse.click(box.x + box.width * fraction, box.y + box.height / 2);
@@ -197,7 +233,9 @@ export class Harness {
    * names its sliders.
    */
   async setSliderByLabel(label, fraction) {
-    const box = await this.page.getByLabel(label).boundingBox();
+    const slider = this.page.getByLabel(label);
+    await slider.scrollIntoViewIfNeeded();
+    const box = await slider.boundingBox();
     if (!box) throw new Error(`no slider labelled ${label}`);
     await this.page.mouse.click(box.x + box.width * fraction, box.y + box.height / 2);
   }

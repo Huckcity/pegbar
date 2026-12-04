@@ -120,16 +120,16 @@ test("an upload without a file part is 400", async () => {
   assert.equal(response.status, 400);
 });
 
-test("the eleventh upload in an hour from one address is 429", async () => {
+test("the thirty-first upload in an hour from one address is 429", async () => {
   const world = await makeWorld({ clock: T0 });
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 30; i++) {
     const response = await world.publish({ title: `Film ${i}` }, { ip: "192.0.2.10" });
     assert.equal(response.status, 201, `upload ${i + 1}: ${response.text}`);
   }
-  const limited = await world.publish({ title: "Film 11" }, { ip: "192.0.2.10" });
+  const limited = await world.publish({ title: "Film 31" }, { ip: "192.0.2.10" });
   assert.equal(limited.status, 429);
   assert.match(limited.headers.get("retry-after"), /^\d+$/);
-  assert.equal(world.r2.objects.size, 10);
+  assert.equal(world.r2.objects.size, 30);
 
   // Another address is untouched.
   const other = await world.publish({ title: "Elsewhere" }, { ip: "192.0.2.11" });

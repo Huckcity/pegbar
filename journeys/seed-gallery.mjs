@@ -50,6 +50,7 @@ async function main() {
       await harness.press("publish");
       await page.getByTestId("publish-format").selectOption("mp4");
       await page.getByTestId("publish-listed").check();
+      await page.getByTestId("publish-author").fill("Pegbar");
       await harness.press("publish-submit");
       await page.waitForFunction(
         () => (document.querySelector('[data-testid="publish-url"]')?.value ?? "") !== "",
@@ -68,7 +69,8 @@ async function main() {
     for (const seed of seeds) {
       if (!listed.includes(seed.title)) throw new Error(`the gallery does not list ${seed.title}`);
     }
-    console.log(`the gallery lists all ${seeds.length} films`);
+    if (!listed.includes("Pegbar")) throw new Error("the gallery does not show the byline");
+    console.log(`the gallery lists all ${seeds.length} films, with their byline`);
 
     await mkdir(dirname(seedsPath), { recursive: true });
     await writeFile(seedsPath, `${JSON.stringify({ seededAt: new Date().toISOString(), seeds }, null, 2)}\n`, {

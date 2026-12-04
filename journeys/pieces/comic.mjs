@@ -142,16 +142,7 @@ export default {
     check(Math.abs(a - b) > 20, `the first panel's figure moves between the drawings (${a.toFixed(0)} then ${b.toFixed(0)})`);
 
     // Publish it to the gallery.
-    await h.press("publish");
-    await h.page.getByTestId("publish-format").selectOption("mp4");
-    await h.page.getByTestId("publish-listed").check();
-    await h.press("publish-submit");
-    await h.page.waitForFunction(
-      () => (document.querySelector('[data-testid="publish-url"]')?.value ?? "") !== "",
-      null,
-      { timeout: 240_000 },
-    );
-    const url = await h.page.getByTestId("publish-url").inputValue();
+    const url = await h.publish({ format: "mp4", listed: true });
     const gallery = `${new URL(url).origin}/gallery`;
     const listed = await (await fetch(gallery)).text();
     check(listed.includes("Four panels"), "the gallery lists the film");

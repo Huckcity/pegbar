@@ -2391,11 +2391,15 @@ input[type="color"] {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.3rem;
   min-width: 0;
 }
 
+/* The switch sits in the table's corner rather than under the paper: a row there costs the
+   camera lane its place on screen at 1440x900, and the lane is where a pan is keyed. */
 .captions-toggle {
+  position: absolute;
+  top: 0.15rem;
+  right: 0.35rem;
   color: var(--dim);
   font-size: 0.72rem;
 }
@@ -2404,11 +2408,11 @@ input[type="color"] {
   accent-color: var(--accent);
 }
 
-/* Over the lower part of the paper: above the caption line and the switch under it. */
+/* Over the lower part of the paper. */
 .captions-overlay {
   position: absolute;
   left: 50%;
-  bottom: 2.85rem;
+  bottom: 0.6rem;
   transform: translateX(-50%);
   max-width: min(82%, 44rem);
   width: max-content;

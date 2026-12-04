@@ -80,16 +80,7 @@ export default {
     await h.shot("03-inside");
 
     // Publish it.
-    await h.press("publish");
-    await h.page.getByTestId("publish-format").selectOption("mp4");
-    await h.page.getByTestId("publish-listed").uncheck();
-    await h.press("publish-submit");
-    await h.page.waitForFunction(
-      () => (document.querySelector('[data-testid="publish-url"]')?.value ?? "") !== "",
-      null,
-      { timeout: 240_000 },
-    );
-    const url = await h.page.getByTestId("publish-url").inputValue();
+    const url = await h.publish({ format: "mp4", listed: false });
     const manage = await h.page.getByTestId("publish-manage-url").inputValue();
     check(url.startsWith("http"), `the share link is a url (${url})`);
     check(manage.includes("#manage="), "the manage link carries its key in the fragment");

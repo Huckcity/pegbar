@@ -42,6 +42,14 @@ export function PublishPanel() {
   const [failed, setFailed] = useState(false);
   const [status, setStatus] = useState("");
   const [record, setRecord] = useState<PublishRecord | null>(null);
+  // The byline the gallery shows. Remembered in this browser, like the manage links.
+  const [author, setAuthor] = useState(() => {
+    try {
+      return window.localStorage.getItem("pegbar.publish.author") ?? "";
+    } catch {
+      return "";
+    }
+  });
   const dialog = useRef<HTMLDialogElement>(null);
 
   const identity = film ? filmIdentity(film) : "";
@@ -86,7 +94,8 @@ export function PublishPanel() {
     setStatus("Exporting the film…");
     try {
       const published = await publishFilm({
-        film,
+        // The byline travels as the film's author, which is what the upload's meta carries.
+        film: author.trim() ? { ...film, meta: { ...film.meta, author: author.trim() } } : film,
         fps,
         title,
         scale: publishScale,
@@ -196,6 +205,26 @@ export function PublishPanel() {
               onChange={(event) => setListed(event.target.checked)}
             />
             <span>List in the gallery</span>
+          </label>
+          <label className="inline-field">
+            <span>By</span>
+            <input
+              type="text"
+              data-testid="publish-author"
+              aria-label="The name the gallery shows"
+              placeholder="Anonymous"
+              maxLength={60}
+              value={author}
+              disabled={busy}
+              onChange={(event) => {
+                setAuthor(event.target.value);
+                try {
+                  window.localStorage.setItem("pegbar.publish.author", event.target.value);
+                } catch {
+                  /* a browser that refuses storage still publishes */
+                }
+              }}
+            />
           </label>
           <button
             type="button"
