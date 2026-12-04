@@ -42,7 +42,7 @@ test('every page is built with a title, canonical, one h1 and the language', () 
   }
 });
 
-test('the product page states every price and the Pro link placeholder', () => {
+test('the product page states every price and links Pro to Stripe', () => {
   const home = read('index.html');
   const text = visible(home);
   for (const price of ['£0', '£79', '£12', '£9 to £19']) assert.ok(text.includes(price), `price ${price}`);
@@ -50,7 +50,12 @@ test('the product page states every price and the Pro link placeholder', () => {
   for (const label of ['Included today', 'Coming in M2', 'Coming in M3', 'Coming in M4', 'What is not here yet']) {
     assert.ok(text.includes(label), label);
   }
-  assert.ok(home.includes('href="{{PEGBAR_PRO_LINK}}"'));
+  // The Pro call to action is a Stripe-hosted payment link, and nothing in the build is left as a
+  // placeholder for a later integration.
+  assert.match(home, /href="https:\/\/buy\.stripe\.com\/[A-Za-z0-9_/]+"/);
+  for (const [path, source] of html()) {
+    assert.ok(!source.includes('{{'), `${path} still has a placeholder`);
+  }
   assert.ok(!text.includes('adds the desktop app'));
   assert.ok(!text.includes('desktop app with Pro'));
   assert.ok(!text.includes('VAT'), 'no VAT line');
