@@ -920,8 +920,8 @@ impl WasmSession {
     pub fn finish_recording(&mut self) -> Result<JsValue, JsValue> {
         let (track, clip) = self.inner.finish_recording().map_err(err)?;
         let object = Object::new();
-        let _ = Reflect::set(&object, &"track".into(), &track.0.into());
-        let _ = Reflect::set(&object, &"clip".into(), &clip.0.into());
+        let _ = Reflect::set(&object, &"track".into(), &(track.0 as u32).into());
+        let _ = Reflect::set(&object, &"clip".into(), &(clip.0 as u32).into());
         Ok(object.into())
     }
 
