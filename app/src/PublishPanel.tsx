@@ -134,7 +134,9 @@ export function PublishPanel() {
     if (!open && element.open) element.close();
   }, [open]);
 
-  // The film may have been published from this browser before: offer its links again.
+  // The film may have been published from this browser before: offer its links again. The
+  // identity is part of the dependency list so that opening a different film while this one is
+  // still in hand reads that film's record instead of keeping this one's.
   useEffect(() => {
     if (!open || !film) return;
     const remembered = recallPublish(film);
@@ -142,7 +144,7 @@ export function PublishPanel() {
     setConfirmingUnpublish(false);
     setStatus(remembered ? "Published earlier from this browser." : "");
     setFailed(false);
-  }, [open]);
+  }, [open, identity]);
 
   // The byline follows the film until a person names themselves in this browser. What the field
   // shows is what the gallery credits, so an untouched field must not read "Anonymous" while the
@@ -158,11 +160,11 @@ export function PublishPanel() {
     if (stored === null) setAuthor(film.meta.author);
   }, [open]);
 
-  // Renaming the film moves the remembered record to its new name.
-  useEffect(() => {
-    if (!film || !record) return;
-    rememberPublish(film, record);
-  }, [identity]);
+  // A record is filed under the identity it was published with and never moved. Moving it when
+  // the identity changed re-filed one film's links under another film's name: opening a second
+  // film in the same session showed the first film's links, and Unpublish there would have
+  // deleted the first film. A film renamed after publishing keeps its links under the old name,
+  // and this dialog offers none until it is published again.
 
   const publish = async () => {
     if (!film || busy) return;
@@ -184,6 +186,8 @@ export function PublishPanel() {
         report: (stage) => setStatus(stage),
       });
       setRecord(published);
+      // File it now, under this film's identity: nothing moves it afterwards.
+      rememberPublish(film, published);
       setStatus(
         published.listed
           ? "Published and listed in the gallery."

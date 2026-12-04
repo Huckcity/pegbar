@@ -3,7 +3,7 @@
 Each milestone is a tagged release. The pieces named here are made in that release's build by the
 journey rig and kept under `journeys/out/`; `docs/SHOWCASE.md` holds their current state.
 
-## Unreleased
+## v0.3.0 — Publish and start from something (4 Dec 2026)
 
 M3, "Publish and start from something". A film starts from a template, a brush or a pack, and
 leaves as a link that plays on a phone or a place in the gallery.
@@ -44,6 +44,25 @@ Five more pieces, made in the real product by the journey rig:
 Accounts, sync across devices and review comments, which are M4; the desktop application,
 scripting and the Studio tier, which are M5. Content packs are free until live Stripe objects
 exist. See `docs/CHARTER.md`.
+
+### What was proven for this release
+
+- **The pieces.** `journeys/run.mjs` makes all twenty-one in the real product, against the
+  deployed build: 21 good, 0 rough, 0 failed.
+- **The feel budgets.** `journeys/feel.mjs` against the deployed build: cold start 1,568 ms over
+  the network, pointer down to pixels 15 ms, new sheet 40 ms, undo 38 ms, playback 45 frames in
+  two seconds, a 61-frame GIF export in 1.5 s, 949 KB for the application and the engine.
+- **The paid tier.** `journeys/licence-proof.mjs` against the deployed build: the studio starts
+  on the free tier, the key unlocks Pro, a full-size GIF exports with no mark, and Pro survives a
+  reload.
+- **The films Worker.** The pieces publish to it, play the share link on a 380 px phone, and take
+  the film down from the manage page; 43 tests cover the API, the pages and the manage script.
+- **The library on the deployed site.** The pieces open templates, pick palettes and import packs
+  against the deployed build, so the studio's own fetch of the library is proven there.
+- **A first-time user.** A cold-user pass made a fifteen-second film from a template with a brush
+  of its own, a music bed and a caption, published it, watched it on a phone and took it down,
+  and reported twenty-one moments of friction. What was fixed and what is written down is in
+  `docs/STATUS.md`.
 
 ## v0.2.0 — Camera, sound and film (4 Dec 2026)
 
