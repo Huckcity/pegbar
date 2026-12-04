@@ -57,4 +57,4 @@ wrong. Those are fixed before the release. A different brief each release.
 
 | Release | Brief | Result |
 |---|---|---|
-| v0.1.0 | "Make a 30-second title animation" | pending |
+| v0.1.0 | "Make a 30-second title animation" | Made: a 30.0-second GIF title card, 720 frames at 24 fps, with a camera push-in, exported at 960×540 with the free-tier mark (`/tmp/cold-user-release/pegbar-title-30s.gif`). The first minute was clear. Fixed from the pass: the film strip growing until it broke the layout, an export that froze the interface, no frame rate or running time shown, "Held for 1 more frames", two controls labelled "Size", a free-limit message in jargon shown twice, no strip scrollbar, the zoom readout not matching what "Key camera here" stores, the strip not following the playhead, hold's add-versus-set meaning, two ways to export, an unreachable export panel, an uneditable "Untitled", a camera bar that looked clickable, "lines" instead of "pixels high", and onion ghosts drawn through their own frame's camera instead of the working frame's. Not in this milestone: a text tool, insert-a-drawing-before, video export in the interface, a "New film" control. |

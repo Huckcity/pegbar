@@ -170,6 +170,7 @@ impl Compositor {
                     rasters,
                     scene_id,
                     at,
+                    frame,
                     &ghost_opts,
                     &mut self.ghost,
                 )?;
@@ -186,6 +187,7 @@ impl Compositor {
             film,
             rasters,
             scene_id,
+            frame,
             frame,
             opts,
             out,
@@ -314,6 +316,7 @@ fn compose_planes(
     rasters: &dyn RasterStore,
     scene_id: SceneId,
     frame: u32,
+    pose_frame: u32,
     opts: &RenderOpts,
     out: &mut Frame,
 ) -> Result<(Vec<DrawingId>, Option<Rect>)> {
@@ -321,7 +324,9 @@ fn compose_planes(
         .scene(scene_id)
         .ok_or(PegbarError::NoSuchScene(scene_id))?;
     let out_size = out.size();
-    let pose = scene.camera.pose_at(frame);
+    // The sheets are stacked under one camera, so a ghost is seen through the pose of the frame
+    // being worked on, not through the pose of its own frame.
+    let pose = scene.camera.pose_at(pose_frame);
     let mut drawings = Vec::new();
     let mut bounds: Option<Rect> = None;
     for plane in &scene.planes {
@@ -1194,6 +1199,48 @@ mod tests {
         assert!(
             near_x + 8 <= far_x,
             "the near plane moved further: near at {near_x}, far at {far_x}"
+        );
+    }
+
+    #[test]
+    fn a_ghost_is_drawn_through_the_camera_of_the_frame_being_worked_on() {
+        let (mut film, mut store, _engine, mut comp) = world();
+        // Two different sheets, so the test can tell the ghost from the drawing being worked on.
+        let first = square(&mut film, &mut store, (20, 20), 8);
+        let second = square(&mut film, &mut store, (44, 44), 8);
+        film.scenes[0].planes[0].splice(0, 1, Some(first));
+        film.scenes[0].planes[0].splice(1, 1, Some(second));
+
+        // The camera is at home on frame 0 and zoomed out to half on frame 1.
+        let home = film.scenes[0].camera.keys[0];
+        film.scenes[0].camera.keys.push(CameraKey {
+            frame: 1,
+            zoom: 0.5,
+            ..home
+        });
+
+        let mut opts = RenderOpts::editor(64, 64);
+        opts.guides = false;
+        opts.pegbar = false;
+        opts.onion = Some(OnionSkin {
+            before: 1,
+            after: 0,
+            opacity: 0.5,
+            previous: Color::rgb(0, 0, 255),
+            next: Color::rgb(255, 0, 0),
+            all_planes: true,
+        });
+        let frame = comp.render(&film, &store, SCENE, 1, &opts).expect("render");
+        // The ghost of frame 0 sits where the working frame's camera puts it: half size, towards
+        // the centre of the field.
+        assert!(
+            alpha_at(&frame, 29, 29) > 0,
+            "the ghost is drawn through the working frame's camera"
+        );
+        assert_eq!(
+            alpha_at(&frame, 21, 21),
+            0,
+            "and not through the camera of its own frame"
         );
     }
 
