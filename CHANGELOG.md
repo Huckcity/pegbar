@@ -11,6 +11,11 @@ journey rig and kept under `journeys/out/`; `docs/SHOWCASE.md` holds their curre
   The first line on a blank sheet was not affected, which is why the pieces never showed it.
 - **Two new feel budgets**: every move of a held pointer must put more ink on the screen, and the
   slowest of them must do it within 50 ms.
+- **Pro is £9 once** (it was £79). The site, the share card and the licence Worker's shop front
+  say so, and a sandbox purchase at £9 unlocks Pro in the studio.
+- **Only what is on sale is offered.** The shop front described Pro as including scripting and a
+  desktop app and sold Studio; it now says what Pro does and offers Pro alone. The terms lose
+  the desktop application, the Studio subscription and the pack clauses.
 
 ## v0.3.1 — A clearer desk (4 Dec 2026)
 

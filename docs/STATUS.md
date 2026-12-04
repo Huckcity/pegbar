@@ -5,8 +5,9 @@ from the next actions. Do not re-plan from scratch.
 
 ## Now
 
-- **Milestone:** M3, "Publish and start from something", is released as `v0.3.0`, and `v0.3.1`
-  "A clearer desk" is the build that is live. M2 "Camera, sound and film" is `v0.2.0` and M1
+- **Milestone:** M3, "Publish and start from something", is released as `v0.3.0`; `v0.3.1`
+  "A clearer desk" reworked the studio, and `v0.3.2` "The line follows the pencil" is the build
+  that is live. M2 "Camera, sound and film" is `v0.2.0` and M1
   "First film" `v0.1.0`.
 - **`v0.3.1` is a polish release with no new pieces.** The studio is laid out around the paper:
   a one-row header with Export behind one button, four tabs on the left (Draw, Film, Sound,
@@ -42,14 +43,17 @@ from the next actions. Do not re-plan from scratch.
 
 ## What the checks say, against the deployed build
 
-The deployed build is `v0.3.1`; these are the numbers the release was cut on, 4 Dec 2026.
+The deployed build is `v0.3.2`; these are the numbers the release was cut on, 4 Dec 2026.
 
 - `PEGBAR_URL=<origin>/app/ node journeys/run.mjs`: 21 good, 0 rough, 0 failed.
-- `PEGBAR_URL=<origin>/app/ node journeys/feel.mjs`: every budget holds (cold start 2,080 ms over
-  the network, pointer 15 ms, new sheet 68 ms against a budget of 80, undo 45 ms against 60,
-  playback 43 frames in two seconds, GIF export 1.6 s, download 952 KB). New sheet and undo are
-  slower than at `v0.3.0` (40 ms and 38 ms), measured on a desktop that was not idle; measure
-  them again before adding anything to the studio's render path.
+- `PEGBAR_URL=<origin>/app/ node journeys/feel.mjs`: every budget holds (cold start 896 ms over
+  the network, pointer 15 ms, a held pointer draws on 12 moves of 12 and the slowest takes 27 ms,
+  new sheet 75 ms against a budget of 80, undo 57 ms against 60, playback 43 frames in two
+  seconds, GIF export 1.5 s, download 952 KB). New sheet and undo are measured through the rig's
+  round trips and swing by 30 ms from run to run on a desktop that is not idle (undo itself is
+  3 ms in the page); they sit near their limits since the tabs stay mounted, so a failure there
+  is first rerun on a quiet machine. The two held-pointer budgets exist because a line that only
+  appeared on release passed every other check.
 - `PEGBAR_URL=<origin>/app/ node journeys/licence-proof.mjs publish/.sandbox/pro.key`: the studio
   starts free, the key unlocks Pro, a full-size GIF exports with no mark, and Pro survives a
   reload.
@@ -193,8 +197,14 @@ Four defects the passes did not find were found by the release proofs and are fi
   `https://github.com/Huckcity/pegbar/releases`, repository public. `v0.3.0` carries the M3
   pieces' films and proof screenshots as assets.
 - **What the tiers unlock today:** the whole studio is free; Free exports up to 720 pixels high
-  with the mark; Pro (£79 once) removes the mark and exports up to 2160. Nothing reachable is
-  gated behind Studio, so the site shows Studio and the paid packs as planned, with no button.
+  with the mark; Pro (£9 once, set by Adam's "make it really cheap" on 4 Dec 2026) removes the
+  mark and exports up to 2160. Nothing reachable is gated behind Studio, so the site shows Studio
+  and the paid packs as planned, with no button, and the licence Worker's config carries no
+  Studio price, which takes Studio off its shop front and makes its checkout answer 503.
+- **Pro keys stay perpetual and offline.** At £9 a refunded key that keeps working costs less
+  than an expiry or an online check would cost every paying customer.
+- **Owner:** Dex (with Bass Woodshed and DAW X-Ray), from the 07:00 owner round; the charter is
+  in `bass-woodshed`, because this repository is public.
 - **Engine defects found while making the sample films, not fixed:**
   - With a fractional camera transform some frames have a one-pixel fully transparent row or
     column, which exports as a white line. Kite shows it around frames 34 to 36. The lighthouse
@@ -227,21 +237,33 @@ Four defects the passes did not find were found by the release proofs and are fi
    comments pinned to a frame. Release `v0.4.0`.
 2. Keep the release train: deploy the films Worker and the site, run every journey and the feel
    budgets against the deployed build, write the release notes, tag, attach the films.
-3. When Adam answers the approvals below, buy the domain, create the live Stripe objects and
-   switch the licence Worker to live mode.
+3. Once `pegbar.app` is bought (the one step below that is Adam's), move the site to it and do
+   the live Stripe flip in the same pass.
 
 ## Approvals Adam owes
 
-On the board as `Huckcity/ops#22` (Waiting on Adam, due 5 Dec 2026):
+On the board as `Huckcity/ops#22`. Adam said on 4 Dec 2026 to use best judgement on the domain,
+live Stripe, the key policy, the terms and the owner; the decisions are above. One step is still
+his, because the permission check refused it to an agent:
 
-- Domain: `pegbar.app` (unregistered on 4 Dec 2026; `pegbar.studio` and `pegbar.dev` also free).
-  With it: deploy with `PEGBAR_DOMAIN`, move the films Worker's `PUBLIC_ORIGIN`, `SITE_ORIGIN` and
-  its hard-coded CORS origin, and set up the `support@` mailbox.
-- Live Stripe objects for Pro (£79 one-off) on the ALGD shared account, and a live
-  `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. The proof uses ALGD Tests, and the site's buy
-  button is still the Stripe test link (`proLink` in `site/src/config.mjs`). Studio (£12 per seat
-  per month) needs no live object until it unlocks something.
-- Whether the terms page should keep its desktop-app and Studio-billing clauses while neither is
-  on sale.
-- A refund and revocation policy for the perpetual Pro key.
-- Which owner agent takes Pegbar; until one is chartered its issues go to any agent.
+- **Buy `pegbar.app`** (available, 8.20 USD for the first year at Cloudflare Registrar):
+  `secrets run CLOUDFLARE_TOKEN=CLOUDFLARE_REGISTRAR_TOKEN -- node bin/factory.mjs buy pegbar.app --yes --max-price 10`
+  in a clone of `Huckcity/factory`, or the Cloudflare dashboard.
+
+Then an agent does the rest in one pass:
+
+1. Deploy the site with `PEGBAR_DOMAIN=pegbar.app scripts/deploy-site.sh`; route `support@` to
+   `adam@algd.store`; move the films Worker's `PUBLIC_ORIGIN`, `SITE_ORIGIN` and its hard-coded
+   CORS origin; add the Search Console property and sitemap; update the estate register and
+   Lookout.
+2. The live Stripe flip on ALGD shared (`acct_1UKO7rISCz7PyaP9`), per the `stripe-live` skill: a
+   Pegbar Pro product, a £9 one-off price and a payment link that returns to
+   `/claim#session_id={CHECKOUT_SESSION_ID}`; a live webhook endpoint at `/api/stripe`; a fresh
+   production signing key (`LICENCE_PRIVATE_KEY`, with its public half in
+   `app/src/licence-key.ts` and the engine, so sandbox keys stop unlocking production);
+   `LIVEMODE=true`, the live price and link in `publish/wrangler.jsonc`, and
+   `STRIPE_SECRET_KEY` set to the ALGD restricted key. That key reads Checkout Sessions only,
+   which is all the claim page and the webhook need; `/api/checkout` then cannot create a
+   session, and the shop front already sends buyers to the payment link instead.
+3. `proLink` in `site/src/config.mjs` becomes the live link; read the live link, price and
+   webhook back (`active`, `livemode: true`, 900 GBP) and check `/api/health`.

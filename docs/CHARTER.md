@@ -35,10 +35,10 @@ users about £216 a year, Moho users $399.99 once, DigiCel FlipBook users $99.99
 
 | Tier | Price | What it is |
 |---|---|---|
-| Free | £0 | Browser app: draw, flip, onion skin, exposure sheet, playback, sound, publish a share link. Export GIF, MP4 and PNG sequence up to 720p with a small Pegbar mark. Unlimited local projects, 100 MB hosted. |
-| Pro | £79 one-off | Free without the mark, 1080p and 4K export, sprite sheets, WebM with alpha, APNG, WebP, PSD and OpenRaster in and out, rotoscope, lip-sync, every brush and paper pack, scripting, and the desktop app with an offline licence key. |
-| Studio | £12 per seat per month | Pro for every seat, plus a shared library, review links with frame-pinned comments, 8K export, batch rendering and 100 GB per seat. |
-| Content packs | £9 to £19 each | Brush packs, paper stocks and sound packs. |
+| Free | £0 | The whole studio in the browser: every tool, sound, the camera, reference planes, lip-sync, every export format, templates, the library and publishing. Exports are up to 720 pixels high with a small Pegbar mark. |
+| Pro | £9 one-off | Exports with no mark, up to 2160 pixels high. Set on 4 Dec 2026 (it was £79): a price a hobbyist pays without thinking, for the two things the code gates. |
+| Studio | £12 per seat per month, planned | Not on sale: it unlocks nothing yet. Planned with accounts, a shared library, review links with frame-pinned comments and batch rendering. |
+| Content packs | planned | Not on sale; the two packs in the library are free. |
 
 Licensing: Ed25519 offline keys for the desktop app and the CLI, issued by a Cloudflare Worker from
 a Stripe webhook; Stripe subscriptions for Studio. Proven in the ALGD Tests sandbox before any live
