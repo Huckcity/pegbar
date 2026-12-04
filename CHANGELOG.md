@@ -3,6 +3,48 @@
 Each milestone is a tagged release. The pieces named here are made in that release's build by the
 journey rig and kept under `journeys/out/`; `docs/SHOWCASE.md` holds their current state.
 
+## Unreleased
+
+M3, "Publish and start from something". A film starts from a template, a brush or a pack, and
+leaves as a link that plays on a phone or a place in the gallery.
+
+### What a person can make
+
+Five more pieces, made in the real product by the journey rig:
+
+17. A fifteen-second animated logo made from a template, in my own colours.
+18. A birthday card made from a template and published as a link that plays on a phone.
+19. A four-panel comic strip that animates, published to the gallery.
+20. A two-minute explainer with voice-over and captions.
+21. A brush pack I made, exported, and opened in another project.
+
+### What is in it
+
+- **Templates.** New film from a template: the library's starter templates plus four new ones (a
+  logo sting, a birthday card, a four-panel comic, a two-minute explainer), each with its timing
+  and camera already keyed and its construction guides on a reference plane an export never
+  contains.
+- **The library in the studio.** The sixteen starter brushes, six palettes and four papers are
+  reachable for the first time, beside the brushes a person makes.
+- **The brush editor and packs.** Every brush parameter with a live preview; a saved brush joins
+  the picker; the person's brushes export as a pack, and any pack imports from a file or from the
+  library.
+- **Sample films.** Two finished films to open and play.
+- **Publishing.** A film exports to MP4, WebM or GIF, gets a poster frame and its captions, and
+  uploads to the films Worker. The studio shows a share link and a manage link; the manage link's
+  key lives in the URL fragment, so it is never sent to the server, and it is the only way to take
+  a film down.
+- **The player and the gallery.** A share link plays on a 380 px phone with its captions; a film
+  that asks to be listed appears in the gallery with its byline.
+- **Captions.** The dialogue cues become WebVTT: shown over the light table during playback,
+  downloaded beside the film, and sent with a publish so the player page carries them.
+
+### What is not in it yet
+
+Accounts, sync across devices and review comments, which are M4; the desktop application,
+scripting and the Studio tier, which are M5. Content packs are free until live Stripe objects
+exist. See `docs/CHARTER.md`.
+
 ## v0.2.0 — Camera, sound and film (4 Dec 2026)
 
 M2, "Camera, sound and film". The camera moves, sound goes under a film, and a film exports in
