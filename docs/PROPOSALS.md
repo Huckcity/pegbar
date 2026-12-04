@@ -331,3 +331,7 @@ The orchestrator applies proposals; this is where each one stands and why.
   wasm passthroughs would leave the operations just as unreachable. Apply all three in one pass
   together with the passthroughs, when the exposure sheet gains a numbering choice, run timing and
   a scene cut.
+
+**One consequence of a cut, for whoever builds the sheet interface:** `insert_cut` gives the new
+scene's planes new ids, so the film's active plane still names the old scene's plane. Switching to
+the new scene has to re-pick an active plane, and undoing the cut has to restore the previous one.
