@@ -124,7 +124,8 @@ export const SoundPanel = memo(function SoundPanel() {
   }
 
   const importSound = async (file: File) => {
-    importFile(await bytesOf(file), "auto", file.name);
+    // A sound bed belongs at the start of the scene, not at the playhead.
+    importFile(await bytesOf(file), "auto", file.name, 0);
     const after = getState().film?.sound.tracks ?? [];
     const newest = after[after.length - 1];
     if (newest) setSelected(newest.id);

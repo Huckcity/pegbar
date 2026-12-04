@@ -191,7 +191,8 @@ export const CameraLane = memo(function CameraLane() {
         </label>
       </div>
       <p className="camera__hint" id="camera-centre-hint">
-        The camera centre is in field pixels; 0 is the left or top edge.
+        The camera centre is in field pixels; 0 is the left or top edge. Moving any camera control
+        writes a key at the playhead, so the lane changes as you drag.
       </p>
     </section>
   );

@@ -57,6 +57,8 @@ export function ExportBar() {
     if (format === "webm" && !support.webm) setExportFormat(support.mp4 ? "mp4" : "gif");
   }, [format, support]);
 
+  if (!film) return null;
+
   return (
     <div className="film-export" aria-label="Export the film">
       <label className="inline-field">
@@ -95,10 +97,18 @@ export function ExportBar() {
           value={String(scale)}
           onChange={(event) => setExportScale(Number(event.target.value))}
         >
-          <option value="2">Double (4K)</option>
-          <option value="1">Field size</option>
-          <option value="0.5">Half</option>
-          <option value="0.25">Quarter</option>
+          <option value="2">
+            Double (4K) — {film.field.w * 2}×{film.field.h * 2}
+          </option>
+          <option value="1">
+            Field size — {film.field.w}×{film.field.h}
+          </option>
+          <option value="0.5">
+            Half — {film.field.w / 2}×{film.field.h / 2}
+          </option>
+          <option value="0.25">
+            Quarter — {film.field.w / 4}×{film.field.h / 4}
+          </option>
         </select>
       </label>
       <label className="check" title="WebM keeps the alpha; MP4 cannot carry one">
@@ -109,7 +119,7 @@ export function ExportBar() {
           checked={transparent}
           onChange={(event) => setExportTransparent(event.target.checked)}
         />
-        <span>Clear background</span>
+        <span>Transparent background</span>
       </label>
       <button
         type="button"
@@ -125,6 +135,11 @@ export function ExportBar() {
         className="button button--small"
         data-testid="export-atlas"
         disabled={!atlasReady || exporting}
+        title={
+          atlasReady
+            ? "Download the atlas for the sprite sheet just exported"
+            : "Export a sprite sheet first: the next click writes its atlas"
+        }
         onClick={exportAtlas}
       >
         Atlas JSON

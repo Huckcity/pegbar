@@ -244,15 +244,27 @@ export const ExposureSheet = memo(function ExposureSheet() {
         >
           Add {addCount} {addCount === 1 ? "frame" : "frames"}
         </button>
-        <button type="button" className="button" data-testid="hold-1" onClick={() => holdFrames(1)}>
-          Add 1
+        <button
+          type="button"
+          className="button"
+          data-testid="hold-1"
+          aria-label="Hold this drawing for one more frame"
+          onClick={() => holdFrames(1)}
+        >
+          +1
         </button>
-        <button type="button" className="button" data-testid="hold-2" onClick={() => holdFrames(2)}>
-          Add 2
+        <button
+          type="button"
+          className="button"
+          data-testid="hold-2"
+          aria-label="Hold this drawing for two more frames"
+          onClick={() => holdFrames(2)}
+        >
+          +2
         </button>
         <span className="sheet__result" aria-live="polite">
           {run
-            ? `Run ${run.len} → ${runAfter} ${runAfter === 1 ? "frame" : "frames"}`
+            ? `Held for ${run.len}; adding ${addCount} makes it ${runAfter}`
             : `Adds ${addCount} blank ${addCount === 1 ? "frame" : "frames"}`}
         </span>
         <button
@@ -354,7 +366,7 @@ export const ExposureSheet = memo(function ExposureSheet() {
             </select>
           </label>
           <label className="inline-field inline-field--grow">
-            <span>At frame {frame + 1}</span>
+            <span>At the playhead, frame {frame + 1}</span>
             <input
               type="text"
               value={cueText}
@@ -386,6 +398,11 @@ export const ExposureSheet = memo(function ExposureSheet() {
             No dialogue or sound cues yet. Put the playhead on a frame and write one above.
           </p>
         ) : null}
+        <p className="panel__note cue-form__note">
+          A dialogue cue can be lip-synced: it becomes one mouth shape per sound, marked V on the
+          sheet (rest, ah, ee, oh, oo, closed, teeth, tongue), with one frame between words. The
+          mouths themselves are drawn by hand, on the frames the shapes land on.
+        </p>
       </form>
 
       <p className="sheet__foot">

@@ -27,6 +27,7 @@ import {
   redo,
   setChannel,
   commitFilmTitle,
+  dismissError,
   setFilmTitle,
   setFps,
   setTool,
@@ -267,13 +268,19 @@ export function App() {
       {state.error ? (
         <div className="studio__error" data-testid="error" role="alert">
           <span>{state.error}</span>
-          <button
-            type="button"
-            className="button button--small"
-            onClick={() => window.location.reload()}
-          >
-            Reload the studio
-          </button>
+          {state.errorFatal ? (
+            <button
+              type="button"
+              className="button button--small"
+              onClick={() => window.location.reload()}
+            >
+              Reload the studio
+            </button>
+          ) : (
+            <button type="button" className="button button--small" onClick={dismissError}>
+              Dismiss
+            </button>
+          )}
         </div>
       ) : null}
 

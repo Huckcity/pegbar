@@ -79,6 +79,35 @@ journey can: the film strip grew until it broke the layout because every duplica
 for 1 more frames"; two controls both labelled "Size"; a free-limit message in jargon, shown
 twice; no scrollbar on the strip. All of it is fixed.
 
+The M2 pass made a ten-second film with a camera move, imported music, lip-synced a line and
+exported it, and reported eighteen moments of friction. Fixed here:
+
+- **A video export with sound** was the pass's single biggest ask, and pass C delivered it: MP4
+  and WebM carry the mix and the frame rate.
+- **A reference plane was invisible**, so a video could be imported but not traced.
+- **A free-tier video carried no mark.**
+- **The error banner pushed the studio down**, so a click meant for the light table landed on the
+  canvas as a mark. The banner is an overlay now, and only a trapped engine offers a reload.
+- **A blocked microphone** said "Permission denied" beside a reload button. It now says how to
+  allow the microphone, and the banner can be dismissed.
+- **The cue column was too narrow** and Lip-sync sat on top of the line; the hold preview read as
+  the current hold; "At frame 1" looked like an input; the export sizes had no pixel dimensions;
+  the quick-add buttons both said "Add 2"; an imported sound landed at the playhead rather than at
+  the start of the scene; and an erase reported "Drawn".
+- **Lip-sync had no legend.** The cue form now says what the V marks mean and that the mouths are
+  drawn by hand.
+
+Written down rather than fixed:
+
+- Drawing on a held frame edits the whole hold; there is no "new drawing here", so a person who
+  wants one drawing per mouth shape has to plan the holds first.
+- The sound timeline is a flat bar: no trim, zoom or film-end marker, and a clip cannot be dragged
+  after it is placed.
+- Deleting a dialogue cue leaves the mouth shapes it generated.
+- The exposure sheet does not follow the playhead when it is scrolled by hand.
+- A PNG sequence carries no frame-rate manifest, so the rate lives only in the studio.
+- The light table's ghost of the neighbouring sheets can be mistaken for the current drawing.
+
 Two defects the passes did not find were found by the release proofs and are fixed:
 
 - **The deployed studio never started.** `_headers` adds the site-wide Content-Security-Policy to

@@ -74,6 +74,8 @@ export interface ExportProgress {
 export interface State {
   ready: boolean;
   error: string | null;
+  /** Whether the error needs a reload: only a trapped engine does. */
+  errorFatal: boolean;
   film: Film | null;
   frame: number;
   playing: boolean;
@@ -216,6 +218,7 @@ let paintHandle: number | null = null;
 const state: State = {
   ready: false,
   error: null,
+  errorFatal: false,
   film: null,
   frame: 0,
   playing: false,
@@ -330,8 +333,18 @@ function fail(error: unknown): void {
   state.error = limit
     ? `Free exports are limited to ${limit[1]} pixels high; this one is ${limit[2]}. Choose Half or Quarter, or unlock Pro.`
     : raw;
+  // Only a trapped engine needs a reload. A size limit, a blocked microphone or a file that
+  // would not open does not, and offering a reload there reads as though the studio has crashed.
+  state.errorFatal = error instanceof WebAssembly.RuntimeError;
   // The banner carries the detail once; the header says only that something stopped.
   state.status = "Stopped: see the message below";
+  emit();
+}
+
+/** Clear the message. The studio carries on; only a trapped engine needs a reload. */
+export function dismissError(): void {
+  state.error = null;
+  state.errorFatal = false;
   emit();
 }
 
@@ -740,7 +753,7 @@ export function strokeEnd(): void {
     state.painting = false;
     if (strokeDrawing !== null) thumbnailCache.delete(strokeDrawing);
     strokeDrawing = null;
-    state.status = "Drawn";
+    state.status = state.tool === "eraser" ? "Erased" : state.tool === "fill" ? "Filled" : "Drawn";
     // The first-run card stays put until the stroke ends, so the paper does not move under the
     // pointer during the very first line.
     markFirstRunSeen();
@@ -1384,6 +1397,24 @@ async function beginTake(): Promise<void> {
     emit();
   } catch (error) {
     state.recording = false;
+    // A blocked microphone is the common case, and a bare "Permission denied" with a reload
+    // button reads as a crash. Say what to do instead.
+    const name = error instanceof DOMException ? error.name : "";
+    if (name === "NotAllowedError" || name === "SecurityError") {
+      state.error =
+        "The browser is blocking the microphone. Allow it for this site in the address bar, then press Record again.";
+      state.errorFatal = false;
+      state.status = "Microphone blocked";
+      emit();
+      return;
+    }
+    if (name === "NotFoundError") {
+      state.error = "No microphone was found. Connect one, then press Record again.";
+      state.errorFatal = false;
+      state.status = "No microphone";
+      emit();
+      return;
+    }
     fail(error);
   }
 }
@@ -1890,7 +1921,17 @@ export function exportAtlas(): void {
   emit();
 }
 
-export function importFile(bytes: Uint8Array, kind: ImportOpts["kind"], name: string): void {
+/**
+ * Import a file into the film. `startFrame` is where an imported sound starts; it defaults to
+ * the playhead, and the sound panel passes 0 so a music bed lands at the start of the scene
+ * rather than wherever the person happened to be looking.
+ */
+export function importFile(
+  bytes: Uint8Array,
+  kind: ImportOpts["kind"],
+  name: string,
+  startFrame = state.frame,
+): void {
   guard(() => {
     const film = state.film;
     if (!film) return;
@@ -1901,7 +1942,7 @@ export function importFile(bytes: Uint8Array, kind: ImportOpts["kind"], name: st
       kind,
       scene: scene.id,
       plane: null,
-      startFrame: state.frame,
+      startFrame,
       hold: 2,
       channel: state.channel,
       name,

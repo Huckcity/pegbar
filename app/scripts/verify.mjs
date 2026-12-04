@@ -921,8 +921,16 @@ async function videoOnAFreshFilm(browser, url, errors) {
       context2d.drawImage(video, 0, 0);
       const pixels = context2d.getImageData(0, 0, canvas.width, canvas.height).data;
       let dark = 0;
-      for (let at = 0; at < pixels.length; at += 4) {
-        if (pixels[at] < 200 || pixels[at + 1] < 200 || pixels[at + 2] < 200) dark += 1;
+      // The free tier's mark is dark and belongs in the bottom-right corner; the reference must
+      // not be anywhere else, so the corner is left out of the count.
+      const markWidth = Math.min(160, canvas.width);
+      const markHeight = Math.min(40, canvas.height);
+      for (let y = 0; y < canvas.height; y += 1) {
+        for (let x = 0; x < canvas.width; x += 1) {
+          if (x >= canvas.width - markWidth && y >= canvas.height - markHeight) continue;
+          const at = (y * canvas.width + x) * 4;
+          if (pixels[at] < 200 || pixels[at + 1] < 200 || pixels[at + 2] < 200) dark += 1;
+        }
       }
       video.remove();
       URL.revokeObjectURL(objectUrl);
@@ -932,7 +940,7 @@ async function videoOnAFreshFilm(browser, url, errors) {
     assert.equal(frame.height, 270);
     assert(
       frame.dark <= frame.total * 0.001,
-      `the reference plane stayed out of the export (${frame.dark} dark pixels)`,
+      `the reference plane stayed out of the export (${frame.dark} dark pixels outside the mark's corner)`,
     );
 
     // The same silent film can be an MP4, which proves the H.264 path and the MP4 muxer even on
