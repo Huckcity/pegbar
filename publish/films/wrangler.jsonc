@@ -1,0 +1,25 @@
+{
+  "name": "pegbar-films",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-04",
+  "account_id": "e94a36090777d8eea8968737e7c9ffe8",
+  "workers_dev": true,
+  "observability": { "enabled": true, "redact_query_string": true },
+  "tail_consumers": [{ "service": "lookout-tail" }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pegbar-films",
+      "database_id": "a2c26a97-9891-4c33-8ea1-8eb51f3c094f"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "pegbar-films"
+    }
+  ],
+  "vars": {
+    "PUBLIC_ORIGIN": "https://pegbar-films.adam-p-gibbons.workers.dev"
+  }
+}
