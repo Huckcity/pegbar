@@ -23,6 +23,7 @@ import {
   writeSession,
   type AutoState,
 } from "./persist";
+import { playbackSize } from "./playback-size";
 import { openedShortNotice, roomNotice } from "./room";
 import { exposureRuns, nextCueId, planHold, runAt, stepDrawing } from "./sheet";
 import { playbackSeconds, startSound, startTake, stopSound, stopTake, takeActive } from "./sound";
@@ -2352,17 +2353,20 @@ function putPixels(
 }
 
 /**
- * Render the current frame into a canvas at the film's own resolution. The canvas is scaled down
- * by CSS to fit the light table, but the pixels stay in film coordinates: the journeys and the
- * measuring tools read them the way the film is written.
+ * Render the current frame into a canvas. A still frame is rendered at the film's own
+ * resolution and scaled down by CSS to fit the light table, so the pixels stay in film
+ * coordinates: the journeys and the measuring tools read them the way the film is written, and
+ * a drawing hand sees every pixel it puts down. A playing film is rendered at the size it is
+ * shown, and the frame it stops on is painted again in full.
  */
 export function paint(canvas: HTMLCanvasElement): void {
   const film = state.film;
   if (!film || !engine) return;
   const scene = activeScene(film);
   if (state.frame < 0 || state.frame >= scene.length) return;
-  const width = film.field.w;
-  const height = film.field.h;
+  const { width, height } = state.playing
+    ? playbackSize(film.field, canvas.getBoundingClientRect().width, window.devicePixelRatio || 1)
+    : { width: film.field.w, height: film.field.h };
   const pixels = engine.renderFrame(scene.id, state.frame, editorRenderOpts(film, width, height));
   putPixels(canvas, pixels, width, height);
 }
