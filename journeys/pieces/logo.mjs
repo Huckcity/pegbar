@@ -55,12 +55,10 @@ export default {
     await h.page.context().addInitScript(() => localStorage.setItem("pegbar.firstRunDone", "1"));
     await h.open();
 
-    await h.press("templates");
-    await h.press("template-logo-sting");
-    await h.press("template-open");
+    await h.openTemplate("logo-sting");
     let film = await h.film();
     const scene = film.scenes[0];
-    checkEqual(film.fps, 24, "the template plays at 24 frames a second");
+    checkEqual(film.fps.num, 24, "the template plays at 24 frames a second");
     checkEqual(scene.length, 360, "the template is fifteen seconds long");
     check(
       scene.planes.some((plane) => plane.kind === "reference"),
@@ -112,7 +110,7 @@ export default {
     return {
       state: "good",
       notes: [
-        `the template's ${scene.length} frames at ${film.fps} fps, drawn in ${colours.length} colours from the Blueprint palette`,
+        `the template's ${scene.length} frames at ${film.fps.num} fps, drawn in ${colours.length} colours from the Blueprint palette`,
         `${exposures.length} drawings, one part each, and a GIF of ${info.frameCount} frames`,
       ],
     };

@@ -19,9 +19,7 @@ export default {
     await h.page.context().addInitScript(() => localStorage.setItem("pegbar.firstRunDone", "1"));
     await h.open();
 
-    await h.press("templates");
-    await h.press("template-birthday-card");
-    await h.press("template-open");
+    await h.openTemplate("birthday-card");
     const film = await h.film();
     const scene = film.scenes[0];
     check(scene.length >= 120, `the card template is ${scene.length} frames`);

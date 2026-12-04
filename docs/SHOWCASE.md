@@ -26,11 +26,11 @@ the released build and worth showing).
 | 14 | A rotoscope: a video of a hand traced over twenty-four frames | M2 | `roto` | good |
 | 15 | A film exported as a layered PSD that opens with its planes intact | M2 | `psd` | good |
 | 16 | A 1080p WebM with alpha for a game cutscene | M2 | `webm` | good |
-| 17 | A fifteen-second animated logo made from a template, in my own colours | M3 | `logo` | not started |
+| 17 | A fifteen-second animated logo made from a template, in my own colours | M3 | `logo` | good |
 | 18 | A birthday card made from a template and published as a link that plays on a phone | M3 | `card` | not started |
 | 19 | A four-panel comic strip that animates, published to the gallery | M3 | `comic` | not started |
 | 20 | A two-minute explainer with voice-over and captions | M3 | `explainer` | not started |
-| 21 | A brush pack I made, exported, and opened in another project | M3 | `brushpack` | not started |
+| 21 | A brush pack I made, exported, and opened in another project | M3 | `brushpack` | good |
 | 22 | A film reviewed by someone else, with comments pinned to frames | M4 | `review` | not started |
 | 23 | A five-minute short assembled from six scenes in the desktop app and rendered in batch | M5 | `desktop` | not started |
 | 24 | A script that recolours every drawing in a film and renumbers the exposure sheet | M5 | `script` | not started |

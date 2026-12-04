@@ -60,9 +60,7 @@ export default {
     await h.page.context().addInitScript(() => localStorage.setItem("pegbar.firstRunDone", "1"));
     await h.open();
 
-    await h.press("templates");
-    await h.press("template-comic-four-panel");
-    await h.press("template-open");
+    await h.openTemplate("comic-four-panel");
     const film = await h.film();
     const scene = film.scenes[0];
     const keys = scene.camera.keys;

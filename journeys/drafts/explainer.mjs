@@ -22,9 +22,7 @@ export default {
     await h.page.context().addInitScript(() => localStorage.setItem("pegbar.firstRunDone", "1"));
     await h.open();
 
-    await h.press("templates");
-    await h.press("template-explainer-two-minute");
-    await h.press("template-open");
+    await h.openTemplate("explainer-two-minute");
     const film = await h.film();
     const scene = film.scenes[0];
     checkEqual(film.fps, 24, "the template plays at 24 frames a second");

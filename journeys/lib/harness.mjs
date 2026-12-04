@@ -61,6 +61,17 @@ export class Harness {
     }
   }
 
+  /**
+   * Start a new film from a library template. The dialog reads the library and replaces the film
+   * asynchronously, so wait for the dialog to close rather than reading the film straight away.
+   */
+  async openTemplate(id) {
+    await this.press("templates");
+    await this.press(`template-${id}`);
+    await this.press("template-open");
+    await this.page.getByTestId("templates-dialog").waitFor({ state: "hidden", timeout: 30_000 });
+  }
+
   /** Save a screenshot of the page. */
   async shot(name, options = {}) {
     await mkdir(this.outDir, { recursive: true });
