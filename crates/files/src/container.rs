@@ -18,8 +18,15 @@ const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DRAWINGS: usize = 100_000;
 /// The largest drawing canvas, in pixels.
 const MAX_DRAWING_PIXELS: u64 = 64_000_000;
-/// The most pixels all drawings may hold together.
-const MAX_TOTAL_PIXELS: u64 = 256_000_000;
+/// The most canvas area all drawings may claim together, drawn on or not. Every claimed pixel is
+/// inflated and looked at, so this bounds the time a hostile file can take; it is about 3,800
+/// full 1080p sheets.
+const MAX_TOTAL_PIXELS: u64 = 8_000_000_000;
+/// The most memory the drawings may hold once loaded. A canvas keeps only the tiles that carry
+/// ink, so this counts what a film really uses and a long film of line drawings fits where the
+/// same number of blank-to-the-edges canvases would not. The studio runs in a 4 GiB address
+/// space with the caches and the undo history beside the drawings.
+const MAX_RASTER_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// The largest sound buffer this build reads, in bytes.
 const MAX_SOUND_BYTES: u64 = 512 * 1024 * 1024;
 /// The most sound bytes all sounds may hold together.
@@ -170,12 +177,20 @@ impl Files {
 
         let mut rasters = paper::Store::new();
         let mut total_pixels = 0u64;
+        let mut held_bytes = 0u64;
         for drawing in &film.drawings {
             let area = drawing.size.area();
             if area > MAX_DRAWING_PIXELS || total_pixels + area > MAX_TOTAL_PIXELS {
                 warnings.push(format!(
                     "drawing {} is {} by {} and was left out",
                     drawing.name, drawing.size.w, drawing.size.h
+                ));
+                continue;
+            }
+            if held_bytes >= MAX_RASTER_BYTES {
+                warnings.push(format!(
+                    "drawing {} was left out: the film holds more drawing than this build can open",
+                    drawing.name
                 ));
                 continue;
             }
@@ -212,10 +227,11 @@ impl Files {
                     continue;
                 }
                 rasters.create(drawing.id, channel, drawing.size)?;
-                rasters
+                let canvas = rasters
                     .canvas_mut(drawing.id, channel)
-                    .ok_or_else(|| PegbarError::internal("raster vanished"))?
-                    .write_rect(drawing.size.as_rect(), &pixels)?;
+                    .ok_or_else(|| PegbarError::internal("raster vanished"))?;
+                canvas.write_rect(drawing.size.as_rect(), &pixels)?;
+                held_bytes += Raster::memory_bytes(canvas) as u64;
             }
         }
 
@@ -461,6 +477,38 @@ mod tests {
         assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
         assert!(loaded.rasters.drawing_ids().is_empty());
         let _ = SCENE;
+    }
+
+    #[test]
+    fn a_long_film_of_full_size_sheets_reopens_whole() {
+        // 130 sheets of 1920 by 1080 claim 270 million pixels, more than a film could once
+        // reopen: the drawings past the 123rd were left out. Each holds one small mark, as a
+        // line drawing does, so the film is light in memory and all of it comes back.
+        let (mut film, mut store) = world();
+        let size = Size::new(1920, 1080);
+        let mut last = None;
+        for i in 0..130i32 {
+            let id = film.next_drawing_id();
+            film.drawings
+                .push(Drawing::new(id, format!("Sheet {}", i + 1), size));
+            store.create(id, Channel::Pencil, size).expect("create");
+            store
+                .canvas_mut(id, Channel::Pencil)
+                .expect("canvas")
+                .write_rect(Rect::new(900 + i % 50, 500, 2, 2), &[200u8; 16])
+                .expect("write");
+            last = Some(id);
+        }
+        let mut files = Files::new();
+        let bytes = save_to_buffer(&mut files, &film, &store, &silence()).expect("save");
+        let loaded = files.load(&bytes).expect("load");
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.rasters.drawing_ids().len(), 131);
+        let sheet = loaded
+            .rasters
+            .raster(last.expect("a sheet"), Channel::Pencil)
+            .expect("the last sheet");
+        assert!(!sheet.is_blank(), "the last sheet kept its mark");
     }
 
     #[test]
