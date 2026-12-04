@@ -309,9 +309,12 @@ impl Session {
         &mut self,
         scene: SceneId,
         name: String,
+        kind: PlaneKind,
         index: Option<usize>,
     ) -> Result<PlaneId> {
-        let (id, op) = self.sheet.add_plane(&mut self.film, scene, name, index)?;
+        let (id, op) = self
+            .sheet
+            .add_plane(&mut self.film, scene, name, kind, index)?;
         self.record(op);
         Ok(id)
     }

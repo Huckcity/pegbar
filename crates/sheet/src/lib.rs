@@ -373,12 +373,13 @@ impl SheetOps for Sheet {
         film: &mut Film,
         scene: SceneId,
         name: String,
+        kind: PlaneKind,
         index: Option<usize>,
     ) -> Result<(PlaneId, Op)> {
         let scene_index = scene_index(film, scene)?;
         let id = film.next_plane_id();
         let length = film.scenes[scene_index].length;
-        let plane = Plane::new(id, name, PlaneKind::Character, length);
+        let plane = Plane::new(id, name, kind, length);
         let at = index
             .unwrap_or(usize::MAX)
             .min(film.scenes[scene_index].planes.len());
@@ -697,7 +698,13 @@ mod tests {
             .new_drawing(&mut film, &mut rasters, None)
             .expect("new");
         let (bg, _) = sheet
-            .add_plane(&mut film, SCENE, "Sky".to_string(), Some(0))
+            .add_plane(
+                &mut film,
+                SCENE,
+                "Sky".to_string(),
+                PlaneKind::Background,
+                Some(0),
+            )
             .expect("plane");
         sheet
             .set_exposure(&mut film, SCENE, bg, 0, 24, None)
@@ -949,7 +956,13 @@ mod tests {
         let (mut film, mut rasters) = world();
         let mut sheet = Sheet::new();
         let (bg, _) = sheet
-            .add_plane(&mut film, SCENE, "Sky".to_string(), Some(0))
+            .add_plane(
+                &mut film,
+                SCENE,
+                "Sky".to_string(),
+                PlaneKind::Background,
+                Some(0),
+            )
             .expect("plane");
         let order = |film: &Film| {
             film.scenes[0]

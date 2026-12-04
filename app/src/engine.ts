@@ -189,6 +189,11 @@ export class Engine {
     return wrap(() => this.session.addPlane(scene, name, index));
   }
 
+  /** A reference plane: a guide to draw over, never rendered in the film. */
+  addReferencePlane(scene: number, name: string, index?: number): number {
+    return wrap(() => this.session.addReferencePlane(scene, name, index));
+  }
+
   removePlane(scene: number, plane: number): void {
     wrap(() => this.session.removePlane(scene, plane));
   }
