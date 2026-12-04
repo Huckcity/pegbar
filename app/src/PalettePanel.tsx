@@ -5,23 +5,23 @@
  * name and hex, and the one in hand carries a tick as well as a stronger border.
  */
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { colorToHex, hexToColor } from "./colour";
-import { addSwatch, removeSwatch, selectSwatch, setColor, setColourHex, useStore } from "./store";
+import { addSwatch, removeSwatch, selectSwatch, setColor, setColourHex, useStoreSelector } from "./store";
 
-export function PalettePanel() {
-  const state = useStore();
-  const film = state.film;
-  const [draft, setDraft] = useState(colorToHex(state.color));
+export const PalettePanel = memo(function PalettePanel() {
+  const film = useStoreSelector((s) => s.film);
+  const color = useStoreSelector((s) => s.color);
+  const [draft, setDraft] = useState(colorToHex(color));
   const [badHex, setBadHex] = useState(false);
 
   useEffect(() => {
-    setDraft(colorToHex(state.color));
+    setDraft(colorToHex(color));
     setBadHex(false);
-  }, [state.color]);
+  }, [color]);
 
   const swatches = film?.palette.swatches ?? [];
-  const hex = colorToHex(state.color);
+  const hex = colorToHex(color);
   const selected = swatches.findIndex((swatch) => colorToHex(swatch.color) === hex);
 
   return (
@@ -125,4 +125,4 @@ export function PalettePanel() {
       ) : null}
     </section>
   );
-}
+});

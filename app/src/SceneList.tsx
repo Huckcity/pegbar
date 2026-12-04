@@ -5,8 +5,8 @@
  * in place; adding and removing are one button each, and undo covers both.
  */
 
-import { useEffect, useState } from "react";
-import { addScene, removeScene, renameScene, selectScene, useStore } from "./store";
+import { memo, useEffect, useState } from "react";
+import { addScene, removeScene, renameScene, selectScene, useStoreSelector } from "./store";
 
 function SceneName({ name, onRename }: { name: string; onRename: (name: string) => void }) {
   const [draft, setDraft] = useState(name);
@@ -43,12 +43,12 @@ function SceneName({ name, onRename }: { name: string; onRename: (name: string) 
   );
 }
 
-export function SceneList() {
-  const state = useStore();
-  const film = state.film;
+export const SceneList = memo(function SceneList() {
+  const film = useStoreSelector((s) => s.film);
+  const sceneId = useStoreSelector((s) => s.scene);
   if (!film) return <div className="scenes" aria-label="Scenes" aria-busy="true" />;
 
-  const current = film.scenes.find((scene) => scene.id === state.scene) ?? film.scenes[0]!;
+  const current = film.scenes.find((scene) => scene.id === sceneId) ?? film.scenes[0]!;
 
   return (
     <div className="scenes" aria-label="Scenes">
@@ -97,4 +97,4 @@ export function SceneList() {
       </label>
     </div>
   );
-}
+});

@@ -6,7 +6,7 @@
  * every sheet is registered to the same three pegs.
  */
 
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import {
   activeScene,
   currentDrawing,
@@ -17,14 +17,17 @@ import {
   strokeEnd,
   strokeMove,
   strokeStart,
-  useStore,
+  useStoreSelector,
 } from "./store";
 
-export function LightTable() {
-  const state = useStore();
+export const LightTable = memo(function LightTable() {
+  const film = useStoreSelector((s) => s.film);
+  const frame = useStoreSelector((s) => s.frame);
+  const ready = useStoreSelector((s) => s.ready);
+  const firstRun = useStoreSelector((s) => s.firstRun);
+  const onion = useStoreSelector((s) => s.onion);
   const canvas = useRef<HTMLCanvasElement>(null);
   const pointerDown = useRef(false);
-  const film = state.film;
 
   useEffect(() => {
     const element = canvas.current;
@@ -81,11 +84,11 @@ export function LightTable() {
             style={film ? { aspectRatio: `${film.field.w} / ${film.field.h}` } : undefined}
             data-testid="light-table"
             tabIndex={0}
-            aria-label={`Light table. Frame ${state.frame + 1}, ${name ? `drawing ${name}` : "blank sheet"}. Draw with a pointer.`}
+            aria-label={`Light table. Frame ${frame + 1}, ${name ? `drawing ${name}` : "blank sheet"}. Draw with a pointer.`}
             aria-describedby="table-caption"
-            aria-busy={!state.ready}
+            aria-busy={!ready}
             onPointerDown={(event) => {
-              if (!state.ready) return;
+              if (!ready) return;
               const at = toFilm(event.nativeEvent);
               if (!at) return;
               event.currentTarget.setPointerCapture(event.pointerId);
@@ -109,13 +112,13 @@ export function LightTable() {
               strokeCancel();
             }}
           />
-          {!state.ready ? (
+          {!ready ? (
             <p className="table__overlay">
               <span className="table__spinner" aria-hidden="true" />
               Warming up the light table…
             </p>
           ) : null}
-          {state.ready && blank && !state.firstRun ? (
+          {ready && blank && !firstRun ? (
             <p className="table__overlay table__overlay--hint">
               Blank sheet. Put the pencil down and draw the first line.
             </p>
@@ -123,9 +126,9 @@ export function LightTable() {
         </div>
       </div>
       <p className="table__caption" data-testid="caption" id="table-caption">
-        Frame {state.frame + 1} of {length} · {name ? `drawing ${name}` : "blank sheet"}
-        {state.onion ? " · light table on" : ""}
+        Frame {frame + 1} of {length} · {name ? `drawing ${name}` : "blank sheet"}
+        {onion ? " · light table on" : ""}
       </p>
     </div>
   );
-}
+});

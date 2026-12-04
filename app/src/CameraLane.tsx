@@ -6,7 +6,8 @@
  * ease chooses how the camera travels into it. Zoom 100% frames the whole field.
  */
 
-import { activeScene, gotoFrame, keyCamera, removeCameraKey, setCameraEase, setCameraRotation, setCameraZoom, useStore } from "./store";
+import { memo } from "react";
+import { activeScene, gotoFrame, keyCamera, removeCameraKey, setCameraEase, setCameraRotation, setCameraZoom, useStoreSelector } from "./store";
 import type { CameraKey, Ease } from "./model";
 
 const EASES: Ease[] = [
@@ -33,14 +34,14 @@ const EASE_NAMES: Record<Ease, string> = {
   inOutSine: "Sine in and out",
 };
 
-export function CameraLane() {
-  const state = useStore();
-  const film = state.film;
+export const CameraLane = memo(function CameraLane() {
+  const film = useStoreSelector((s) => s.film);
+  const frame = useStoreSelector((s) => s.frame);
   if (!film) return <section className="camera" aria-label="Camera lane" aria-busy="true" />;
 
   const scene = activeScene(film);
   const keys: CameraKey[] = [...scene.camera.keys].sort((a, b) => a.frame - b.frame);
-  const key = keys.find((candidate) => candidate.frame === state.frame) ?? null;
+  const key = keys.find((candidate) => candidate.frame === frame) ?? null;
   const length = Math.max(1, scene.length);
 
   return (
@@ -67,13 +68,13 @@ export function CameraLane() {
         >
           <span
             className="camera__playhead"
-            style={{ left: `${((state.frame + 0.5) / length) * 100}%` }}
+            style={{ left: `${((frame + 0.5) / length) * 100}%` }}
           />
           {keys.map((candidate) => (
             <span
               key={candidate.frame}
               className={
-                candidate.frame === state.frame ? "camera__key camera__key--current" : "camera__key"
+                candidate.frame === frame ? "camera__key camera__key--current" : "camera__key"
               }
               style={{ left: `${((candidate.frame + 0.5) / length) * 100}%` }}
             />
@@ -85,7 +86,7 @@ export function CameraLane() {
               key={candidate.frame}
               type="button"
               className="button button--small"
-              aria-pressed={candidate.frame === state.frame}
+              aria-pressed={candidate.frame === frame}
               aria-label={`Go to camera key at frame ${candidate.frame + 1}, zoom ${Math.round(candidate.zoom * 100)} percent`}
               onClick={() => gotoFrame(candidate.frame)}
             >
@@ -153,4 +154,4 @@ export function CameraLane() {
       </div>
     </section>
   );
-}
+});

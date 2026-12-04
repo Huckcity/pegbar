@@ -17,6 +17,7 @@ import { Tools } from "./Tools";
 import { isTypingTarget, shortcutFor } from "./shortcuts";
 import {
   autosaveNow,
+  cancelExport,
   duplicateSheet,
   getState,
   holdFrames,
@@ -24,6 +25,7 @@ import {
   newSheet,
   redo,
   setChannel,
+  setFps,
   setTool,
   stepDrawings,
   stepFrames,
@@ -193,6 +195,20 @@ export function App() {
           <button type="button" className="button" onClick={() => setKeysOpen(true)}>
             Keyboard <kbd>?</kbd>
           </button>
+          {state.exporting ? (
+            <div className="export-bar" role="status" data-testid="export-progress">
+              <span className="export-bar__pulse" aria-hidden="true" />
+              <span>Exporting the film… the studio still works.</span>
+              <button
+                type="button"
+                className="button button--small"
+                data-testid="export-cancel"
+                onClick={cancelExport}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : null}
         </div>
       </header>
 
@@ -228,6 +244,26 @@ export function App() {
               {scene ? `${scene.planes.length} ${scene.planes.length === 1 ? "plane" : "planes"}` : ""}
               {" · "}click a frame to flip to it
             </p>
+            <label className="fps">
+              <span className="visually-hidden">Frame rate</span>
+              <select
+                aria-label="Frame rate"
+                value={state.fps}
+                onChange={(event) => setFps(Number(event.target.value))}
+              >
+                {[12, 24, 25, 30].map((rate) => (
+                  <option key={rate} value={rate}>
+                    {rate} fps
+                  </option>
+                ))}
+                {[12, 24, 25, 30].includes(state.fps) ? null : (
+                  <option value={state.fps}>{state.fps} fps</option>
+                )}
+              </select>
+              <span className="fps__time">
+                {state.fps} fps · {((scene?.length ?? 0) / state.fps).toFixed(1)} s
+              </span>
+            </label>
           </header>
           <SheetStrip />
         </section>

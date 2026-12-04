@@ -6,8 +6,9 @@
  * graph shows what the pencil will do under a hand.
  */
 
+import { memo } from "react";
 import { capFor } from "./shortcuts";
-import { setBrush, setBrushSize, useStore } from "./store";
+import { setBrush, setBrushSize, useStoreSelector } from "./store";
 import type { Brush } from "./model";
 
 interface CurvePreset {
@@ -41,10 +42,12 @@ function curveName(curve: [number, number, number, number]): string {
   return CURVES.find((preset) => preset.curve.every((value, i) => value === curve[i]))?.name ?? "Custom";
 }
 
-export function BrushPanel() {
-  const state = useStore();
-  const brush: Brush = state.tool === "eraser" ? state.eraser : state.brush;
-  const isEraser = state.tool === "eraser";
+export const BrushPanel = memo(function BrushPanel() {
+  const tool = useStoreSelector((s) => s.tool);
+  const brushInHand = useStoreSelector((s) => s.brush);
+  const eraser = useStoreSelector((s) => s.eraser);
+  const brush: Brush = tool === "eraser" ? eraser : brushInHand;
+  const isEraser = tool === "eraser";
 
   return (
     <section className="panel" aria-labelledby="brush-title">
@@ -147,4 +150,4 @@ export function BrushPanel() {
       </p>
     </section>
   );
-}
+});

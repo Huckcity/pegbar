@@ -3,7 +3,7 @@
  * the studio a studio.
  */
 
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import { BrushPanel } from "./BrushPanel";
 import { LicencePanel } from "./LicencePanel";
 import { LightTablePanel } from "./LightTablePanel";
@@ -11,6 +11,7 @@ import { PalettePanel } from "./PalettePanel";
 import { capFor } from "./shortcuts";
 import {
   duplicateSheet,
+  exportAtlas,
   exportFilm,
   importFile,
   newSheet,
@@ -24,7 +25,7 @@ import {
   setTool,
   togglePlay,
   undo,
-  useStore,
+  useStoreSelector,
   type Tool,
 } from "./store";
 
@@ -38,8 +39,19 @@ async function bytesOf(file: File): Promise<Uint8Array> {
   return new Uint8Array(await file.arrayBuffer());
 }
 
-export function Tools() {
-  const state = useStore();
+export const Tools = memo(function Tools() {
+  const selectedTool = useStoreSelector((s) => s.tool);
+  const selectedChannel = useStoreSelector((s) => s.channel);
+  const playing = useStoreSelector((s) => s.playing);
+  const canUndo = useStoreSelector((s) => s.canUndo);
+  const canRedo = useStoreSelector((s) => s.canRedo);
+  const undoLabel = useStoreSelector((s) => s.undoLabel);
+  const redoLabel = useStoreSelector((s) => s.redoLabel);
+  const exporting = useStoreSelector((s) => s.exporting);
+  const exportScale = useStoreSelector((s) => s.exportScale);
+  const exportFormat = useStoreSelector((s) => s.exportFormat);
+  const atlasReady = useStoreSelector((s) => s.atlasReady);
+  const exportTransparent = useStoreSelector((s) => s.exportTransparent);
   const open = useRef<HTMLInputElement>(null);
   const sequence = useRef<HTMLInputElement>(null);
 
@@ -55,9 +67,9 @@ export function Tools() {
               key={tool.id}
               type="button"
               role="radio"
-              aria-checked={state.tool === tool.id}
+              aria-checked={selectedTool === tool.id}
               data-testid={`tool-${tool.id}`}
-              className={state.tool === tool.id ? "button button--on" : "button"}
+              className={selectedTool === tool.id ? "button button--on" : "button"}
               onClick={() => setTool(tool.id)}
             >
               {tool.label} <kbd>{capFor(tool.action)}</kbd>
@@ -79,9 +91,9 @@ export function Tools() {
               key={channel}
               type="button"
               role="radio"
-              aria-checked={state.channel === channel}
+              aria-checked={selectedChannel === channel}
               data-testid={`channel-${channel}`}
-              className={state.channel === channel ? "button button--on" : "button"}
+              className={selectedChannel === channel ? "button button--on" : "button"}
               onClick={() => setChannel(channel)}
             >
               {channel[0]!.toUpperCase() + channel.slice(1)} <kbd>{index + 1}</kbd>
@@ -118,17 +130,17 @@ export function Tools() {
             type="button"
             className="button"
             data-testid="play"
-            aria-pressed={state.playing}
+            aria-pressed={playing}
             onClick={togglePlay}
           >
-            {state.playing ? "Stop" : "Play"} <kbd>{capFor("play")}</kbd>
+            {playing ? "Stop" : "Play"} <kbd>{capFor("play")}</kbd>
           </button>
           <button
             type="button"
             className="button"
             data-testid="undo"
-            disabled={!state.canUndo}
-            title={state.undoLabel ?? "Nothing to undo"}
+            disabled={!canUndo}
+            title={undoLabel ?? "Nothing to undo"}
             onClick={undo}
           >
             Undo <kbd>{capFor("undo")}</kbd>
@@ -137,8 +149,8 @@ export function Tools() {
             type="button"
             className="button"
             data-testid="redo"
-            disabled={!state.canRedo}
-            title={state.redoLabel ?? "Nothing to redo"}
+            disabled={!canRedo}
+            title={redoLabel ?? "Nothing to redo"}
             onClick={redo}
           >
             Redo <kbd>{capFor("redo")}</kbd>
@@ -182,7 +194,8 @@ export function Tools() {
             type="button"
             className="button"
             data-testid="export-gif"
-            onClick={() => exportFilm("gif")}
+            disabled={exporting}
+            onClick={() => void exportFilm("gif")}
           >
             Export GIF
           </button>
@@ -190,7 +203,8 @@ export function Tools() {
             type="button"
             className="button"
             data-testid="export-sprites"
-            onClick={() => exportFilm("spriteSheet")}
+            disabled={exporting}
+            onClick={() => void exportFilm("spriteSheet")}
           >
             Sprite sheet
           </button>
@@ -198,7 +212,8 @@ export function Tools() {
             type="button"
             className="button"
             data-testid="export-png-sequence"
-            onClick={() => exportFilm("pngSequence")}
+            disabled={exporting}
+            onClick={() => void exportFilm("pngSequence")}
           >
             PNG sequence
           </button>
@@ -208,7 +223,7 @@ export function Tools() {
           <span>Export size</span>
           <select
             data-testid="export-size"
-            value={String(state.exportScale)}
+            value={String(exportScale)}
             onChange={(event) => setExportScale(Number(event.target.value))}
           >
             <option value="1">Field size</option>
@@ -222,8 +237,8 @@ export function Tools() {
             <span>Format</span>
             <select
               data-testid="export-format"
-              value={state.exportFormat}
-              onChange={(event) => setExportFormat(event.target.value as typeof state.exportFormat)}
+              value={exportFormat}
+              onChange={(event) => setExportFormat(event.target.value as "gif" | "pngSequence" | "spriteSheet")}
             >
               <option value="gif">GIF</option>
               <option value="pngSequence">PNG sequence</option>
@@ -234,9 +249,19 @@ export function Tools() {
             type="button"
             className="button"
             data-testid="export"
-            onClick={() => exportFilm(state.exportFormat)}
+            disabled={exporting}
+            onClick={() => void exportFilm(exportFormat)}
           >
             Export
+          </button>
+          <button
+            type="button"
+            className="button"
+            data-testid="export-atlas"
+            disabled={!atlasReady || exporting}
+            onClick={exportAtlas}
+          >
+            Atlas JSON
           </button>
         </div>
 
@@ -245,7 +270,7 @@ export function Tools() {
             type="checkbox"
             data-testid="export-transparent"
             aria-label="Transparent background"
-            checked={state.exportTransparent}
+            checked={exportTransparent}
             onChange={(event) => setExportTransparent(event.target.checked)}
           />
           <span>Transparent background</span>
@@ -295,4 +320,4 @@ export function Tools() {
       <LicencePanel />
     </aside>
   );
-}
+});
