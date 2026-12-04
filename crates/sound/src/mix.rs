@@ -311,7 +311,15 @@ pub(crate) fn mix_scene(
     }
     let (start, length) = scene_window(film, scene)?;
     let timeline = Timeline::new(start, length, film.fps, sample_rate);
-    let mut data = vec![0.0f32; timeline.total as usize * 2];
+    let samples = usize::try_from(timeline.total)
+        .ok()
+        .and_then(|frames| frames.checked_mul(2))
+        .ok_or_else(|| {
+            PegbarError::OutOfMemory(
+                "the scene's mix does not fit in this address space".to_string(),
+            )
+        })?;
+    let mut data = vec![0.0f32; samples];
     for_each_placement(mixer, film, start, length, |placement| {
         render_placement(&placement, &timeline, 0, &mut data);
     });
@@ -460,7 +468,7 @@ impl Playback {
 
     /// Render the next `frames` samples into a fresh buffer. One allocation per chunk.
     pub fn next_chunk(&mut self, frames: usize) -> Result<AudioBuffer> {
-        let remaining = (self.timeline.total - self.position) as usize;
+        let remaining = usize::try_from(self.timeline.total - self.position).unwrap_or(usize::MAX);
         let frames = frames.min(remaining);
         let mut buffer = AudioBuffer::silent(self.timeline.rate, 2, frames as u64);
         let written = self.next_into(&mut buffer.data);
