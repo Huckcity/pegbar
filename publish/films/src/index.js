@@ -8,6 +8,7 @@
 //   GET  /f/:slug                    the player page
 //   GET  /gallery                    the gallery page; / redirects to it
 //   GET  /media/:key                 bytes from R2, immutable
+//   GET  /fonts/:file, /favicon.svg  the pages' fonts and icon, from the assets binding
 //
 // The studio calls this cross-origin, so every response carries CORS for the site
 // origin and for local development. Uploads and wrong manage keys have a fixed-window
@@ -24,8 +25,16 @@ import {
   listedFilms,
   rowToFilm,
 } from "./db.js";
-import { PAGE_CSP, errorPage, galleryPage, playerPage, reportedPage } from "./pages.js";
+import {
+  DEFAULT_SITE_ORIGIN,
+  PAGE_CSP,
+  errorPage,
+  galleryPage,
+  playerPage,
+  reportedPage,
+} from "./pages.js";
 import { PLAYER_SCRIPT, PLAYER_SCRIPT_PATH } from "./player-script.js";
+import { FONT_FILES } from "./styles.js";
 import {
   HttpError,
   callerIp,
@@ -51,7 +60,23 @@ const MANAGE_FAILURES_PER_HOUR = 10;
 const REPORTS_PER_HOUR = 20;
 const GALLERY_SIZE = 60;
 
-const SITE_ORIGIN = "https://pegbar-site.adam-p-gibbons.workers.dev";
+// The one origin, besides local development, that may call the API from a browser.
+const SITE_ORIGIN = DEFAULT_SITE_ORIGIN;
+
+// The files the pages load from this origin, each from the assets binding
+// (wrangler.jsonc serves ./public). Nothing outside this list is answered, so
+// a file dropped into ./public is not published by accident.
+const FONT_CACHE = "public, max-age=31536000, immutable";
+const STATIC_FILES = {
+  "/favicon.svg": { type: "image/svg+xml", cache: "public, max-age=86400" },
+  // Browsers ask for this address when a page names no icon; it is the same drawing.
+  "/favicon.ico": { type: "image/svg+xml", cache: "public, max-age=86400", asset: "/favicon.svg" },
+  "/fonts/FAMILJEN-GROTESK-LICENSE.txt": { type: "text/plain; charset=utf-8", cache: FONT_CACHE },
+  "/fonts/COURIER-PRIME-LICENSE.txt": { type: "text/plain; charset=utf-8", cache: FONT_CACHE },
+  ...Object.fromEntries(
+    FONT_FILES.map((font) => [`/fonts/${font.file}`, { type: "font/woff2", cache: FONT_CACHE }]),
+  ),
+};
 
 // The accepted film types and the signature their bytes must carry.
 const FILM_TYPES = {
@@ -84,6 +109,24 @@ const MIME_BY_EXT = {
 function originOf(request, env) {
   const configured = String(env.PUBLIC_ORIGIN || "").replace(/\/+$/, "");
   return configured || new URL(request.url).origin;
+}
+
+/**
+ * The product site the pages link back to ("Make your own" opens its studio).
+ * SITE_ORIGIN in the environment moves the links when the site moves; it does
+ * not change who may call the API, which stays the constant above.
+ */
+function siteOriginOf(env) {
+  const configured = String(env.SITE_ORIGIN || "").trim().replace(/\/+$/, "");
+  if (!configured) return DEFAULT_SITE_ORIGIN;
+  try {
+    const url = new URL(configured);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    if (url.protocol === "https:" || (url.protocol === "http:" && local)) return url.origin;
+  } catch {
+    /* fall through to the default */
+  }
+  return DEFAULT_SITE_ORIGIN;
 }
 
 function allowedOrigin(origin) {
@@ -424,7 +467,7 @@ async function readReport(request) {
   throw new HttpError(415, "Send the report as JSON or a form.");
 }
 
-async function report(request, env, id, now, reply) {
+async function report(request, env, id, now, reply, pageContext) {
   const film = await filmById(env.DB, id);
   if (!film) throw new HttpError(404, "No such film.");
   await limit(env.DB, `report:${callerIp(request)}`, REPORTS_PER_HOUR, 3600, now);
@@ -437,7 +480,7 @@ async function report(request, env, id, now, reply) {
     reason,
     createdUnix: now,
   });
-  if (submission.form) return reply.html(reportedPage(film), 202);
+  if (submission.form) return reply.html(reportedPage(film, pageContext), 202);
   return reply.json({ ok: true }, 202);
 }
 
@@ -508,6 +551,29 @@ async function mediaResponse(request, env, key, cors, headOnly) {
   });
 }
 
+/** A font, a licence or the icon, from the assets binding, under our own headers. */
+async function staticResponse(request, env, path, cors, headOnly) {
+  const file = STATIC_FILES[path];
+  if (!file || !env.ASSETS) throw new HttpError(404, "No such file.");
+  const headers = {};
+  const known = request.headers.get("if-none-match");
+  if (known) headers["if-none-match"] = known;
+  const upstream = await env.ASSETS.fetch(
+    new Request(new URL(file.asset || path, request.url), { method: "GET", headers }),
+  );
+  const base = { ...SECURITY_HEADERS, ...cors, "cache-control": file.cache };
+  const etag = upstream.headers.get("etag");
+  if (etag) base.etag = etag;
+  if (upstream.status === 304) return new Response(null, { status: 304, headers: base });
+  if (upstream.status !== 200) throw new HttpError(404, "No such file.");
+  const length = upstream.headers.get("content-length");
+  if (length) base["content-length"] = length;
+  return new Response(headOnly ? null : upstream.body, {
+    status: 200,
+    headers: { ...base, "content-type": file.type },
+  });
+}
+
 function titleForStatus(status) {
   if (status === 400) return "That did not work";
   if (status === 403) return "Not allowed";
@@ -524,6 +590,8 @@ export async function handle(request, env, ctx = {}, deps = {}) {
   const path = url.pathname;
   const trimmed = path.length > 1 ? path.replace(/\/+$/, "") : path;
   const origin = originOf(request, env);
+  // What a page needs to link itself (canonical, Open Graph) and the product.
+  const pageContext = { origin, siteOrigin: siteOriginOf(env), galleryLimit: GALLERY_SIZE };
   const cors = corsFor(request);
   const reply = responder(cors);
   const method = String(request.method || "GET").toUpperCase();
@@ -547,10 +615,15 @@ export async function handle(request, env, ctx = {}, deps = {}) {
       return reply.js(PLAYER_SCRIPT, 200, headOnly);
     }
 
+    if (STATIC_FILES[path]) {
+      if (method !== "GET" && method !== "HEAD") return reply.empty(405, { allow: "GET, HEAD" });
+      return await staticResponse(request, env, path, cors, headOnly);
+    }
+
     if (trimmed === "/gallery") {
       if (method !== "GET" && method !== "HEAD") return reply.empty(405, { allow: "GET, HEAD" });
       const films = await listedFilms(env.DB, GALLERY_SIZE);
-      return reply.html(galleryPage(films), 200, headOnly);
+      return reply.html(galleryPage(films, pageContext), 200, headOnly);
     }
 
     if (trimmed.startsWith("/f/")) {
@@ -559,13 +632,18 @@ export async function handle(request, env, ctx = {}, deps = {}) {
       const film = slug && !slug.includes("/") ? await filmBySlug(env.DB, slug) : null;
       if (!film) {
         return reply.html(
-          errorPage(404, "Not found", "That film is not here. It may have been unpublished."),
+          errorPage(
+            404,
+            "Not found",
+            "That film is not here. It may have been unpublished.",
+            pageContext,
+          ),
           404,
           headOnly,
         );
       }
       if (!headOnly) await bumpPlays(env.DB, film.id);
-      return reply.html(playerPage(film), 200, headOnly);
+      return reply.html(playerPage(film, pageContext), 200, headOnly);
     }
 
     if (trimmed.startsWith("/media/")) {
@@ -591,7 +669,7 @@ export async function handle(request, env, ctx = {}, deps = {}) {
     const reportMatch = trimmed.match(/^\/api\/films\/([^/]+)\/report$/);
     if (reportMatch) {
       if (method !== "POST") return reply.empty(405, { allow: "POST" });
-      return await report(request, env, decodeSegment(reportMatch[1]), now, reply);
+      return await report(request, env, decodeSegment(reportMatch[1]), now, reply, pageContext);
     }
 
     const filmMatch = trimmed.match(/^\/api\/films\/([^/]+)$/);
@@ -606,7 +684,7 @@ export async function handle(request, env, ctx = {}, deps = {}) {
       return reply.json({ ok: false, error: "Not found." }, 404, headOnly);
     }
     return reply.html(
-      errorPage(404, "Not found", "There is nothing at that address."),
+      errorPage(404, "Not found", "There is nothing at that address.", pageContext),
       404,
       headOnly,
     );
@@ -622,10 +700,14 @@ export async function handle(request, env, ctx = {}, deps = {}) {
     let response;
     if (trimmed.startsWith("/api/")) {
       response = reply.json({ ok: false, error: message }, status, headOnly);
-    } else if (trimmed.startsWith("/media/")) {
+    } else if (trimmed.startsWith("/media/") || trimmed.startsWith("/fonts/") || STATIC_FILES[path]) {
       response = reply.text(message, status, headOnly);
     } else {
-      response = reply.html(errorPage(status, titleForStatus(status), message), status, headOnly);
+      response = reply.html(
+        errorPage(status, titleForStatus(status), message, pageContext),
+        status,
+        headOnly,
+      );
     }
     if (error?.retryAfter) response.headers.set("retry-after", String(error.retryAfter));
     return response;

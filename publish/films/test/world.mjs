@@ -3,8 +3,9 @@
 // Worker uses the real bindings. Every request goes through `handle` like the
 // deployed Worker, with a controllable clock.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { handle } from "../src/index.js";
 
 export const SCHEMA = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
@@ -178,6 +179,35 @@ export function newR2() {
   return { bucket, objects };
 }
 
+/**
+ * The assets binding, backed by the real ./public directory: a file that is
+ * there answers 200 with an etag, anything else 404, like Workers static assets
+ * with no not-found handling.
+ */
+export function newAssets(directory = fileURLToPath(new URL("../public/", import.meta.url))) {
+  const requests = [];
+  return {
+    requests,
+    async fetch(request) {
+      const path = decodeURIComponent(new URL(request.url).pathname);
+      requests.push(path);
+      const file = `${directory.replace(/\/+$/, "")}${path}`;
+      if (path.includes("..") || path.endsWith("/") || !existsSync(file)) {
+        return new Response("Not found", { status: 404 });
+      }
+      const bytes = readFileSync(file);
+      const etag = `"asset-${bytes.byteLength}"`;
+      if (request.headers.get("if-none-match") === etag) {
+        return new Response(null, { status: 304, headers: { etag } });
+      }
+      return new Response(bytes, {
+        status: 200,
+        headers: { etag, "content-length": String(bytes.byteLength) },
+      });
+    },
+  };
+}
+
 // A 1×1 transparent GIF, the canonical 43 bytes.
 export const gif = new Uint8Array(
   Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64"),
@@ -265,10 +295,13 @@ export async function makeWorld(options = {}) {
   const r2 = newR2();
   let clock = options.clock ?? T0;
 
+  const assets = newAssets();
   const env = {
     DB: db,
     BUCKET: r2.bucket,
+    ASSETS: assets,
     PUBLIC_ORIGIN: "https://pegbar.test",
+    ...(options.env || {}),
   };
 
   async function send(path, { method = "GET", body, headers = {}, ip = "203.0.113.10", now } = {}) {
@@ -323,6 +356,7 @@ export async function makeWorld(options = {}) {
     env,
     db,
     r2,
+    assets,
     send,
     upload,
     publish,
