@@ -5,7 +5,7 @@
   "compatibility_date": "2026-12-04",
   "account_id": "e94a36090777d8eea8968737e7c9ffe8",
   "workers_dev": true,
-  "observability": { "enabled": true },
+  "observability": { "enabled": true, "redact_query_string": true },
   "tail_consumers": [{ "service": "lookout-tail" }],
   "d1_databases": [
     {

@@ -16,22 +16,32 @@ import {
   accountByEmail,
   applySubscription,
   cancelSubscription,
+  claimEmailRevision,
   claimLicence,
   databaseOk,
   findOrCreateAccount,
   licenceBySession,
   licencesForAccount,
   markEmailed,
+  markInvoiceFailed,
   rateLimit,
+  rateLimitCount,
+  rateLimitHit,
+  recordEmailMessage,
   recordEvent,
   recordPurchase,
+  releaseEmailRevision,
   revisionOf,
+  revokeLicenceByPaymentIntent,
+  revokeLicenceBySubscription,
 } from "./db.js";
 import { keyFor, MailError, sendKeysEmail } from "./email.js";
 import { importPrivateKey, signLicence, toBase64Url, verifyLicence } from "./licence.js";
-import { claimPage, errorPage, landingPage, resendPage } from "./pages.js";
+import { claimBootPage, claimPage, errorPage, landingPage, resendPage } from "./pages.js";
 import {
+  cancelRemoteSubscription,
   createCheckoutSession,
+  getInvoice,
   getSession,
   getSubscription,
   idOf,
@@ -71,7 +81,11 @@ const json = (value, status = 200) =>
 const html = (result) =>
   new Response(result.html, {
     status: result.status || 200,
-    headers: { ...SECURITY_HEADERS, "content-type": "text/html; charset=utf-8" },
+    headers: {
+      ...SECURITY_HEADERS,
+      ...(result.csp ? { "content-security-policy": result.csp } : {}),
+      "content-type": "text/html; charset=utf-8",
+    },
   });
 
 const redirect = (location) =>
@@ -176,7 +190,9 @@ function failure(error, wantsJson) {
   const status = Number(error?.status) || 500;
   const message =
     error?.name === "MailError"
-      ? String(error.message)
+      ? status === 503
+        ? String(error.message)
+        : "We could not send the email. Try again shortly."
       : error?.name === "StripeError" && status === 502
         ? String(error.message)
         : status >= 500
@@ -201,19 +217,18 @@ function failure(error, wantsJson) {
 }
 
 /**
- * The account a paid checkout belongs to. When Checkout carries a client_reference_id
- * we trust it as the tenant boundary and use that account's stored email; the email
- * typed on Stripe cannot move a licence to another address. A payment-link checkout
- * has no reference, so its buyer email is the identity.
+ * The account a paid checkout belongs to is the address Stripe collected at payment.
+ * A client_reference_id is only a hint: it may be honoured when it names an existing
+ * account with the same email. An appended reference on a payment link cannot send a
+ * victim's licence to the attacker because the payer's email decides the account.
  */
 async function accountForPurchase(env, purchase, now) {
+  let account = null;
   if (purchase.accountId) {
-    const account = await accountById(env.DB, purchase.accountId);
-    if (!account) throw new HttpError(404, "This checkout is not linked to a Pegbar account.");
-    purchase.email = account.email;
-    return account;
+    const referenced = await accountById(env.DB, purchase.accountId);
+    if (referenced && referenced.email === purchase.email) account = referenced;
   }
-  const account = await findOrCreateAccount(env.DB, purchase.email, now);
+  if (!account) account = await findOrCreateAccount(env.DB, purchase.email, now);
   if (!account) throw new HttpError(422, "The buyer's email address is missing from this checkout.");
   purchase.email = account.email;
   return account;
@@ -234,19 +249,20 @@ async function fulfilCheckout(env, sessionId, now, fetchFn) {
  * null when there is nothing to send. A provider failure is thrown so the webhook
  * answers 500 and Stripe retries; the licence row is already stored, so a retry is safe.
  */
-async function emailLicence(env, licence, { again = false } = {}) {
-  if (!env.EMAIL || licence.status !== "active") return null;
+async function emailLicence(env, licence) {
+  if (!env.EMAIL || licence.status !== "active" || licence.revoked_unix) return null;
   const revision = revisionOf(licence);
-  if (!again && licence.emailed_revision === revision) return null;
-  const key = await keyFor(env, licence);
-  const messageId = await sendKeysEmail(
-    env,
-    licence.checkout_email,
-    [{ licence, key }],
-    { again: Boolean(again) },
-  );
-  await markEmailed(env.DB, licence.id, revision, messageId, nowUnix());
-  return messageId;
+  const claimed = await claimEmailRevision(env.DB, licence.id, revision, nowUnix());
+  if (!claimed) return null;
+  try {
+    const key = await keyFor(env, claimed);
+    const messageId = await sendKeysEmail(env, claimed.checkout_email, [{ licence: claimed, key }]);
+    await recordEmailMessage(env.DB, claimed.id, messageId, nowUnix());
+    return messageId;
+  } catch (error) {
+    await releaseEmailRevision(env.DB, licence.id, revision, nowUnix());
+    throw error;
+  }
 }
 
 /** The buyer-readable status of a licence after a claim. */
@@ -269,6 +285,7 @@ async function claimResult(env, sessionId, now, fetchFn) {
 async function checkout(request, env, url, now, fetchFn, parsed) {
   if (crossOrigin(request, url)) throw new HttpError(403, "This form must come from Pegbar.");
   await limit(env, `checkout:${callerIp(request)}`, 10, 60, now);
+  await limit(env, "checkout-global", 120, 60, now);
   const data = parsed.data || {};
   const plan = String(data.plan || "");
   const email = normalizeEmail(data.email);
@@ -280,7 +297,7 @@ async function checkout(request, env, url, now, fetchFn, parsed) {
   if (!["pro", "studio"].includes(plan)) throw new HttpError(400, "Choose Pro or Studio.");
   const account = await findOrCreateAccount(env.DB, email, now);
   if (!account) throw new HttpError(400, "Enter a valid email address.");
-  await limit(env, `checkout-account:${account.id}`, 5, 60, now);
+  const idempotencyKey = `pegbar-checkout:${account.id}:${plan}:${seats}:${Math.floor(now / 300)}`;
   const session = await createCheckoutSession(env, {
     plan,
     seats,
@@ -288,6 +305,7 @@ async function checkout(request, env, url, now, fetchFn, parsed) {
     accountId: account.id,
     origin: url.origin,
     fetchFn,
+    idempotencyKey,
   });
   if (!session?.url) throw new HttpError(502, "Stripe did not return a checkout page.");
   if (parsed.json) return json({ ok: true, url: session.url });
@@ -300,26 +318,56 @@ async function licenceResend(request, env, url, now, parsed) {
   const email = normalizeEmail(data.email);
   if (!email) throw new HttpError(400, "Enter a valid email address.");
   await limit(env, `resend-ip:${callerIp(request)}`, 10, 3600, now);
-  await limit(env, `resend-email:${await emailBucket(email)}`, 3, 3600, now);
+  await limit(env, "resend-global", 100, 3600, now);
   if (!env.EMAIL) throw new MailError("Email is not set up on this deployment yet.", 503);
   const account = await accountByEmail(env.DB, email);
-  if (!account) {
+  const licences = account ? await licencesForAccount(env.DB, account.id) : [];
+  const eligible = licences.filter((licence) => !licence.revoked_unix);
+  if (!account || !eligible.length) {
     if (parsed.json) return json({ ok: true }, 202);
     return redirect("/licence?sent=1");
   }
-  const licences = await licencesForAccount(env.DB, account.id);
-  if (!licences.length) {
+  // Anti-spam is a ceiling on messages actually sent to one address, not on attempts
+  // by anyone who knows the address. The per-IP and global buckets above are the
+  // request limits; this one never makes a first request fail.
+  const emailLimit = `resend-email:${await emailBucket(email)}`;
+  if ((await rateLimitCount(env.DB, emailLimit, 3600, now)) >= 3) {
     if (parsed.json) return json({ ok: true }, 202);
     return redirect("/licence?sent=1");
   }
   const items = [];
-  for (const licence of licences) items.push({ licence, key: await keyFor(env, licence) });
+  for (const licence of eligible) items.push({ licence, key: await keyFor(env, licence) });
   const messageId = await sendKeysEmail(env, account.email, items, { again: true });
-  for (const licence of licences) {
+  await rateLimitHit(env.DB, emailLimit, 3600, now);
+  for (const licence of eligible) {
     await markEmailed(env.DB, licence.id, revisionOf(licence), messageId, now);
   }
   if (parsed.json) return json({ ok: true }, 202);
   return redirect("/licence?sent=1");
+}
+
+/** Revoke the licence a refunded or disputed charge paid for, and cancel Studio there. */
+async function revokeForCharge(env, charge, now, fetchFn) {
+  const paymentIntent = idOf(charge.payment_intent);
+  let licence = await revokeLicenceByPaymentIntent(env.DB, paymentIntent, now);
+  let subscriptionId = licence?.stripe_subscription_id || "";
+  if (!licence) {
+    const invoiceId = idOf(charge.invoice);
+    if (invoiceId) {
+      const invoice = await getInvoice(env, invoiceId, fetchFn);
+      subscriptionId = idOf(invoice.subscription);
+      licence = await revokeLicenceBySubscription(env.DB, subscriptionId, now);
+    }
+  }
+  if (licence?.stripe_subscription_id) subscriptionId = licence.stripe_subscription_id;
+  if (subscriptionId) {
+    try {
+      await cancelRemoteSubscription(env, subscriptionId, fetchFn);
+    } catch (error) {
+      if (error?.status !== 404) throw error;
+    }
+  }
+  return licence;
 }
 
 async function webhook(request, env, now, fetchFn) {
@@ -388,6 +436,17 @@ async function webhook(request, env, now, fetchFn) {
       const subscriptionId = idOf(object);
       const licence = subscriptionId ? await cancelSubscription(env.DB, subscriptionId, now) : null;
       outcome = licence ? `cancelled ${licence.id}` : "ignored: no licence";
+    } else if (event.type === "charge.refunded" || event.type === "charge.dispute.created") {
+      if (event.type === "charge.refunded" && !object.refunded && !(Number(object.amount_refunded) > 0)) {
+        outcome = "ignored: not refunded";
+      } else {
+        const licence = await revokeForCharge(env, object, now, fetchFn);
+        outcome = licence ? `revoked ${licence.id}` : "ignored: no licence for that payment";
+      }
+    } else if (event.type === "invoice.payment_failed") {
+      const subscriptionId = idOf(object.subscription);
+      const licence = subscriptionId ? await markInvoiceFailed(env.DB, subscriptionId, now) : null;
+      outcome = licence ? `past_due ${licence.id}` : "ignored: no licence";
     }
   } catch (error) {
     console.error(`webhook ${event.type} failed: ${error?.detail || error?.message || error}`);
@@ -404,6 +463,7 @@ async function health(env, now, ip) {
   const checks = {
     database: await databaseOk(env.DB),
     stripe_key: Boolean(env.STRIPE_SECRET_KEY),
+    webhook_secret: Boolean(env.STRIPE_WEBHOOK_SECRET),
     signing: false,
     email: Boolean(env.EMAIL),
     prices: Boolean(env.STRIPE_PRICE_PRO && env.STRIPE_PRICE_STUDIO),
@@ -468,7 +528,13 @@ export async function handle(request, env, ctx = {}, deps = {}) {
       } catch (error) {
         const asJson = wantsJson(request, parsed);
         if (!asJson) {
-          const result = resendPage({ done: Boolean(parsed), message: error?.message || "Try again." });
+          const message =
+            error?.name === "MailError"
+              ? Number(error.status) === 503
+                ? String(error.message)
+                : "We could not send the email. Try again shortly."
+              : error?.message || "Try again.";
+          const result = resendPage({ done: Boolean(parsed), message });
           result.status = Number(error?.status) || 500;
           return html(result);
         }
@@ -479,8 +545,26 @@ export async function handle(request, env, ctx = {}, deps = {}) {
       if (request.method !== "GET") return methodNotAllowed("GET");
       await limit(env, `claim:${callerIp(request)}`, 30, 60, now);
       const sessionId = url.searchParams.get("session_id") || "";
+      if (!sessionId) {
+        const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+        return html(claimBootPage(nonce));
+      }
       if (!SESSION_RE.test(sessionId)) throw new HttpError(400, "That claim link is not valid.");
       try {
+        const result = await claimResult(env, sessionId, now, fetchFn);
+        return html(claimPage(result));
+      } catch (error) {
+        return failure(error, false);
+      }
+    }
+    if (path === "/api/claim") {
+      if (request.method !== "POST") return methodNotAllowed("POST");
+      await limit(env, `claim:${callerIp(request)}`, 30, 60, now);
+      let parsed;
+      try {
+        parsed = await submission(request);
+        const sessionId = String(parsed.data?.session_id || "");
+        if (!SESSION_RE.test(sessionId)) throw new HttpError(400, "That claim link is not valid.");
         const result = await claimResult(env, sessionId, now, fetchFn);
         return html(claimPage(result));
       } catch (error) {

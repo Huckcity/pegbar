@@ -25,13 +25,23 @@ const ALLOW = [
   { method: "POST", re: /^\/v1\/checkout\/sessions$/ },
   { method: "GET", re: /^\/v1\/checkout\/sessions\/[A-Za-z0-9_]{3,255}$/ },
   { method: "GET", re: /^\/v1\/subscriptions\/[A-Za-z0-9_]{3,255}$/ },
+  { method: "DELETE", re: /^\/v1\/subscriptions\/[A-Za-z0-9_]{3,255}$/ },
+  { method: "GET", re: /^\/v1\/invoices\/[A-Za-z0-9_]{3,255}$/ },
 ];
 const FIELD = /^(mode|success_url|cancel_url|client_reference_id|customer_email|billing_address_collection|line_items\[0\]\[price\]|line_items\[0\]\[quantity\]|metadata\[(product|plan|seats|account)\]|subscription_data\[description\]|subscription_data\[metadata\]\[(product|plan|seats|account)\]|payment_intent_data\[metadata\]\[(product|plan|account)\])$/;
 
+/** Never log a session, subscription, invoice or customer id. */
+function safePath(path) {
+  return path
+    .replace(/\/v1\/checkout\/sessions\/[^/]+/, "/v1/checkout/sessions/:id")
+    .replace(/\/v1\/subscriptions\/[^/]+/, "/v1/subscriptions/:id")
+    .replace(/\/v1\/invoices\/[^/]+/, "/v1/invoices/:id");
+}
+
 const buckets = new Map();
-function overLimit(ip) {
+function overLimit(bucket) {
   const minute = Math.floor(Date.now() / 60000);
-  const key = `${ip}:${minute}`;
+  const key = `${bucket}:${minute}`;
   const count = (buckets.get(key) || 0) + 1;
   buckets.set(key, count);
   if (buckets.size > 5000) {
@@ -49,10 +59,26 @@ function same(a, b) {
   return different === 0;
 }
 
+function childEnvironment() {
+  const env = { STRIPE_API_KEY: "" };
+  for (const name of [
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "XDG_CONFIG_HOME",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+  ]) {
+    if (process.env[name]) env[name] = process.env[name];
+  }
+  return env;
+}
+
 function run(args) {
   return new Promise((resolve) => {
     const child = spawn("stripe", args, {
-      env: { ...process.env, STRIPE_API_KEY: "" },
+      env: childEnvironment(),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -88,16 +114,19 @@ function reply(response, status, value) {
 
 const server = createServer(async (request, response) => {
   const ip = request.socket.remoteAddress || "local";
-  if (overLimit(ip)) return reply(response, 429, { error: { message: "rate limited" } });
   const header = String(request.headers.authorization || "");
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
-  if (!same(token, TOKEN)) return reply(response, 401, { error: { message: "unauthorized" } });
+  if (!same(token, TOKEN)) {
+    if (overLimit(`unauth:${ip}`)) return reply(response, 429, { error: { message: "rate limited" } });
+    return reply(response, 401, { error: { message: "unauthorized" } });
+  }
+  if (overLimit("authenticated")) return reply(response, 429, { error: { message: "rate limited" } });
   const url = new URL(request.url || "/", "http://127.0.0.1");
   const path = url.pathname.replace(/\/+$/, "");
   const method = request.method || "GET";
   const allowed = ALLOW.some((entry) => entry.method === method && entry.re.test(path));
   if (!allowed) {
-    console.error(`proxy: refused ${method} ${path}`);
+    console.error(`proxy: refused ${method} ${safePath(path)}`);
     return reply(response, 404, { error: { message: "not found" } });
   }
   const onlyExpand = [...url.searchParams.keys()].every((key) => key === "expand[]");
@@ -119,6 +148,7 @@ const server = createServer(async (request, response) => {
     for (const [name, value] of form) {
       if (!FIELD.test(name)) return reply(response, 400, { error: { message: `field not allowed: ${name}` } });
       if (/[\r\n\0]/.test(value)) return reply(response, 400, { error: { message: "newline in a field" } });
+      if (value.startsWith("@")) return reply(response, 400, { error: { message: "at-file fields are not allowed" } });
       if (name === "success_url" || name === "cancel_url") {
         if (!/^https:\/\/[^?#]+/.test(value)) return reply(response, 400, { error: { message: "checkout URL must be https" } });
       }
@@ -133,14 +163,23 @@ const server = createServer(async (request, response) => {
       }
     }
     args = ["post", path];
+    const idempotency = String(request.headers["idempotency-key"] || "");
+    if (idempotency) {
+      if (!/^[A-Za-z0-9._:-]{1,255}$/.test(idempotency)) {
+        return reply(response, 400, { error: { message: "bad idempotency key" } });
+      }
+      args.push("-i", idempotency);
+    }
     for (const [name, value] of form) args.push("-d", `${name}=${value}`);
+  } else if (method === "DELETE") {
+    args = ["delete", path, "--confirm"];
   } else {
     args = ["get", path];
     if (url.searchParams.getAll("expand[]").length) args.push("-e", "line_items");
   }
 
   const result = await run(args);
-  console.log(`proxy: ${method} ${path} -> ${result.code === 0 ? 200 : 502}`);
+  console.log(`proxy: ${method} ${safePath(path)} -> ${result.code === 0 ? 200 : 502}`);
   if (result.code !== 0) {
     const message = result.stderr.split("\n").filter(Boolean).slice(-1)[0] || "stripe CLI failed";
     return reply(response, 502, { error: { message: message.slice(0, 300) } });

@@ -119,7 +119,9 @@ ${origin ? `<p>Lost this email? <a href="${htmlEscape(origin)}/licence">Get it a
     });
   } catch (error) {
     const detail = error && typeof error === "object" && "message" in error ? error.message : String(error);
-    throw new MailError(`The email provider refused the message: ${detail}`, 502);
+    const refused = new MailError("We could not send the email. Try again shortly.", 502);
+    refused.detail = String(detail).slice(0, 300);
+    throw refused;
   }
   return result?.messageId || "";
 }

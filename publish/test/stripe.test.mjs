@@ -36,7 +36,7 @@ test("Pro starts a one-off Checkout Session carrying the account and the plan", 
   assert.equal(call.form["metadata[plan]"], "pro");
   assert.equal(call.form["metadata[account]"], ACCOUNT);
   assert.equal(call.form["payment_intent_data[metadata][account]"], ACCOUNT);
-  assert.equal(call.form.success_url, "https://pegbar.test/claim?session_id={CHECKOUT_SESSION_ID}");
+  assert.equal(call.form.success_url, "https://pegbar.test/claim#session_id={CHECKOUT_SESSION_ID}");
   assert.equal(call.form["subscription_data[metadata][account]"], undefined);
 });
 
@@ -120,22 +120,24 @@ test("every live Stripe key shape is refused outside live mode", async () => {
   assert.equal(world.calls.at(-1).path, "/v1/checkout/sessions");
 });
 
-test("a plaintext Stripe API base is refused", async () => {
+test("a plaintext Stripe API base and an unlisted https host are refused", async () => {
   const world = await makeWorld();
-  await assert.rejects(
-    createCheckoutSession(
-      { ...world.env, STRIPE_API: "http://stripe.example" },
-      {
-        plan: "pro",
-        seats: 1,
-        email: EMAIL,
-        accountId: ACCOUNT,
-        origin: "https://pegbar.test",
-        fetchFn: world.fetchFn,
-      },
-    ),
-    (e) => e.status === 500,
-  );
+  for (const STRIPE_API of ["http://stripe.example", "https://evil.example"]) {
+    await assert.rejects(
+      createCheckoutSession(
+        { ...world.env, STRIPE_API },
+        {
+          plan: "pro",
+          seats: 1,
+          email: EMAIL,
+          accountId: ACCOUNT,
+          origin: "https://pegbar.test",
+          fetchFn: world.fetchFn,
+        },
+      ),
+      (e) => e.status === 500,
+    );
+  }
   assert.equal(world.calls.length, 0);
 });
 

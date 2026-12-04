@@ -66,27 +66,22 @@ try {
 
   const submit = page.locator("button[type=submit]").first();
   await submit.click();
-  await page.waitForURL(/\/claim\?session_id=cs_(test|live)_/, { timeout: 90_000 });
-  const claimUrl = page.url();
+  await page.waitForURL(/\/claim(?:[?#]|$)/, { timeout: 90_000 });
   const keyNode = page.locator("#licence-key");
   await keyNode.waitFor({ state: "attached", timeout: 30_000 });
   const key = (await keyNode.innerText()).trim();
   if (!/^PEGBAR1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(key)) {
-    throw new Error(`the claim page did not show a key: ${key.slice(0, 40)}`);
+    throw new Error("the claim page did not show a key");
   }
-  const sessionId = new URL(claimUrl).searchParams.get("session_id");
   await mkdir(dirname(out), { recursive: true });
   await writeFile(out, key, { mode: 0o600 });
-  await page.screenshot({ path: `${out}.png`, fullPage: true });
   console.log(
     JSON.stringify(
       {
         ok: true,
         label,
-        sessionId,
         keyPrefix: `${key.slice(0, 18)}…`,
         keyLength: key.length,
-        claimUrl,
         savedTo: out,
       },
       null,
@@ -94,9 +89,9 @@ try {
     ),
   );
 } catch (error) {
-  await page.screenshot({ path: `${out}.failure.png`, fullPage: true }).catch(() => {});
+  const location = new URL(page.url());
   console.error(`sandbox payment failed for ${label}: ${error.message}`);
-  console.error(`page: ${page.url()}`);
+  console.error(`page: ${location.origin}${location.pathname}`);
   process.exitCode = 1;
 } finally {
   await browser.close();

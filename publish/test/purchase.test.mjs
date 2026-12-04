@@ -158,21 +158,27 @@ test("a payment-link session without client_reference_id finds its buyer by emai
   assert.equal(row.account_id, account.id);
 });
 
-test("the account in client_reference_id owns the licence even if Checkout shows another email", async () => {
+test("a paid session with an attacker's reference and a victim's email licenses the victim", async () => {
   const world = await makeWorld();
-  const account = await accountViaCheckout(world, "owner@example.com");
-  const { session } = world.paidSession({ email: "changed@example.com", accountId: account.id });
+  const attacker = await accountViaCheckout(world, "attacker@example.com");
+  const { session } = world.paidSession({ email: "victim@example.com", accountId: attacker.id });
   const result = await world.send(`/claim?session_id=${session.id}`);
   assert.equal(result.status, 200);
   const key = extractKey(result.text);
-  assert.equal(decodePayload(key).subject, account.id);
+  const victim = await world.row("SELECT * FROM accounts WHERE email = ?", "victim@example.com");
+  assert.ok(victim, "the payer's account exists");
+  assert.equal(decodePayload(key).subject, victim.id);
   const row = await world.row("SELECT * FROM licences WHERE stripe_session_id = ?", session.id);
-  assert.equal(row.account_id, account.id);
-  assert.equal(row.checkout_email, "owner@example.com");
-  assert.equal((await world.row("SELECT COUNT(*) AS n FROM accounts WHERE email = ?", "changed@example.com")).n, 0);
+  assert.equal(row.account_id, victim.id);
+  assert.equal(row.checkout_email, "victim@example.com");
+  assert.equal(
+    (await world.row("SELECT COUNT(*) AS n FROM licences WHERE account_id = ?", attacker.id)).n,
+    0,
+    "the attacker's reference does not own the licence",
+  );
 });
 
-test("checkout.session.completed issues once, emails to the buyer, and a retry is a duplicate", async () => {
+test("a payment-link session without client_reference_id finds its buyer by email", async () => {
   const world = await makeWorld();
   const account = await accountViaCheckout(world, "web@example.com");
   const { session } = world.paidSession({ email: "web@example.com", accountId: account.id });
@@ -455,6 +461,157 @@ test("a claim when Stripe is unreachable says so instead of hanging", async () =
   assert.match(body, /Try again in a minute/);
 });
 
+test("a refund revokes the Pro licence and stops re-issuing its key", async () => {
+  const world = await makeWorld();
+  const account = await accountViaCheckout(world, "refund@example.com");
+  const { session, paymentIntentId } = world.paidSession({
+    email: "refund@example.com",
+    accountId: account.id,
+  });
+  await world.webhook("checkout.session.completed", { id: session.id }, { id: "evt_refund_buy" });
+  const bought = await world.row("SELECT * FROM licences WHERE stripe_session_id = ?", session.id);
+  assert.equal(bought.status, "active");
+  assert.equal(bought.stripe_payment_intent_id, paymentIntentId);
+  world.sent.length = 0;
+
+  const refund = await world.webhook(
+    "charge.refunded",
+    { id: "ch_refund_1", payment_intent: paymentIntentId, refunded: true, amount_refunded: 7900 },
+    { id: "evt_refund" },
+  );
+  assert.equal(refund.status, 200);
+  assert.match(refund.text, /^revoked/);
+  const revoked = await world.row("SELECT * FROM licences WHERE stripe_session_id = ?", session.id);
+  assert.equal(revoked.status, "cancelled");
+  assert.equal(revoked.revoked_unix, world.clock());
+  assert.equal(revoked.expires_unix, world.clock() - 1);
+
+  const claim = await world.send(`/claim?session_id=${session.id}`);
+  assert.equal(claim.status, 200);
+  assert.equal(extractKey(claim.text), "");
+  assert.match(claim.text, /refunded or disputed/);
+
+  const resend = await world.send("/api/licence", {
+    method: "POST",
+    body: { email: "refund@example.com" },
+    ip: "203.0.113.140",
+  });
+  assert.equal(resend.status, 202);
+  assert.equal(world.sent.length, 0, "a revoked licence is never mailed again");
+});
+
+test("a chargeback revokes a Studio licence and cancels the subscription", async () => {
+  const world = await makeWorld();
+  const { session, subscriptionId, invoiceId } = world.paidSession({
+    tier: "studio",
+    email: "dispute@example.com",
+    accountId: "",
+    seats: 2,
+  });
+  await world.webhook("checkout.session.completed", { id: session.id }, { id: "evt_dispute_buy" });
+  world.calls.length = 0;
+  const dispute = await world.webhook(
+    "charge.dispute.created",
+    { id: "ch_dispute_1", invoice: invoiceId, payment_intent: null },
+    { id: "evt_dispute" },
+  );
+  assert.equal(dispute.status, 200);
+  assert.match(dispute.text, /^revoked/);
+  const revoked = await world.row("SELECT * FROM licences WHERE stripe_session_id = ?", session.id);
+  assert.equal(revoked.status, "cancelled");
+  assert.ok(revoked.revoked_unix);
+  assert.equal(revoked.stripe_subscription_id, subscriptionId);
+  const cancelCall = world.calls.find(
+    (call) => call.method === "DELETE" && call.path === `/v1/subscriptions/${subscriptionId}`,
+  );
+  assert.ok(cancelCall, "the Studio subscription was cancelled at Stripe");
+  assert.equal(world.subscription(subscriptionId).status, "canceled");
+});
+
+test("a failed renewal invoice marks the Studio licence past due without extending it", async () => {
+  const world = await makeWorld();
+  const { session, subscriptionId } = world.paidSession({
+    tier: "studio",
+    email: "failed@example.com",
+    accountId: "",
+  });
+  await world.webhook("checkout.session.completed", { id: session.id }, { id: "evt_failed_buy" });
+  const before = await world.row("SELECT * FROM licences WHERE stripe_session_id = ?", session.id);
+  const failed = await world.webhook(
+    "invoice.payment_failed",
+    { id: "in_failed_1", subscription: subscriptionId },
+    { id: "evt_failed" },
+  );
+  assert.equal(failed.status, 200);
+  assert.match(failed.text, /^past_due/);
+  const after = await world.row("SELECT * FROM licences WHERE stripe_session_id = ?", session.id);
+  assert.equal(after.status, "past_due");
+  assert.equal(after.expires_unix, before.expires_unix);
+});
+
+test("two concurrent webhook deliveries send one key email", async () => {
+  const world = await makeWorld();
+  const { session } = world.paidSession({ email: "race@example.com", accountId: "" });
+  const first = world.webhook(
+    "checkout.session.completed",
+    { id: session.id },
+    { id: "evt_race_a" },
+  );
+  const second = world.webhook(
+    "checkout.session.completed",
+    { id: session.id },
+    { id: "evt_race_b" },
+  );
+  const results = await Promise.all([first, second]);
+  assert.deepEqual(
+    results.map((result) => result.status).sort(),
+    [200, 200],
+  );
+  assert.equal(world.sent.length, 1);
+  assert.equal((await world.row("SELECT COUNT(*) AS n FROM licences")).n, 1);
+});
+
+test("the checkout endpoint sends an idempotency key and the landing page only links Stripe", async () => {
+  const world = await makeWorld();
+  await world.send("/api/checkout", {
+    method: "POST",
+    body: { plan: "pro", email: "idem@example.com" },
+  });
+  const call = world.calls.at(-1);
+  assert.match(call.headers["Idempotency-Key"], /^pegbar-checkout:pbacct_/);
+  const landing = await world.send("/", {
+    headers: {},
+  });
+  assert.match(landing.text, /buy\.stripe\.com/);
+  const bad = await makeWorld();
+  bad.env.PAYMENT_LINK_PRO = "javascript:alert(1)";
+  const unsafe = await bad.send("/");
+  assert.equal(unsafe.text.includes("javascript:"), false);
+});
+
+test("the claim page is a no-query boot page and /api/claim takes the session in the body", async () => {
+  const world = await makeWorld();
+  const boot = await world.send("/claim");
+  assert.equal(boot.status, 200);
+  assert.match(boot.text, /id="view"/);
+  assert.match(boot.headers.get("content-security-policy"), /nonce-/);
+  const { session } = world.paidSession({ email: "boot@example.com", accountId: "" });
+  const claimed = await world.send("/api/claim", {
+    method: "POST",
+    body: { session_id: session.id },
+    ip: "203.0.113.150",
+  });
+  assert.equal(claimed.status, 200);
+  assert.match(extractKey(claimed.text), /^PEGBAR1\./);
+  const again = await world.send("/api/claim", {
+    method: "POST",
+    body: { session_id: session.id },
+    ip: "203.0.113.151",
+  });
+  assert.equal(again.status, 200);
+  assert.equal(extractKey(again.text), "");
+});
+
 test("the health check proves database, Stripe, signing, email and prices", async () => {
   const world = await makeWorld();
   const result = await world.send("/api/health");
@@ -463,6 +620,7 @@ test("the health check proves database, Stripe, signing, email and prices", asyn
   assert.deepEqual(result.json.checks, {
     database: true,
     stripe_key: true,
+    webhook_secret: true,
     signing: true,
     email: true,
     prices: true,

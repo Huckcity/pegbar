@@ -29,6 +29,7 @@ export async function makeWorld(options = {}) {
   const calls = [];
   const sessions = new Map();
   const subscriptions = new Map();
+  const invoices = new Map();
   let clock = options.clock ?? T0;
   let emailFailures = 0;
   let sequence = 0;
@@ -40,7 +41,7 @@ export async function makeWorld(options = {}) {
     LICENCE_PUBLIC_KEY: keys.publicKey,
     STRIPE_SECRET_KEY: "sk_test_fake",
     STRIPE_WEBHOOK_SECRET: "whsec_test",
-    STRIPE_API: "https://stripe.test",
+    STRIPE_API: "https://api.stripe.com",
     STRIPE_PRICE_PRO: "price_pro",
     STRIPE_PRICE_STUDIO: "price_studio",
     LIVEMODE: "false",
@@ -72,7 +73,7 @@ export async function makeWorld(options = {}) {
     const path = parsed.pathname;
     const method = init.method || "GET";
     const form = init.body ? Object.fromEntries(new URLSearchParams(init.body)) : null;
-    calls.push({ method, path, form });
+    calls.push({ method, path, form, headers: init.headers || {} });
     if (method === "GET" && path === "/v1/account") {
       return jsonResponse({ id: "acct_test", object: "account" });
     }
@@ -145,6 +146,21 @@ export async function makeWorld(options = {}) {
         ? jsonResponse(clone(subscription))
         : jsonResponse({ error: { message: "No such subscription" } }, 404);
     }
+    if (method === "DELETE" && subMatch) {
+      const id = decodeURIComponent(subMatch[1]);
+      const subscription = subscriptions.get(id);
+      if (!subscription) return jsonResponse({ error: { message: "No such subscription" } }, 404);
+      const cancelled = { ...subscription, status: "canceled", cancel_at_period_end: false };
+      subscriptions.set(id, cancelled);
+      return jsonResponse(clone(cancelled));
+    }
+    const invoiceMatch = path.match(/^\/v1\/invoices\/([^/]+)$/);
+    if (method === "GET" && invoiceMatch) {
+      const invoice = invoices.get(decodeURIComponent(invoiceMatch[1]));
+      return invoice
+        ? jsonResponse(clone(invoice))
+        : jsonResponse({ error: { message: "No such invoice" } }, 404);
+    }
     return jsonResponse({ error: { message: `unhandled ${method} ${path}` } }, 404);
   };
 
@@ -177,6 +193,8 @@ export async function makeWorld(options = {}) {
   function paidSession({ tier = "pro", email = "buyer@example.com", accountId = "", seats = 1, sessionId, subscriptionId } = {}) {
     const id = sessionId || `cs_test_${suffix()}`;
     const customer = `cus_test_${suffix()}`;
+    const paymentIntentId = tier === "pro" ? `pi_test_${suffix()}` : "";
+    const invoiceId = tier === "studio" ? `in_test_${suffix()}` : "";
     let subscription = null;
     if (tier === "studio") {
       subscription = subscriptionId || `sub_test_${suffix()}`;
@@ -200,6 +218,13 @@ export async function makeWorld(options = {}) {
           ],
         },
       });
+      invoices.set(invoiceId, {
+        id: invoiceId,
+        object: "invoice",
+        subscription,
+        customer,
+        status: "paid",
+      });
     }
     const session = {
       id,
@@ -212,6 +237,8 @@ export async function makeWorld(options = {}) {
       customer_details: { email },
       customer_email: email,
       client_reference_id: accountId || null,
+      payment_intent: paymentIntentId || null,
+      invoice: invoiceId || null,
       metadata: {
         product: "pegbar",
         plan: tier,
@@ -229,7 +256,7 @@ export async function makeWorld(options = {}) {
       },
     };
     sessions.set(id, session);
-    return { session, subscriptionId: subscription };
+    return { session, subscriptionId: subscription, paymentIntentId, invoiceId };
   }
 
   function subscription(id) {

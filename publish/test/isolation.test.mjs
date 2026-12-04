@@ -23,6 +23,62 @@ async function buy(world, account, email, eventId) {
   return purchase;
 }
 
+test("an attacker cannot poison the checkout account limit with a victim's address", async () => {
+  const world = await makeWorld();
+  for (let index = 0; index < 5; index++) {
+    const result = await world.send("/api/checkout", {
+      method: "POST",
+      body: { plan: "pro", email: "victim@example.com" },
+      ip: `203.0.113.${160 + index}`,
+    });
+    assert.equal(result.status, 200);
+  }
+  const victim = await world.send("/api/checkout", {
+    method: "POST",
+    body: { plan: "pro", email: "victim@example.com" },
+    ip: "203.0.113.170",
+  });
+  assert.equal(victim.status, 200, "the victim's own checkout is not locked out");
+});
+
+test("resend caps messages to three an hour but does not answer the fourth with 429", async () => {
+  const world = await makeWorld();
+  const account = await accountViaCheckout(world, "mail@example.com");
+  await buy(world, account, "mail@example.com", "evt_mail");
+  world.sent.length = 0;
+  for (let index = 0; index < 3; index++) {
+    const result = await world.send("/api/licence", {
+      method: "POST",
+      body: { email: "mail@example.com" },
+      ip: `203.0.113.${180 + index}`,
+    });
+    assert.equal(result.status, 202);
+  }
+  assert.equal(world.sent.length, 3);
+  const fourth = await world.send("/api/licence", {
+    method: "POST",
+    body: { email: "mail@example.com" },
+    ip: "203.0.113.190",
+  });
+  assert.equal(fourth.status, 202);
+  assert.equal(world.sent.length, 3);
+});
+
+test("provider error text is not reflected to the caller", async () => {
+  const world = await makeWorld();
+  const account = await accountViaCheckout(world, "provider@example.com");
+  await buy(world, account, "provider@example.com", "evt_provider");
+  world.failEmail(1);
+  const result = await world.send("/api/licence", {
+    method: "POST",
+    body: { email: "provider@example.com" },
+    ip: "203.0.113.200",
+  });
+  assert.equal(result.status, 502);
+  assert.match(result.json.error, /could not send/);
+  assert.equal(result.text.includes("mailbox full"), false);
+});
+
 test("a resend for one buyer never contains or mails another buyer's key", async () => {
   const world = await makeWorld();
   const a = await accountViaCheckout(world, "alice@example.com");

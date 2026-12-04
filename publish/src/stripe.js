@@ -34,7 +34,7 @@ function apiBase(env) {
  * bracket-notation fields for a POST. A 404 stays a 404 so the claim page can say the
  * checkout session does not exist; every other upstream failure is a 502.
  */
-export async function stripeRequest(env, fetchFn, method, path, { form = null } = {}) {
+export async function stripeRequest(env, fetchFn, method, path, { form = null, idempotencyKey = "" } = {}) {
   const key = configured(env);
   if (!key) throw new StripeError("The licence service is not configured yet.", 500);
   if (isLiveStripeKey(key) && String(env.LIVEMODE) !== "true") {
@@ -48,6 +48,16 @@ export async function stripeRequest(env, fetchFn, method, path, { form = null } 
   if (!/^https:\/\//i.test(base) && !/^http:\/\/127\.0\.0\.1(?::\d+)?$/i.test(base)) {
     throw new StripeError("The licence service is not configured yet.", 500);
   }
+  let host;
+  try {
+    host = new URL(base).hostname;
+  } catch {
+    throw new StripeError("The licence service is not configured yet.", 500);
+  }
+  if (!(host === "api.stripe.com" || host.endsWith(".trycloudflare.com") || host === "127.0.0.1" || host === "localhost")) {
+    throw new StripeError("The licence service is not configured yet.", 500);
+  }
+  if (idempotencyKey) headers["Idempotency-Key"] = String(idempotencyKey).slice(0, 255);
   if (env.STRIPE_CONTEXT) headers["Stripe-Context"] = String(env.STRIPE_CONTEXT);
   let body;
   if (form) {
@@ -107,6 +117,21 @@ export function getSubscription(env, subscriptionId, fetchFn = fetch) {
   return stripeRequest(env, fetchFn, "GET", `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`);
 }
 
+export function getInvoice(env, invoiceId, fetchFn = fetch) {
+  if (!ID_RE.test(String(invoiceId || ""))) {
+    throw new StripeError("We could not find that invoice.", 404);
+  }
+  return stripeRequest(env, fetchFn, "GET", `/v1/invoices/${encodeURIComponent(invoiceId)}`);
+}
+
+/** Cancel a subscription at Stripe; used when a Studio payment is refunded. */
+export function cancelRemoteSubscription(env, subscriptionId, fetchFn = fetch) {
+  if (!ID_RE.test(String(subscriptionId || ""))) {
+    throw new StripeError("We could not find that subscription.", 404);
+  }
+  return stripeRequest(env, fetchFn, "DELETE", `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`);
+}
+
 /** The plan names and prices this deployment sells. */
 export function plansFrom(env) {
   return {
@@ -133,7 +158,7 @@ export function plansFrom(env) {
  */
 export async function createCheckoutSession(
   env,
-  { plan, seats, email, accountId, origin, fetchFn = fetch },
+  { plan, seats, email, accountId, origin, fetchFn = fetch, idempotencyKey = "" },
 ) {
   const plans = plansFrom(env);
   const choice = plans[plan];
@@ -155,7 +180,7 @@ export async function createCheckoutSession(
     mode: choice.mode,
     "line_items[0][price]": choice.price,
     "line_items[0][quantity]": String(quantity),
-    success_url: `${base}/claim?session_id={CHECKOUT_SESSION_ID}`,
+    success_url: `${base}/claim#session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${base}/#pricing`,
     client_reference_id: accountId,
     customer_email: email,
@@ -176,7 +201,7 @@ export async function createCheckoutSession(
     form["payment_intent_data[metadata][plan]"] = "pro";
     form["payment_intent_data[metadata][account]"] = accountId;
   }
-  return stripeRequest(env, fetchFn, "POST", "/v1/checkout/sessions", { form });
+  return stripeRequest(env, fetchFn, "POST", "/v1/checkout/sessions", { form, idempotencyKey });
 }
 
 /** The price id on a Checkout Session's first line item, or "". */
@@ -248,6 +273,8 @@ export async function purchaseFromSession(env, session, fetchFn = fetch, now = M
       accountId: reference || "",
       subscriptionId: "",
       customerId: idOf(session.customer),
+      paymentIntentId: idOf(session.payment_intent),
+      invoiceId: idOf(session.invoice),
       issuedUnix: Number(session.created) || now,
       status: "active",
       cancelAtPeriodEnd: false,
@@ -282,6 +309,8 @@ export async function purchaseFromSession(env, session, fetchFn = fetch, now = M
       accountId: reference || "",
       subscriptionId,
       customerId: idOf(session.customer) || idOf(subscription.customer),
+      paymentIntentId: idOf(session.payment_intent),
+      invoiceId: idOf(session.invoice),
       issuedUnix: Number(session.created) || now,
       status: "active",
       cancelAtPeriodEnd: terms.cancelAtPeriodEnd,
