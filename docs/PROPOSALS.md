@@ -234,12 +234,19 @@ pegbar-sound = { path = "../sound" }
 ```
 
 ```rust
-// crates/files/src/import.rs, in `sniff`
+// crates/files/src/import.rs, at the top of `sniff`
 let mp3 = bytes.starts_with(b"ID3")
     || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0);
-} else if bytes.starts_with(b"OggS") || mp3 {
+// An Ogg page carrying a Vorbis identification header. Ogg also carries Theora video, which
+// stays on the existing video path.
+let ogg_vorbis =
+    bytes.starts_with(b"OggS") && bytes.windows(7).any(|window| window == b"\x01vorbis");
+
+// ...then insert one branch after the WAV branch:
+} else if ogg_vorbis || mp3 {
     ImportKind::Audio
-}
+} else if bytes.get(4..8) == Some(b"ftyp")
+    // ...the existing video markers, including plain Ogg Theora
 ```
 
 ```rust
