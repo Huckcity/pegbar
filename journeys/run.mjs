@@ -61,6 +61,25 @@ async function writeStates(states) {
   await writeFile(showcase, text);
 }
 
+/**
+ * A browser for one piece. Nothing in an automated run may make sound on this desktop, so every
+ * launch is muted. A piece that exports H.264 or AAC sets `browser: "chrome"`, because
+ * Playwright's bundled Chromium has neither encoder; a piece that records sets `mic: true` and
+ * gets a synthetic microphone, so no real device is opened.
+ */
+function launch(journey) {
+  return chromium.launch({
+    headless: !headed,
+    channel: journey.browser === "chrome" ? "chrome" : undefined,
+    args: [
+      "--mute-audio",
+      ...(journey.mic
+        ? ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
+        : []),
+    ],
+  });
+}
+
 async function loadJourneys() {
   const dir = join(here, "pieces");
   const files = (await readdir(dir)).filter((name) => name.endsWith(".mjs")).sort();
@@ -85,11 +104,10 @@ async function main() {
   const server = external
     ? { url: external.endsWith("/") ? external : `${external}/`, close: async () => {} }
     : await serve(dist);
-  // Nothing in an automated run may make sound on this desktop.
-  const browser = await chromium.launch({ headless: !headed, args: ["--mute-audio"] });
   const results = [];
 
   for (const journey of journeys) {
+    const browser = await launch(journey);
     const entry = states.get(journey.piece);
     const outDir = join(outRoot, journey.name);
     await mkdir(outDir, { recursive: true });
@@ -145,9 +163,9 @@ async function main() {
     console.log(`${mark.padEnd(6)} ${journey.name.padEnd(12)} piece ${String(journey.piece).padStart(2)} ${seconds}s`);
     for (const note of verdict.notes) console.log(`       ${note}`);
     await context.close();
+    await browser.close();
   }
 
-  await browser.close();
   await server.close();
   await writeStates(states);
 
