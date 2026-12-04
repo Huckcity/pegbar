@@ -5,20 +5,19 @@ from the next actions. Do not re-plan from scratch.
 
 ## Now
 
-- **Milestone:** M3, "Publish and start from something", at its gate. M2 "Camera, sound and film"
-  is released as `v0.2.0` and M1 "First film" as `v0.1.0`.
-- **Phase:** wave 3 has landed and merged, and the five M3 pieces pass against the local build.
-  The films Worker is deployed at `https://pegbar-films.adam-p-gibbons.workers.dev` (share links,
-  the player page, the gallery, D1 and R2, 34 tests). The library has four new templates, two
-  sample films and two packs. The studio starts from something (the library's brushes, palettes
-  and papers; New film from a template; the brush editor; pack export and import) and shares
-  (captions as WebVTT; publishing with a share link, a manage link, a byline and the gallery).
-  The briefs and the frozen contracts are `docs/WAVE3.md`.
+- **Milestone:** M3, "Publish and start from something", is released as `v0.3.0`. M2 "Camera,
+  sound and film" is `v0.2.0` and M1 "First film" `v0.1.0`.
+- **Phase:** wave 3 has landed and merged, and the cold-user fixes after it. The films Worker is
+  deployed at `https://pegbar-films.adam-p-gibbons.workers.dev` (share links, the player page,
+  the gallery, D1 and R2, 43 tests). The library has four new templates, two sample films and two
+  packs. The studio starts from something (the library's brushes, palettes and papers; New film
+  from a template; the brush editor; pack export and import) and shares (captions as WebVTT;
+  publishing with a share link, a manage link, a byline and the gallery). The briefs and the
+  frozen contracts are `docs/WAVE3.md`.
 - **Plan change:** accounts and sync moved from M3 to M4, and M4's old content became M5. M3
   publishing is link-based: a film carries a share link and a manage link, and ownership is the
   manage key, so there is no sign-in to attack. `docs/WAVE3.md` says why.
-- **Showcase:** pieces 1 to 21 are made in the real product; 1 to 16 are `good` against the
-  deployed build, and 17 to 21 pass locally and go to the deployed gate next.
+- **Showcase:** all twenty-one pieces are `good` in the real product, against the deployed build.
 
 ## What is live
 
@@ -33,15 +32,19 @@ from the next actions. Do not re-plan from scratch.
 
 ## What the checks say, against the deployed build
 
-The deployed build is `v0.2.0`; these are the numbers the release was cut on.
+The deployed build is `v0.3.0`; these are the numbers the release was cut on.
 
-- `PEGBAR_URL=<origin>/app/ node journeys/run.mjs`: 16 good, 0 rough, 0 failed.
-- `PEGBAR_URL=<origin>/app/ node journeys/feel.mjs`: every budget holds (cold start 759 ms over the
-  network, pointer 26 ms, new sheet 54 ms, undo 49 ms, playback 44 frames in two seconds, GIF
-  export 1.4 s, download 935 KB).
+- `PEGBAR_URL=<origin>/app/ node journeys/run.mjs`: 21 good, 0 rough, 0 failed.
+- `PEGBAR_URL=<origin>/app/ node journeys/feel.mjs`: every budget holds (cold start 1,568 ms over
+  the network, pointer 15 ms, new sheet 40 ms, undo 38 ms, playback 45 frames in two seconds, GIF
+  export 1.5 s, download 949 KB).
 - `PEGBAR_URL=<origin>/app/ node journeys/licence-proof.mjs publish/.sandbox/pro.key`: the studio
   starts free, the key unlocks Pro, a full-size GIF exports with no mark, and Pro survives a
   reload.
+- **The films Worker.** `node --test publish/films/test/*.test.mjs`: 43 pass. The pieces publish
+  to the deployed Worker, play the share link on a 380 px phone, and take the film down from the
+  manage page. The gallery holds three films made in Pegbar, with their manage links in
+  `publish/.sandbox/gallery-seeds.json` (gitignored).
 - **The deployed site itself.** Piece 14 imports its video there and a fake-device take lands on
   the scratch track. Both were dead on the deployed build until the studio's CSP gained
   `media-src 'self' blob:` and the Worker stopped sending `microphone=()` to `/app/`; the local
@@ -53,7 +56,8 @@ The deployed build is `v0.2.0`; these are the numbers the release was cut on.
   export, the export progress and Cancel, and no horizontal overflow at either size.
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and
   `cargo test --workspace` are green, and CI is green on `main`.
-- `node library/tools/check.mjs --strict`: 16 brushes, 4 papers, 6 palettes, 3 templates.
+- `node library/tools/check.mjs --strict`: 16 brushes, 4 papers, 6 palettes, 7 templates, 2 films
+  and 2 packs load through the engine.
 - The audio decoder is fuzzed (`crates/sound/fuzz`, target `audio`). It found two crashes in
   Symphonia 0.5.5: an MP3 whose LAME tag underflows a subtraction in the demuxer, and a 39-byte
   file whose ID3v2 frame header claims 3.9 GB, which the tag reader allocated. Both are fixed in
@@ -165,9 +169,10 @@ Four defects the passes did not find were found by the release proofs and are fi
 
 ## Open work
 
-- **Released:** `v0.1.0`, "First film", and `v0.2.0`, "Camera, sound and film", at
-  `https://github.com/Huckcity/pegbar/releases/tag/v0.2.0`, repository public, with the eight new
-  pieces' films attached as assets. Both cut on the build proven above.
+- **Released:** `v0.1.0` "First film", `v0.2.0` "Camera, sound and film" and `v0.3.0` "Publish and
+  start from something", at `https://github.com/Huckcity/pegbar/releases/tag/v0.3.0`, repository
+  public, with the M3 pieces' films and proof screenshots attached as assets. All three cut on
+  the build proven above.
 - **Deferred contract:** a palette per plane (Ink's proposal 2), which piece 12 turned out not to
   need; the likely shape is still `Plane.palette: Option<PaletteId>` with `Film.palettes`, and it
   waits for a piece that recolours planes.
@@ -183,12 +188,13 @@ Four defects the passes did not find were found by the release proofs and are fi
 
 ## Next three actions
 
-1. Write the M3 showcase pieces 17 to 21 and the M3 contracts, then dispatch the wave: the hosted
-   publish Worker with D1 and R2 (accounts, sync, share links that play on a phone, the gallery,
-   review comments pinned to a frame) and the library's templates, sample films, brush editor and
-   first content packs. The charter's M3 is "Publish and start from something", release `v0.3.0`.
-2. Keep the release train: deploy, run every journey and the feel budgets against the deployed
-   build, write the release notes, tag, attach the films.
+1. Write the M4 showcase pieces (22, a film reviewed by someone else; 27, a film started on one
+   device and finished on another) and the M4 contracts, then dispatch the wave: accounts with a
+   one-time code by email (the licence Worker already sends mail through Cloudflare Email Service
+   from `pegbar.algd.store`), sessions, project files synced to R2, "my films", and review
+   comments pinned to a frame. Release `v0.4.0`.
+2. Keep the release train: deploy the films Worker and the site, run every journey and the feel
+   budgets against the deployed build, write the release notes, tag, attach the films.
 3. When Adam answers the approvals below, buy the domain, create the live Stripe objects and
    switch the licence Worker to live mode.
 
