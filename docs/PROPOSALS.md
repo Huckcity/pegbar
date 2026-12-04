@@ -137,3 +137,34 @@ so the ink crate generates the paper from the id: `TextureId(0)` is the default 
 id is a repeatable variation of it. The library workstream owns scanned stock; when it lands,
 either the grain sampling moves behind a texture source or `apply_grain` takes `Option<TextureId>`.
 The crate's behaviour is documented at `crates/ink/src/grain.rs`.
+
+## files
+
+### 1. Imports as one undo step — proposed
+
+`crates/files` now returns the one `Op` that reverts an import through
+`Files::import_into_with_op`. `crates/session::Session::import_into` should record it, so an
+import is undone in one step instead of not being in the history at all.
+
+**Why:** importing a twelve-scan sequence now extends a one-frame scene to twenty-four frames.
+Without recording the op, undo cannot put the scene length back or remove the drawings and their
+rasters, which is what the scans journey and the editor's undo promise need.
+
+```rust
+pub fn import_into(&mut self, bytes: &[u8], opts: &ImportOpts) -> Result<ImportReport> {
+    let (report, op) = self.files.import_into_with_op(
+        &mut self.film,
+        &mut self.rasters,
+        &mut self.mixer,
+        bytes,
+        opts,
+    )?;
+    self.record(op);
+    Ok(report)
+}
+```
+
+The studio's `importFile` workaround in `app/src/store.ts` (`setSceneLength` then one
+`setExposure` per imported drawing) should be removed at the same time: with the engine now
+growing the scene, those calls are no-ops, and keeping them adds extra history steps that break
+the single undo.
