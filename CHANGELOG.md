@@ -33,6 +33,8 @@ table on, time them on the exposure sheet, play the film, save it, reopen it and
 - Export: GIF, PNG sequence, sprite sheet with a JSON atlas, the project file; the free tier
   exports up to 720 lines with a mark.
 - The project file: `.pegbar`, opened and saved from the browser.
+- The licence: a Pro key bought in the sandbox and pasted into the studio unlocks exports without
+  the mark and up to 1080p. The key is checked offline, against a public key in the application.
 - The command line: `pegbar new`, `info`, `list`, `validate`, `export`.
 
 ### What is not in it yet
