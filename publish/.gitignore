@@ -1,0 +1,6 @@
+# Dependencies, local dev state and the sandbox proof's keys and screenshots.
+node_modules/
+.wrangler/
+.sandbox/
+.dev.vars
+*.pem

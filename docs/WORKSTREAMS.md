@@ -11,7 +11,7 @@ not another subsystem, not the journey rig, not the docs except its own row here
 | studio | `app/`, `desktop/` | 1 | Spine: light table, tools, film strip, save, open, export, undo. Next: the exposure sheet, panels, keyboard, autosave and crash recovery, onboarding, accessibility, the identity pass. | all | spine done |
 | ink | `crates/ink` | 1 | Spine: flood fill with gap closing, recolour, palette, colour picking. Next: line cleanup, paper grain, colour models, gradient and texture fills. | 3, 4, 12, 15, 21 | spine done |
 | library | `library/` | 1 | Nothing yet. Next: the manifest format, starter brushes, papers and palettes, one template. | 17, 18, 19, 21 | not started |
-| publish | `publish/`, `site/` | 1 | Nothing yet. Next: the product page, the licence Worker, the sandbox payment link, offline key checking in the application. | 18, 19, 22 | not started |
+| publish | `publish/`, `site/` | 1 | Licence Worker: Pro/Studio checkout, one-time claim, signed Ed25519 keys, Stripe webhooks for renewal and cancellation, key resend, D1, rate limits and per-tenant tests. Sandbox purchases proven with the real engine. Next: live Stripe objects and the domain (Adam), the product page in `site/`, accounts and sync for M3. | M1 Pro tier, 18, 19, 22 | licence Worker done |
 | camera | `crates/camera` | 2 | Spine: multiplane compositor, camera keys, easing, onion skin, guides, peg bar, frame cache. Next: per-plane caching, tile reads, proper invalidation. | 9, 12, 13, 16, 28 | spine done |
 | sound | `crates/sound` | 2 | Spine: tracks, clips, cues, mixing with pan and fades, peaks, lip-sync. Next: the waveform in the interface, recording, a sound pack. | 10, 11, 20 | spine done |
 | script | `crates/script` | 4 | Nothing until M4. | 24 | not started |
