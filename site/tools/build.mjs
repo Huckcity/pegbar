@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { PRODUCT } from '../src/config.mjs';
 import { page } from '../src/layout.mjs';
 import { home, homeLd, start, manual, switching, terms, privacy, notFound } from '../src/pages.mjs';
+import { JOBS } from '../src/jobs.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -21,17 +22,17 @@ const webPageLd = (path, title, description) => ({
 const meta = {
   '/start/': {
     title: `Getting started | ${PRODUCT.name}`,
-    description: 'Draw a first frame, add a sheet, time it on the exposure sheet and export a GIF.',
+    description: 'Draw a first frame, add a sheet, time it on the exposure sheet, play it and export a GIF from the Pegbar studio.',
   },
   '/manual/': {
     title: `Manual | ${PRODUCT.name}`,
     description:
-      'Every control in the Pegbar studio: tools, sheets, exposure sheet timing, saving, importing and exporting.',
+      'Every control in the Pegbar studio: the Draw, Film, Sound and Library tabs, the exposure sheet, the camera, the Export menu, publishing and the keyboard.',
   },
   '/switch/': {
-    title: `Moving from Harmony or Animate | ${PRODUCT.name}`,
+    title: `An Adobe Animate alternative for hand-drawn animation | ${PRODUCT.name}`,
     description:
-      'What maps from Toon Boom Harmony and Adobe Animate to Pegbar, and how to bring drawings across as PNG.',
+      'Moving from Adobe Animate or Toon Boom Harmony to Pegbar: what each costs, what maps across, what does not, and how to bring your drawings in as a PNG sequence.',
   },
   '/terms/': {
     title: `Terms | ${PRODUCT.name}`,
@@ -94,6 +95,25 @@ export function build({ out = join(ROOT, 'dist'), appDist = join(ROOT, '..', 'ap
       jsonld: [webPageLd('/switch/', meta['/switch/'].title, meta['/switch/'].description)],
     }),
   );
+  // One page for each job people search for. The picture is the page's own illustration, so a
+  // search result or a share card can show what was made.
+  for (const job of JOBS) {
+    write(
+      `${job.path.slice(1)}index.html`,
+      page({
+        path: job.path,
+        title: job.title,
+        description: job.description,
+        body: job.body(),
+        jsonld: [
+          {
+            ...webPageLd(job.path, job.title, job.description),
+            primaryImageOfPage: { '@type': 'ImageObject', url: `${PRODUCT.url}${job.image}` },
+          },
+        ],
+      }),
+    );
+  }
   write(
     'terms/index.html',
     page({
@@ -123,7 +143,7 @@ export function build({ out = join(ROOT, 'dist'), appDist = join(ROOT, '..', 'ap
     }),
   );
 
-  const urls = ['/', '/start/', '/manual/', '/switch/', '/terms/', '/privacy/'];
+  const urls = ['/', '/start/', '/manual/', '/switch/', ...JOBS.map((job) => job.path), '/terms/', '/privacy/'];
   write(
     'sitemap.xml',
     `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls

@@ -12,13 +12,22 @@ import {
   readLibraryBytes,
   type LibraryTemplateEntry,
 } from "./library";
-import { openProject } from "./store";
+import { openProject, saveProject } from "./store";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function TemplatesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function TemplatesDialog({
+  open,
+  wanted = null,
+  onClose,
+}: {
+  open: boolean;
+  /** A template to have chosen when the dialog opens, from a link on the product site. */
+  wanted?: string | null;
+  onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [templates, setTemplates] = useState<LibraryTemplateEntry[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -40,9 +49,12 @@ export function TemplatesDialog({ open, onClose }: { open: boolean; onClose: () 
       .then((list) => {
         if (cancelled) return;
         setTemplates(list);
-        setSelected((current) =>
-          current && list.some((entry) => entry.id === current) ? current : (list[0]?.id ?? null),
-        );
+        setSelected((current) => {
+          if (wanted && list.some((entry) => entry.id === wanted)) return wanted;
+          return current && list.some((entry) => entry.id === current)
+            ? current
+            : (list[0]?.id ?? null);
+        });
       })
       .catch((failure: unknown) => {
         if (!cancelled) setError(`The templates could not be loaded: ${messageOf(failure)}`);
@@ -50,7 +62,7 @@ export function TemplatesDialog({ open, onClose }: { open: boolean; onClose: () 
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, wanted]);
 
   const chosen = templates?.find((entry) => entry.id === selected) ?? null;
 
@@ -119,6 +131,14 @@ export function TemplatesDialog({ open, onClose }: { open: boolean; onClose: () 
         <p className="templates-dialog__chosen">
           {chosen ? `Open “${chosen.name}” and replace the current film.` : "Choose a template."}
         </p>
+        <button
+          type="button"
+          className="button"
+          data-testid="template-save-first"
+          onClick={() => void saveProject()}
+        >
+          Save the open film first
+        </button>
         <button
           type="button"
           className="button button--on"

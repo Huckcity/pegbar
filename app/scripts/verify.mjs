@@ -14,6 +14,7 @@
  * Run after `npm run build`: `npm run verify`.
  */
 
+import { revealing } from "./reveal.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { auditContrast } from "./contrast.mjs";
@@ -179,7 +180,7 @@ async function unnamedControls(page) {
 
 async function screenshotPanels(page, prefix) {
   const panels = [
-    [".tools", `${prefix}-tools`],
+    ['.tools[aria-label="Drawing tools"]', `${prefix}-tools`],
     ['.panel[aria-labelledby="palette-title"]', `${prefix}-palette`],
     ['.panel[aria-labelledby="light-title"]', `${prefix}-light-table-panel`],
     [".sheet", `${prefix}-exposure-sheet`],
@@ -193,8 +194,8 @@ async function screenshotPanels(page, prefix) {
   for (const [selector, name] of panels) {
     await page.locator(selector).screenshot({ path: join(shots, `${name}.png`) });
   }
-  await page.getByRole("heading", { name: "Licence" }).scrollIntoViewIfNeeded();
-  await page.locator(".panel").last().screenshot({ path: join(shots, `${prefix}-licence.png`) });
+  await page.locator("#licence-title").scrollIntoViewIfNeeded();
+  await page.locator('.panel[aria-labelledby="licence-title"]').screenshot({ path: join(shots, `${prefix}-licence.png`) });
 }
 
 async function firstRunAndKeys(browser, url, errors) {
@@ -203,7 +204,7 @@ async function firstRunAndKeys(browser, url, errors) {
     deviceScaleFactor: 1,
     permissions: ["microphone"],
   });
-  const page = await context.newPage();
+  const page = revealing(await context.newPage());
   watch(page, errors);
   try {
     await page.goto(url);
@@ -300,7 +301,7 @@ async function recoveryAndShots(browser, url, errors) {
     deviceScaleFactor: 1,
     permissions: ["microphone"],
   });
-  const page = await context.newPage();
+  const page = revealing(await context.newPage());
   watch(page, errors);
   try {
     await page.goto(url);
@@ -766,8 +767,8 @@ async function recoveryAndShots(browser, url, errors) {
 
     await page.getByLabel("Licence key").fill("not-a-key");
     await page.getByRole("button", { name: "Apply key" }).click();
-    await page.getByRole("heading", { name: "Licence" }).scrollIntoViewIfNeeded();
-    await page.locator(".panel").last().screenshot({ path: join(shots, "1280-licence-error.png") });
+    await page.locator("#licence-title").scrollIntoViewIfNeeded();
+    await page.locator('.panel[aria-labelledby="licence-title"]').screenshot({ path: join(shots, "1280-licence-error.png") });
     await auditContrast(page, "1280x900 licence error", { hover: false });
     await page.setViewportSize({ width: 380, height: 800 });
     await page.waitForTimeout(200);
@@ -848,7 +849,7 @@ async function videoOnAFreshFilm(browser, url, errors) {
     deviceScaleFactor: 1,
     acceptDownloads: true,
   });
-  const page = await context.newPage();
+  const page = revealing(await context.newPage());
   watch(page, errors);
   try {
     await page.goto(url);

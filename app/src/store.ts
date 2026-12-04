@@ -504,6 +504,7 @@ function refreshFilm(): void {
   }
   engine.drainEvents();
   state.thumbRevision += 1;
+  fitExportScale();
   persistJournal();
   emit();
 }
@@ -1665,6 +1666,7 @@ export function applyLicence(key: string): void {
     state.licenceError = null;
     state.error = null;
     state.status = `Licence accepted: ${entitlements.tier}`;
+    fitExportScale();
     emit();
   } catch (error) {
     const message = messageOf(error);
@@ -1681,6 +1683,7 @@ export function clearLicence(): void {
   rememberLicence(null);
   state.licenceError = null;
   state.status = "Licence removed; the studio is on the free tier";
+  fitExportScale();
   emit();
 }
 
@@ -1825,8 +1828,43 @@ function tierRefusal(height: number): EngineError | null {
   );
 }
 
+/**
+ * The export sizes the studio offers, as fractions of the field, largest first. Two-thirds is
+ * offered when it lands on whole, even pixels (1920×1080 becomes 1280×720), which is the largest
+ * size the free tier writes for a 1080-line film.
+ */
+export function exportScales(field: { w: number; h: number }): number[] {
+  const twoThirds = 2 / 3;
+  const w = (field.w * 2) / 3;
+  const h = (field.h * 2) / 3;
+  const whole = Number.isInteger(w) && Number.isInteger(h) && w % 2 === 0 && h % 2 === 0;
+  return whole ? [2, 1, twoThirds, 0.5, 0.25] : [2, 1, 0.5, 0.25];
+}
+
+/** Whether the tier this studio is on writes an export `height` pixels high. */
+export function exportHeightAllowed(height: number): boolean {
+  const entitlements = state.entitlements;
+  return !entitlements || entitlements.maxExportHeight <= 0 || height <= entitlements.maxExportHeight;
+}
+
+// Once a person picks a size it is theirs; until then the studio keeps the size at the largest
+// one their tier writes, so the first export of a free-tier film works instead of being refused.
+let exportScaleChosen = false;
+
+function fitExportScale(): void {
+  if (exportScaleChosen) return;
+  const film = state.film;
+  if (!film || !state.entitlements) return;
+  const offered = exportScales(film.field).filter((scale) => scale <= 1);
+  const best =
+    offered.find((scale) => exportHeightAllowed(Math.max(1, Math.round(film.field.h * scale)))) ??
+    offered[offered.length - 1]!;
+  state.exportScale = best;
+}
+
 /** Choose the export size as a fraction of the field. */
 export function setExportScale(scale: number): void {
+  exportScaleChosen = true;
   state.exportScale = Math.min(Math.max(scale, 0.05), 2);
   emit();
 }

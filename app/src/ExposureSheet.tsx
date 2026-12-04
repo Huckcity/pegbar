@@ -8,6 +8,7 @@
  */
 
 import { memo, useState } from "react";
+import { Fold } from "./Fold";
 import { cueLetter, exposureRuns, holdCount, runAt, sheetRows } from "./sheet";
 import {
   addCue,
@@ -328,6 +329,7 @@ export const ExposureSheet = memo(function ExposureSheet() {
         </button>
       </div>
 
+      <Fold id="planes" title="Planes" note={`${scene.planes.length} on this scene`}>
       <div className="sheet__tools" role="group" aria-label="Planes">
         <button
           type="button"
@@ -376,7 +378,14 @@ export const ExposureSheet = memo(function ExposureSheet() {
           Renumber
         </button>
       </div>
+      </Fold>
 
+      <Fold
+        id="cues"
+        title="Cues and lip-sync"
+        note={hasCues ? `${scene.cues.length} on this scene` : "dialogue, sound, notes"}
+        openWhen={hasCues}
+      >
       <form
         className="cue-form"
         aria-label="Add a cue at the current frame"
@@ -438,6 +447,7 @@ export const ExposureSheet = memo(function ExposureSheet() {
           mouths themselves are drawn by hand, on the frames the shapes land on.
         </p>
       </form>
+      </Fold>
 
       <p className="sheet__foot">
         Column {planeLetter(activeIndex)} · {active.name}

@@ -12,11 +12,6 @@ import { applyLicence, clearLicence, useStoreSelector } from "./store";
 
 const NO_PUBLIC_KEY = LICENCE_PUBLIC_KEY_BYTES.every((byte) => byte === 0);
 
-function hostedSize(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(0)} GB`;
-  return `${Math.round(bytes / 1024 ** 2)} MB`;
-}
-
 export const LicencePanel = memo(function LicencePanel() {
   const entitlements = useStoreSelector((s) => s.entitlements);
   const licenceError = useStoreSelector((s) => s.licenceError);
@@ -41,29 +36,11 @@ export const LicencePanel = memo(function LicencePanel() {
         <p className="panel__empty">The tier appears when the engine is ready.</p>
       )}
 
-      {tier ? (
-        <ul className="entitlements">
-          <li>
-            <span aria-hidden="true">{tier.watermark ? "✕" : "✓"}</span>{" "}
-            {tier.watermark ? "Pegbar mark on exports" : "No mark on exports"}
-          </li>
-          <li>
-            <span aria-hidden="true">{tier.desktop ? "✓" : "✕"}</span>{" "}
-            {tier.desktop ? "Desktop app with an offline key" : "Desktop app locked"}
-          </li>
-          <li>
-            <span aria-hidden="true">{tier.scripting ? "✓" : "✕"}</span>{" "}
-            {tier.scripting ? "Scripting" : "Scripting locked"}
-          </li>
-          <li>
-            <span aria-hidden="true">{tier.studio ? "✓" : "✕"}</span>{" "}
-            {tier.studio ? "Studio seats and shared library" : "Studio features locked"}
-          </li>
-          <li>
-            <span aria-hidden="true">·</span> {hostedSize(tier.maxHostedBytes)} hosted · {tier.seats}{" "}
-            {tier.seats === 1 ? "seat" : "seats"}
-          </li>
-        </ul>
+      {tier && tier.tier === "free" ? (
+        <p className="panel__note" data-testid="tier-note">
+          Every tool and every export format is in the free studio. Pro is one payment: it takes
+          the mark off and exports up to 2160 pixels high.
+        </p>
       ) : null}
 
       <form

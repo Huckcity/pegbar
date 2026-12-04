@@ -11,7 +11,7 @@ import { makeWorld, mp4, partsFor, vtt } from "./world.mjs";
 
 const POLICY =
   "default-src 'none'; img-src 'self'; media-src 'self'; script-src 'self'; " +
-  "connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; " +
+  "connect-src 'self'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self'; " +
   "base-uri 'none'; frame-ancestors 'none'";
 
 class FakeElement {

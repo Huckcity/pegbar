@@ -1410,7 +1410,11 @@ mod tests {
             .expect("render")
             .to_vec();
         let inside = (30 * 64 + 30) * 4;
-        assert_eq!(&filled[inside..inside + 3], &[255, 0, 0], "the fill is red inside");
+        assert_eq!(
+            &filled[inside..inside + 3],
+            &[255, 0, 0],
+            "the fill is red inside"
+        );
         // The corner of the field is outside the outline: a fill that reaches it has flooded.
         let outside = (2 * 64 + 2) * 4;
         assert_ne!(

@@ -32,6 +32,30 @@ export const PAGES = [
   { path: '/switch/', title: 'Moving from Harmony or Animate', nav: 'Switching' },
 ];
 
+// The pages for the jobs people search for: one page per job, each at its own path. The footer
+// and the home page list them from here; the copy for each is in jobs.mjs.
+export const MAKES = [
+  { path: '/sprite-sheet-maker/', nav: 'Sprite sheets', text: 'Draw a cycle and export one PNG with a JSON atlas.' },
+  { path: '/gif-animation-maker/', nav: 'GIF animation', text: 'Draw a loop and export it as a GIF, with a clear background if you want one.' },
+  { path: '/frame-by-frame-animation/', nav: 'Frame-by-frame animation', text: 'Sheets, a light table and an exposure sheet for hand-drawn work.' },
+  { path: '/rotoscoping/', nav: 'Rotoscoping', text: 'Put a video on a reference plane and trace over it frame by frame.' },
+  { path: '/storyboard-animatic/', nav: 'Storyboards and animatics', text: 'Draw the panels, hold each for its length and play the board with sound.' },
+  { path: '/stick-figure-animation/', nav: 'Stick figure animation', text: 'Draw each pose against the last and watch it walk.' },
+  { path: '/animation-software-for-beginners/', nav: 'Animation for beginners', text: 'A first film in a browser tab, starting with a bouncing ball.' },
+  { path: '/animation-software-chromebook-linux/', nav: 'Chromebook and Linux', text: 'The studio runs in Chrome, with nothing to install.' },
+];
+
+// The library templates the studio opens from /app/?template=<id>.
+export const TEMPLATES = [
+  'bouncing-ball',
+  'walk-cycle',
+  'title-card',
+  'logo-sting',
+  'birthday-card',
+  'comic-four-panel',
+  'explainer-two-minute',
+];
+
 export const LEGAL_SELLER =
   'ALGD LTD, company number NI744090, 121 Glencam Road, Omagh, Tyrone, BT79 7HB, United Kingdom';
 export const LEGAL_ADDRESS =
