@@ -317,19 +317,42 @@ impl Sheet {
 }
 
 /// Split a camera track at `at`, returning the part before the cut and the part after it.
+///
+/// The last move before the cut was heading for a key that moves to the new scene. Keep its
+/// sampled poses on the old side, so every frame before the cut films exactly what it did before
+/// the cut; the new side starts on the pose the move had reached.
 fn split_camera(track: &CameraTrack, at: u32) -> (CameraTrack, CameraTrack) {
     let mut old = track.clone();
+    let heading_for = track.keys.iter().any(|key| key.frame >= at);
     old.keys.retain(|key| key.frame < at);
-    if old.keys.is_empty() {
-        let pose = track.pose_at(0);
-        old.keys.push(CameraKey {
-            frame: 0,
-            x: pose.x,
-            y: pose.y,
-            zoom: pose.zoom,
-            rotation: pose.rotation,
-            ease: Ease::Linear,
-        });
+    match old.keys.last().copied() {
+        None => {
+            let pose = track.pose_at(0);
+            old.keys.push(CameraKey {
+                frame: 0,
+                x: pose.x,
+                y: pose.y,
+                zoom: pose.zoom,
+                rotation: pose.rotation,
+                ease: Ease::Linear,
+            });
+        }
+        Some(last) if heading_for => {
+            // Interpolation only samples whole frames, so a key on each frame of the last
+            // segment reproduces the move exactly without a key past the new scene's end.
+            for frame in last.frame + 1..at {
+                let pose = track.pose_at(frame);
+                old.keys.push(CameraKey {
+                    frame,
+                    x: pose.x,
+                    y: pose.y,
+                    zoom: pose.zoom,
+                    rotation: pose.rotation,
+                    ease: Ease::Linear,
+                });
+            }
+        }
+        Some(_) => {}
     }
 
     let pose = track.pose_at(at);
@@ -727,6 +750,7 @@ mod tests {
         let total = film.total_frames();
         let old_start = film.scene_start(SCENE);
         let pose = film.scenes[0].camera.pose_at(6);
+        let pose_before = film.scenes[0].camera.pose_at(5);
 
         let (second, op) = sheet.insert_cut(&mut film, SCENE, 6).expect("cut");
         assert_eq!(film.scene_len(SCENE), 6);
@@ -734,6 +758,11 @@ mod tests {
         assert_eq!(film.total_frames(), total);
         assert_eq!(film.scene_start(second), old_start + 6);
         assert_eq!(film.scenes[1].camera.pose_at(0), pose);
+        assert_eq!(
+            film.scenes[0].camera.pose_at(5),
+            pose_before,
+            "the move before the cut still reaches the same pose"
+        );
         assert_eq!(sheet.drawing_at(&film, SCENE, PLANE, 5), Some(b));
         assert_eq!(
             sheet.drawing_at(&film, second, film.scenes[1].planes[0].id, 0),
