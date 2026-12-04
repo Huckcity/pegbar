@@ -153,8 +153,10 @@ export default {
     await page.screenshot({ path: `${h.outDir}/03-gallery.png` });
     await view.close();
 
-    // The manage link takes it down, and the gallery stops listing it.
+    // The manage link takes it down, and the gallery stops listing it. Unpublish is two steps:
+    // the first arms it, the second does it.
     await h.press("publish-unpublish");
+    await h.press("publish-unpublish-confirm");
     await h.waitFor(
       async () => !(await (await fetch(gallery)).text()).includes("Four panels"),
       { timeout: 60_000, message: "the gallery still lists the film after unpublishing" },

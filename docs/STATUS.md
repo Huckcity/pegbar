@@ -108,6 +108,46 @@ Written down rather than fixed:
 - A PNG sequence carries no frame-rate manifest, so the rate lives only in the studio.
 - The light table's ghost of the neighbouring sheets can be mistaken for the current drawing.
 
+The M3 pass made a fifteen-second film from the logo template with a brush of its own, a music
+bed and a caption, published it, watched it on a phone and took it down, and reported
+twenty-one moments of friction. Fixed here:
+
+- **The manage link managed nothing.** The key lives in the URL fragment, which the server never
+  sees, and the player page had no script to act on it. The page now offers Unpublish when the
+  fragment carries a key, strips the fragment, and says what happened.
+- **The template's guides looked like the film's content**, so the film they published was blank
+  paper. A reference plane now reads as guides that do not export, and the template dialog says so.
+- **The publish dialog's links could not be read**: the manage link was clipped and the note under
+  it cut off.
+- **The byline did not match the field**: the author input showed a placeholder while the film
+  carried its own author.
+- **The free-tier export refusal arrived after two minutes of encoding**; it is refused before any
+  work starts now.
+- **Unpublish was one misclick from losing a film**; it takes two steps.
+- **Trimming frames removed a camera key silently**; the status line says how many went.
+- **A negative hold was silently clamped to one frame**; it is refused with a sentence.
+- **The brush editor's fields overlapped** at the panel's width.
+- **"New film from a template" was below the fold**, under sixteen brushes, six palettes and four
+  papers.
+- **The captions overlay did not show on the stage** with the switch on and the playhead inside a
+  cue.
+- **The player's captions were an unstyled browser default.**
+- **The wave's panels repainted on every state change**, which slipped two feel budgets; they are
+  memoised now.
+
+Written down rather than fixed:
+
+- The template dialog's verb replaces the open film with no offer to save it first.
+- New sheet adds a one-frame hold, so a film grows by a frame with every sheet.
+- The exposure sheet has no duration column: a hold can be lengthened but not shortened except by
+  deleting frames one at a time.
+- Space does not play while a button has focus, and there is no transport beside the stage.
+- A dialogue cue has no length, so a caption's duration is derived from the next cue.
+- A sound clip longer than the film is neither trimmed nor flagged, and the level check has
+  nothing to measure.
+- The left column is one long scroll from the tools down to the packs.
+- The studio keeps a manage link for a film that was taken down from the manage page.
+
 Four defects the passes did not find were found by the release proofs and are fixed:
 
 - **The deployed studio never started.** `_headers` adds the site-wide Content-Security-Policy to

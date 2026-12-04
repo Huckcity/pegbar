@@ -101,7 +101,9 @@ export default {
     await small.screenshot({ path: `${h.outDir}/04-player.png` });
     await phone.close();
 
+    // Unpublish is two steps: the first arms it, the second does it.
     await h.press("publish-unpublish");
+    await h.press("publish-unpublish-confirm");
     await h.waitFor(async () => (await fetch(url)).status === 404, {
       timeout: 60_000,
       message: "the share link still answers after unpublishing",
