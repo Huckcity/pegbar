@@ -684,3 +684,35 @@ fn an_odd_sized_video_is_padded_to_even_dimensions() {
     assert_eq!(stream["width"], 50);
     assert_eq!(stream["height"], 50);
 }
+
+#[test]
+fn a_transparent_gif_imports_with_a_clear_background() {
+    let (film, store) = world();
+    let mut files = Files::new();
+    let opts = ExportOpts {
+        transparent: true,
+        ..ExportOpts::new(ExportFormat::Gif, 48, 48)
+    };
+    let (bytes, _) =
+        export_to_buffer(&mut files, &film, &store, &mut silence(), &opts).expect("gif");
+    let mut target = target_film(6);
+    let mut target_store = paper::Store::new();
+    let mut files = Files::new();
+    files
+        .import_into(
+            &mut target,
+            &mut target_store,
+            &mut silence(),
+            &bytes,
+            &ImportOpts {
+                kind: ImportKind::Gif,
+                hold: 1,
+                ..ImportOpts::default()
+            },
+        )
+        .expect("import");
+    let pixels = imported_drawing_pixels(&target, &target_store, 0);
+    assert_eq!(pixels[3], 0, "the corner is transparent");
+    let centre = (24 * 48 + 24) * 4;
+    assert_eq!(pixels[centre + 3], 255, "the square is opaque");
+}
