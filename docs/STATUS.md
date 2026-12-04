@@ -55,26 +55,29 @@ Two defects the passes did not find were found by the release proofs and are fix
 
 ## Open work
 
-- **Release:** fill the cold-user row in `docs/SHOWCASE.md`, then `docs/RELEASE.md` step 5 (make
-  the repository public, tag `v0.1.0`, cut the GitHub release).
+- **Released:** `v0.1.0`, "First film", at
+  `https://github.com/Huckcity/pegbar/releases/tag/v0.1.0`, repository public, with the eight
+  pieces' films attached as assets. Cut on the build proven above.
 - **Deferred contract:** a palette per plane (Ink's proposal 2), for the milestone that needs
   piece 12; the likely shape is `Plane.palette: Option<PaletteId>` with `Film.palettes`.
 - **M2 items:** paper stock in exports (`RenderOpts.paper` is not composited), dirty-tile stroke
-  invalidation, a session setter for the active scene, a contact-sheet PDF, PSD reading beyond
-  8-bit RGB, an APNG and WebP importer, a browser WebCodecs encoder shim. From the release
-  cold-user pass: a text or lettering tool (a title had to be drawn stroke by stroke), inserting
-  a drawing before the current one, video export in the interface (the engine writes MP4 and
-  WebM), and a "New film" control. See `docs/WAVE2.md`.
+  invalidation, a session setter for the active scene and for the film title, a contact-sheet PDF,
+  PSD reading beyond 8-bit RGB, an APNG and WebP importer, a browser WebCodecs encoder shim. From
+  the release cold-user pass: a text or lettering tool (a title had to be drawn stroke by stroke),
+  inserting a drawing before the current one, video export in the interface (the engine writes MP4
+  and WebM), and a "New film" control. Contrast was designed with the token palette but not
+  machine-audited. See `docs/WAVE2.md`.
 - **Known residual risk:** a refunded or disputed perpetual Pro key keeps verifying offline. The
   Worker revokes in D1 and stops re-issuing; whether Pro keys carry a finite expiry or an online
   check is Adam's decision.
 
 ## Next three actions
 
-1. Finish the release: the cold-user row, the public repository, the tag and the GitHub release.
-2. Start wave 2 (`sound`, `sheet`) from `docs/WAVE2.md`.
-3. When Adam answers the approvals below, buy the domain, create the live Stripe objects and
+1. Start wave 2 (`sound`, `sheet`) from `docs/WAVE2.md`; the worktrees
+   `~/unpane/streams/sjg7qk/worktrees/{sound,sheet}` are ready on `wave2/*`.
+2. When Adam answers the approvals below, buy the domain, create the live Stripe objects and
    switch the licence Worker to live mode.
+3. A contrast audit of the studio, and a text tool for titles.
 
 ## Approvals Adam owes
 

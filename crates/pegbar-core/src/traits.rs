@@ -23,7 +23,8 @@ use crate::ids::{
     ClipId, CueId, DrawingId, PlaneId, SceneId, SoundId, StrokeId, TextureId, TrackId,
 };
 use crate::model::{
-    Brush, Channel, ChannelSet, Cue, Ease, Film, Fps, OnionSkin, Palette, Sample, SoundClip, Viseme,
+    Brush, Channel, ChannelSet, Cue, Ease, Film, Fps, OnionSkin, Palette, PlaneKind, Sample,
+    SoundClip, Viseme,
 };
 use crate::ops::Op;
 
@@ -244,12 +245,13 @@ pub trait SheetOps {
         plane: PlaneId,
         by: i32,
     ) -> Result<Op>;
-    /// Add a plane to a scene at `index` (or on top when `index` is `None`).
+    /// Add a plane of `kind` to a scene at `index` (or on top when `index` is `None`).
     fn add_plane(
         &mut self,
         film: &mut Film,
         scene: SceneId,
         name: String,
+        kind: PlaneKind,
         index: Option<usize>,
     ) -> Result<(PlaneId, Op)>;
     /// Remove a plane and its exposures.

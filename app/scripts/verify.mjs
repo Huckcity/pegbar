@@ -170,6 +170,8 @@ async function unnamedControls(page) {
 async function screenshotPanels(page, prefix) {
   const panels = [
     [".tools", `${prefix}-tools`],
+    ['.panel[aria-labelledby="palette-title"]', `${prefix}-palette`],
+    ['.panel[aria-labelledby="light-title"]', `${prefix}-light-table-panel`],
     [".sheet", `${prefix}-exposure-sheet`],
     [".stage", `${prefix}-light-table`],
     [".camera", `${prefix}-camera-lane`],

@@ -1178,7 +1178,13 @@ mod tests {
         let far_plane = {
             let mut sheet = sheet::Sheet::new();
             let (id, _) = sheet
-                .add_plane(&mut film, SCENE, "Far".to_string(), Some(0))
+                .add_plane(
+                    &mut film,
+                    SCENE,
+                    "Far".to_string(),
+                    PlaneKind::Background,
+                    Some(0),
+                )
                 .expect("plane");
             id
         };
@@ -1371,7 +1377,13 @@ mod tests {
         let (other, _) = {
             let mut sheet = sheet::Sheet::new();
             sheet
-                .add_plane(&mut film, SCENE, "Other".to_string(), None)
+                .add_plane(
+                    &mut film,
+                    SCENE,
+                    "Other".to_string(),
+                    PlaneKind::Character,
+                    None,
+                )
                 .expect("plane")
         };
         let mut opts = RenderOpts::export(64, 64);

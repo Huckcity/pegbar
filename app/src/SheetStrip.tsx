@@ -6,7 +6,7 @@
  * reads. The strip is the fast way to flip: click a cell and the light table is on that frame.
  */
 
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { planeCells } from "./sheet";
 import { drawingName, gotoFrame, thumbnailUrl, useStoreSelector } from "./store";
 
@@ -40,6 +40,40 @@ export const SheetStrip = memo(function SheetStrip() {
   const sceneId = useStoreSelector((s) => s.scene);
   const planeId = useStoreSelector((s) => s.plane);
   const thumbRevision = useStoreSelector((s) => s.thumbRevision);
+  const strip = useRef<HTMLDivElement>(null);
+  const [scroll, setScroll] = useState({ left: 0, max: 0 });
+
+  const updateScroll = () => {
+    const container = strip.current;
+    if (!container) return;
+    setScroll({
+      left: container.scrollLeft,
+      max: Math.max(0, container.scrollWidth - container.clientWidth),
+    });
+  };
+
+  useEffect(() => {
+    const container = strip.current;
+    if (!container) return;
+    updateScroll();
+    const observer = new ResizeObserver(updateScroll);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [film, thumbRevision]);
+
+  useEffect(() => {
+    const container = strip.current;
+    if (!container) return;
+    const cell = container.querySelector<HTMLElement>(`[data-testid="sheet-${frame}"]`);
+    if (!cell) return;
+    const left = cell.offsetLeft;
+    const right = left + cell.offsetWidth;
+    if (left < container.scrollLeft || right > container.scrollLeft + container.clientWidth) {
+      container.scrollLeft = Math.max(0, left - (container.clientWidth - cell.offsetWidth) / 2);
+      updateScroll();
+    }
+  }, [frame, film]);
+
   if (!film) return <div className="strip" data-testid="sheet-strip" aria-busy="true" />;
 
   const scene = film.scenes.find((candidate) => candidate.id === sceneId) ?? film.scenes[0]!;
@@ -47,7 +81,15 @@ export const SheetStrip = memo(function SheetStrip() {
   const cells = planeCells(plane, scene.length, (id) => drawingName(film, id));
 
   return (
-    <div className="strip" data-testid="sheet-strip" role="listbox" aria-label="Film strip">
+    <>
+      <div
+        ref={strip}
+        className="strip"
+        data-testid="sheet-strip"
+        role="listbox"
+        aria-label="Film strip"
+        onScroll={updateScroll}
+      >
       {cells.map((cell) => {
         const label =
           cell.drawing === null
@@ -82,6 +124,21 @@ export const SheetStrip = memo(function SheetStrip() {
           </button>
         );
       })}
-    </div>
+      </div>
+      {scroll.max > 0 ? (
+        <input
+          className="strip__scroller"
+          type="range"
+          min={0}
+          max={scroll.max}
+          value={Math.min(scroll.left, scroll.max)}
+          aria-label="Scroll the film strip"
+          onChange={(event) => {
+            const container = strip.current;
+            if (container) container.scrollLeft = Number(event.target.value);
+          }}
+        />
+      ) : null}
+    </>
   );
 });

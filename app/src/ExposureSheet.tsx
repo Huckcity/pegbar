@@ -8,7 +8,7 @@
  */
 
 import { memo, useState } from "react";
-import { cueLetter, holdCount, sheetRows } from "./sheet";
+import { cueLetter, exposureRuns, holdCount, runAt, sheetRows } from "./sheet";
 import {
   addCue,
   addPlane,
@@ -142,6 +142,9 @@ export const ExposureSheet = memo(function ExposureSheet() {
   const active = scene.planes.find((plane) => plane.id === planeId) ?? scene.planes[0]!;
   const activeIndex = scene.planes.findIndex((plane) => plane.id === active.id);
   const hasCues = scene.cues.length > 0;
+  const addCount = holdCount(holdText);
+  const run = runAt(exposureRuns(active), frame);
+  const runAfter = (run?.len ?? 0) + addCount;
 
   return (
     <section className="sheet" aria-labelledby="sheet-title">
@@ -196,7 +199,7 @@ export const ExposureSheet = memo(function ExposureSheet() {
 
       <div className="sheet__tools" role="group" aria-label="Sheet timing">
         <label className="inline-field">
-          <span>Hold</span>
+          <span>Add frames</span>
           <input
             type="number"
             min={1}
@@ -204,7 +207,7 @@ export const ExposureSheet = memo(function ExposureSheet() {
             step={1}
             value={holdText}
             data-testid="hold-count"
-            aria-label="Frames to hold this drawing"
+            aria-label="Frames to add to this drawing's hold"
             onChange={(event) => setHoldText(event.target.value)}
           />
         </label>
@@ -212,16 +215,21 @@ export const ExposureSheet = memo(function ExposureSheet() {
           type="button"
           className="button"
           data-testid="hold-apply"
-          onClick={() => holdFrames(holdCount(holdText))}
+          onClick={() => holdFrames(addCount)}
         >
-          Hold for {holdCount(holdText)}
+          Add {addCount} {addCount === 1 ? "frame" : "frames"}
         </button>
         <button type="button" className="button" data-testid="hold-1" onClick={() => holdFrames(1)}>
-          Hold 1
+          Add 1
         </button>
         <button type="button" className="button" data-testid="hold-2" onClick={() => holdFrames(2)}>
-          Hold 2
+          Add 2
         </button>
+        <span className="sheet__result" aria-live="polite">
+          {run
+            ? `Run ${run.len} → ${runAfter} ${runAfter === 1 ? "frame" : "frames"}`
+            : `Adds ${addCount} blank ${addCount === 1 ? "frame" : "frames"}`}
+        </span>
         <button
           type="button"
           className="button"

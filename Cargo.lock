@@ -572,6 +572,7 @@ version = "0.1.0"
 dependencies = [
  "js-sys",
  "pegbar-core",
+ "pegbar-files",
  "pegbar-session",
  "serde",
  "serde_json",
