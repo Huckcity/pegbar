@@ -1855,3 +1855,152 @@ input[type="color"] {
     width: 100%;
   }
 }
+
+/* ------------------------------------------------------------------ sound */
+
+.sound-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  grid-column: 1 / -1;
+}
+
+.sound__actions .button {
+  flex: 1 1 auto;
+}
+
+.sound__tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.sound__track {
+  appearance: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.24rem 0.36rem;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--ink-3);
+  color: var(--text);
+  font-size: 0.74rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sound__track:hover {
+  background: #342e24;
+}
+
+.sound__track--active {
+  border-color: var(--accent);
+}
+
+.sound__track-meta {
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  white-space: nowrap;
+}
+
+.sound__name {
+  width: 100%;
+  padding: 0.16rem 0.28rem;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--ink-2);
+  color: var(--text);
+  font-size: 0.76rem;
+}
+
+.sound__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.sound__waveform {
+  display: block;
+  width: 100%;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+
+.sound__clips {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.sound__clip {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  padding: 0.08rem 0.2rem;
+  border-bottom: 1px dotted var(--line);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.64rem;
+}
+
+.sound__clip-length {
+  color: var(--dim);
+}
+
+.sound__remove {
+  appearance: none;
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--danger);
+  font-size: 0.8rem;
+  line-height: 1;
+  padding: 0 0.1rem;
+  cursor: pointer;
+}
+
+.sound__remove:hover {
+  color: var(--text);
+}
+
+.sound__levels-value {
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 0.64rem;
+}
+
+.cue__lip {
+  appearance: none;
+  border: 1px solid var(--grease);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--grease);
+  font-size: 0.54rem;
+  line-height: 1.2;
+  padding: 0 0.12rem;
+  cursor: pointer;
+}
+
+.cue__lip:hover {
+  background: rgb(178 58 34 / 12%);
+}
+
+.sheet__row--current .cue__lip {
+  border-color: #7f2817;
+  color: #7f2817;
+}
+
+.scenes__rename select {
+  padding: 0.08rem 0.3rem;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--ink-2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+}

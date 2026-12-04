@@ -7,6 +7,7 @@
 
 import init, { WasmSession, formatVersion } from "../static/wasm/pegbar_wasm.js";
 import type {
+  AudioChunk,
   Brush,
   CameraKey,
   CameraPose,
@@ -22,12 +23,15 @@ import type {
   Film,
   ImportOpts,
   Issue,
+  MixLevels,
+  RecordingResult,
   Palette,
   PlaneChange,
   Point,
   RasterTarget,
   RenderOpts,
   Sample,
+  SoundClip,
   Transform,
 } from "./model";
 
@@ -276,6 +280,115 @@ export class Engine {
 
   poseAt(scene: number, frame: number): CameraPose {
     return wrap(() => this.session.poseAt(scene, frame) as CameraPose);
+  }
+
+  // document
+  setTitle(title: string): void {
+    wrap(() => this.session.setTitle(title));
+  }
+
+  setActiveScene(scene: number): void {
+    wrap(() => this.session.setActiveScene(scene));
+  }
+
+  // sound
+  peaks(sound: number, buckets: number): Float32Array {
+    return wrap(() => this.session.peaks(sound, buckets) as Float32Array);
+  }
+
+  startPlayback(scene: number, sampleRate: number): void {
+    wrap(() => this.session.startPlayback(scene, sampleRate));
+  }
+
+  playbackChunk(frames: number): AudioChunk | null {
+    const chunk = this.session.playbackChunk(frames);
+    return chunk === undefined || chunk === null ? null : (chunk as AudioChunk);
+  }
+
+  mixSceneLevels(scene: number, sampleRate: number): MixLevels {
+    return wrap(() => this.session.mixSceneLevels(scene, sampleRate) as MixLevels);
+  }
+
+  lipSyncWith(
+    scene: number,
+    startFrame: number,
+    text: string,
+    framesPerSyllable: number,
+    wordGap: number,
+    closeMouth: boolean,
+    dialogueCue: boolean,
+    replace: boolean,
+  ): void {
+    wrap(() =>
+      this.session.lipSyncWith(
+        scene,
+        startFrame,
+        text,
+        framesPerSyllable,
+        wordGap,
+        closeMouth,
+        dialogueCue,
+        replace,
+      ),
+    );
+  }
+
+  startRecording(
+    scene: number,
+    startFrame: number,
+    sampleRate: number,
+    channels: number,
+    maxSeconds: number,
+  ): void {
+    wrap(() =>
+      this.session.startRecording(scene, startFrame, sampleRate, channels, maxSeconds),
+    );
+  }
+
+  pushRecording(samples: Float32Array): number {
+    return wrap(() => this.session.pushRecording(samples));
+  }
+
+  finishRecording(): RecordingResult {
+    return wrap(() => this.session.finishRecording() as RecordingResult);
+  }
+
+  addTrack(name: string): number {
+    return wrap(() => this.session.addTrack(name));
+  }
+
+  removeTrack(track: number): void {
+    wrap(() => this.session.removeTrack(track));
+  }
+
+  setTrack(
+    track: number,
+    name?: string | null,
+    gain?: number | null,
+    pan?: number | null,
+    muted?: boolean | null,
+  ): void {
+    wrap(() =>
+      this.session.setTrack(
+        track,
+        name ?? undefined,
+        gain ?? undefined,
+        pan ?? undefined,
+        muted ?? undefined,
+      ),
+    );
+  }
+
+  addClip(track: number, clip: SoundClip): void {
+    wrap(() => this.session.addClip(track, clip));
+  }
+
+  removeClip(track: number, clip: number): void {
+    wrap(() => this.session.removeClip(track, clip));
+  }
+
+  setClip(track: number, clip: SoundClip): void {
+    wrap(() => this.session.setClip(track, clip));
   }
 
   // cues

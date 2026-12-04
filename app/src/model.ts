@@ -150,6 +150,33 @@ export interface SoundTrack {
   clips: SoundClip[];
 }
 
+/** One bounded block of interleaved audio from the engine's playback or mix. */
+export interface AudioChunk {
+  sampleRate: number;
+  channels: number;
+  data: Float32Array;
+}
+
+/** The whole mix plus the levels the export meter reads. */
+export interface MixLevels extends AudioChunk {
+  peak: number;
+  rms: number;
+}
+
+/** The track and clip a finished take was placed on. */
+export interface RecordingResult {
+  track: number;
+  clip: number;
+}
+
+/** What an import brought into the film. */
+export interface ImportReport {
+  drawings: number;
+  frames: number;
+  sounds: number;
+  warnings: string[];
+}
+
 export interface Swatch {
   name: string;
   color: Color;

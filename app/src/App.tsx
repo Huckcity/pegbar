@@ -26,6 +26,7 @@ import {
   newSheet,
   redo,
   setChannel,
+  commitFilmTitle,
   setFilmTitle,
   setFps,
   setTool,
@@ -183,8 +184,20 @@ export function App() {
               type="text"
               value={state.title}
               aria-label="Film title"
+              data-testid="film-title"
               spellCheck={false}
               onChange={(event) => setFilmTitle(event.target.value)}
+              onBlur={commitFilmTitle}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+                if (event.key === "Escape") {
+                  setFilmTitle(state.film?.meta.title ?? "Untitled film");
+                  event.currentTarget.blur();
+                }
+              }}
             />
           ) : null}
           {scene ? (

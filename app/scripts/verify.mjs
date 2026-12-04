@@ -180,6 +180,7 @@ async function screenshotPanels(page, prefix) {
     [".camera", `${prefix}-camera-lane`],
     [".scenes", `${prefix}-scene-list`],
     [".strip-wrap", `${prefix}-film-strip`],
+    [".sound-panel", `${prefix}-sound-panel`],
   ];
   for (const [selector, name] of panels) {
     await page.locator(selector).screenshot({ path: join(shots, `${name}.png`) });
@@ -192,6 +193,7 @@ async function firstRunAndKeys(browser, url, errors) {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 900 },
     deviceScaleFactor: 1,
+    permissions: ["microphone"],
   });
   const page = await context.newPage();
   watch(page, errors);
@@ -288,6 +290,7 @@ async function recoveryAndShots(browser, url, errors) {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 900 },
     deviceScaleFactor: 1,
+    permissions: ["microphone"],
   });
   const page = await context.newPage();
   watch(page, errors);
@@ -358,6 +361,179 @@ async function recoveryAndShots(browser, url, errors) {
     await page.getByTestId("scene-0").click();
     await page.getByTestId("camera-key").click();
     await waitSaved(page);
+
+    // -------------------------------------------------------------- sound, mouth shapes, setters
+    const bed = join(root, "..", "journeys", "fixtures", "bed.mp3");
+    await page.getByTestId("sound-panel").scrollIntoViewIfNeeded();
+    await page.getByTestId("sound-import").setInputFiles(bed);
+    await page.waitForFunction(
+      () => window.__pegbar?.state().film?.sound.tracks.length === 1,
+      null,
+      { timeout: 90_000 },
+    );
+    let soundState = await state(page);
+    assert.match(soundState.status, /Imported 1 sound/, "the MP3 import reports the sound");
+    assert.equal(soundState.film.sound.tracks[0].clips.length, 1, "the import placed a clip");
+    const waveform = await page.getByTestId("waveform").evaluate((element) => {
+      const canvas = element;
+      const context = canvas.getContext("2d");
+      const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      let accent = 0;
+      for (let index = 0; index + 3 < data.length; index += 4) {
+        if (data[index] > data[index + 1] + 20 && data[index] > data[index + 2] + 40) {
+          accent += 1;
+        }
+      }
+      return { width: canvas.width, height: canvas.height, accent };
+    });
+    assert(waveform.width > 0 && waveform.height > 0, "the waveform canvas has a size");
+    assert(waveform.accent > 10, "the waveform has peaks drawn from engine.peaks");
+
+    await page.getByTestId("clip-add").click();
+    await page.waitForTimeout(250);
+    soundState = await state(page);
+    assert.equal(soundState.film.sound.tracks[0].clips.length, 2, "Add clip adds a second clip");
+
+    await page.getByTestId("track-add").click();
+    await page.waitForTimeout(150);
+    const trackName = page.getByLabel("Track name");
+    await trackName.fill("Voice");
+    await trackName.press("Tab");
+    await page.waitForTimeout(150);
+    const setLabelRange = async (label, value) =>
+      page.getByLabel(label).evaluate((element, next) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(element, String(next));
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+      }, value);
+    await setLabelRange("Track gain", 0.5);
+    await setLabelRange("Track pan", -0.5);
+    await page.getByLabel("Mute this track").check();
+    await page.waitForTimeout(150);
+    soundState = await state(page);
+    const voice = soundState.film.sound.tracks.find((track) => track.name === "Voice");
+    assert(voice, "the track was renamed");
+    assert.equal(voice.gain, 0.5, "the gain is on the track");
+    assert.equal(voice.pan, -0.5, "the pan is on the track");
+    assert.equal(voice.muted, true, "the mute is on the track");
+    await page.getByTestId("track-remove").click();
+    await page.waitForTimeout(150);
+    soundState = await state(page);
+    assert.equal(soundState.film.sound.tracks.length, 1, "Remove track removes the selected track");
+
+    await page.getByRole("button", { name: "Check levels" }).click();
+    await page.waitForFunction(
+      () => /Peak/.test(document.querySelector('[data-testid="sound-levels"]')?.textContent ?? ""),
+      null,
+      { timeout: 90_000 },
+    );
+    const levels = await page.getByTestId("sound-levels").innerText();
+    assert.match(levels, /Peak \d/, "mixSceneLevels reports a peak");
+
+    await page.getByTestId("play").click();
+    await page.waitForTimeout(500);
+    assert.equal((await state(page)).playing, true, "the scene plays with its mix");
+    await page.getByTestId("play").click();
+    await page.waitForTimeout(100);
+
+    const tracksBeforeTake = (await state(page)).film.sound.tracks.length;
+    await page.getByTestId("record").click();
+    await page.waitForFunction(() => window.__pegbar.state().recording === true, null, {
+      timeout: 15_000,
+    });
+    await page.waitForTimeout(700);
+    await page.getByTestId("record").click();
+    await page.waitForFunction(() => window.__pegbar.state().recording === false, null, {
+      timeout: 15_000,
+    });
+    soundState = await state(page);
+    assert(
+      soundState.film.sound.tracks.length > tracksBeforeTake,
+      "the fake-device take added a track",
+    );
+    assert(
+      soundState.film.sound.tracks.some(
+        (track) => track.name === "Scratch" && track.clips.length > 0,
+      ),
+      "the take is on the scratch track",
+    );
+
+    const lipsync = page.getByTestId("lipsync").first();
+    assert(await lipsync.count(), "a dialogue cue has Lip-sync this line");
+    await lipsync.click();
+    await page.waitForFunction(
+      () => window.__pegbar.state().film.scenes[0].cues.some((cue) => cue.kind === "viseme"),
+      null,
+      { timeout: 15_000 },
+    );
+    const cueLetters = await page.locator(".sheet .cue__letter").allInnerTexts();
+    assert(cueLetters.includes("V"), "the sheet's cue column shows viseme cues");
+
+    await page.getByTestId("film-title").fill("M2 sound");
+    await page.getByTestId("film-title").press("Tab");
+    await page.waitForTimeout(150);
+    assert.equal((await state(page)).film.meta.title, "M2 sound", "the title is document state");
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+    await page.keyboard.press("Control+z");
+    await page.waitForTimeout(200);
+    assert.notEqual((await state(page)).film.meta.title, "M2 sound", "the title undoes");
+    await page.keyboard.press("Control+Shift+z");
+    await page.waitForTimeout(200);
+    assert.equal((await state(page)).film.meta.title, "M2 sound", "the title redoes");
+
+    const sceneState = await state(page);
+    const firstScene = sceneState.film.settings.activeScene;
+    const otherScene = sceneState.film.scenes.find((scene) => scene.id !== firstScene)?.id;
+    assert(otherScene, "the film has another scene to switch to");
+    await page.getByTestId("active-scene").selectOption(String(otherScene));
+    await page.waitForTimeout(150);
+    let switched = await state(page);
+    assert.equal(switched.film.settings.activeScene, otherScene, "the scene switch is document state");
+    assert.equal(switched.scene, otherScene);
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+    await page.keyboard.press("Control+z");
+    await page.waitForTimeout(200);
+    switched = await state(page);
+    assert.equal(switched.film.settings.activeScene, firstScene, "the scene switch undoes");
+    assert.equal(switched.scene, firstScene);
+    await page.keyboard.press("Control+Shift+z");
+    await page.waitForTimeout(200);
+    switched = await state(page);
+    assert.equal(switched.film.settings.activeScene, otherScene, "the scene switch redoes");
+    await page.getByTestId("active-scene").selectOption(String(firstScene));
+    await page.waitForTimeout(150);
+
+    await waitSaved(page);
+    await page.waitForFunction(
+      () => {
+        const current = window.__pegbar?.state();
+        return current?.ready === true && current.journalEntries === 0 && current.autosave === "saved";
+      },
+      null,
+      { timeout: 45_000 },
+    );
+    const savedSound = await state(page);
+    assert.equal(savedSound.film.meta.title, "M2 sound");
+    assert(savedSound.film.sound.tracks.length >= 2, "the project holds the imported and scratch tracks");
+    await page.reload();
+    await waitReady(page);
+    await page.waitForTimeout(450);
+    const restored = await state(page);
+    assert.equal(restored.recovered, 0, "the sound project loaded without the journal");
+    assert.equal(restored.film.meta.title, "M2 sound", "the title came back from the project");
+    assert.equal(restored.film.settings.activeScene, firstScene, "the active scene came back");
+    assert(restored.film.sound.tracks.length >= 2, "the sound tracks came back");
+    assert(
+      restored.film.sound.tracks.some(
+        (track) => track.name === "Scratch" && track.clips.length > 0,
+      ),
+      "the recorded take came back",
+    );
+    assert.equal(await page.getByTestId("film-title").inputValue(), "M2 sound");
 
     const unnamed = await unnamedControls(page);
     assert.deepEqual(unnamed, [], `unnamed controls: ${unnamed.join(", ")}`);
@@ -467,6 +643,8 @@ async function recoveryAndShots(browser, url, errors) {
       "full-save recovery after thirty seconds",
       "every keyboard shortcut",
       "contrast in every state at 1280x900 and 380x800",
+      "sound import, waveform, levels, playback, a fake-device take and lip-sync",
+      "the title and active scene are document state and survive a reload",
       "APNG, WebP, PSD and OpenRaster offered; 4K refused on free; a PSD round trip",
       "no horizontal overflow at 1280 and 380",
       "screenshots in app/docs/shots",
@@ -481,7 +659,14 @@ async function recoveryAndShots(browser, url, errors) {
 async function main() {
   await mkdir(shots, { recursive: true });
   const { server, url } = await serve();
-  const browser = await chromium.launch({ headless: true, args: ["--mute-audio"] });
+  const browser = await chromium.launch({
+    headless: true,
+    args: [
+      "--mute-audio",
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+    ],
+  });
   const errors = [];
   try {
     await firstRunAndKeys(browser, url, errors);

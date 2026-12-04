@@ -15,6 +15,7 @@ import {
   deleteFrames,
   gotoFrame,
   holdFrames,
+  lipSyncCue,
   movePlane,
   removeCue,
   removePlane,
@@ -38,10 +39,12 @@ const SheetRows = memo(function SheetRows({
   scene,
   film,
   frame,
+  lipPace,
 }: {
   scene: Scene;
   film: Film;
   frame: number;
+  lipPace: number;
 }) {
   const rows = sheetRows(scene, film);
   return (
@@ -68,7 +71,28 @@ const SheetRows = memo(function SheetRows({
                   <span className="cue__letter" aria-hidden="true">
                     {cueLetter(cue.kind)}
                   </span>
-                  <span className="cue__text">{cue.text}</span>
+                  <span
+                    className="cue__text"
+                    title={
+                      cue.kind === "viseme" && cue.viseme
+                        ? `Mouth shape: ${cue.viseme}`
+                        : cue.text
+                    }
+                  >
+                    {cue.text}
+                  </span>
+                  {cue.kind === "dialogue" ? (
+                    <button
+                      type="button"
+                      className="cue__lip"
+                      data-testid="lipsync"
+                      aria-label={`Lip-sync this line: ${cue.text}`}
+                      title="Lip-sync this line"
+                      onClick={() => lipSyncCue(cue, lipPace)}
+                    >
+                      Lip-sync
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="cue__remove"
@@ -126,6 +150,7 @@ export const ExposureSheet = memo(function ExposureSheet() {
   const [holdText, setHoldText] = useState("2");
   const [cueKind, setCueKind] = useState<CueKind>("dialogue");
   const [cueText, setCueText] = useState("");
+  const [lipPace, setLipPace] = useState(2);
 
   if (!film) {
     return (
@@ -193,7 +218,7 @@ export const ExposureSheet = memo(function ExposureSheet() {
               ))}
             </tr>
           </thead>
-          <SheetRows scene={scene} film={film} frame={frame} />
+          <SheetRows scene={scene} film={film} frame={frame} lipPace={lipPace} />
         </table>
       </div>
 
@@ -337,6 +362,20 @@ export const ExposureSheet = memo(function ExposureSheet() {
               aria-label="Cue text"
               onChange={(event) => setCueText(event.target.value)}
             />
+          </label>
+          <label className="inline-field">
+            <span>Mouth pace</span>
+            <select
+              data-testid="lipsync-pace"
+              aria-label="Frames per syllable for lip-sync"
+              value={lipPace}
+              onChange={(event) => setLipPace(Number(event.target.value))}
+            >
+              <option value="1">1 frame</option>
+              <option value="2">2 frames</option>
+              <option value="3">3 frames</option>
+              <option value="4">4 frames</option>
+            </select>
           </label>
           <button type="submit" className="button">
             Add cue

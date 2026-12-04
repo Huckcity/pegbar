@@ -8,6 +8,7 @@ import { BrushPanel } from "./BrushPanel";
 import { LicencePanel } from "./LicencePanel";
 import { LightTablePanel } from "./LightTablePanel";
 import { PalettePanel } from "./PalettePanel";
+import { SoundPanel } from "./SoundPanel";
 import { capFor } from "./shortcuts";
 import {
   duplicateSheet,
@@ -220,6 +221,8 @@ export const Tools = memo(function Tools() {
           planes. A PNG sequence is a .zip of frames, each held for two frames.
         </p>
       </section>
+
+      <SoundPanel />
 
       <LicencePanel />
     </aside>
