@@ -21,6 +21,8 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readMp4 } from "../../journeys/lib/mp4.mjs";
+import { readWebm } from "../../journeys/lib/webm.mjs";
 
 const require = createRequire(new URL("../../journeys/package.json", import.meta.url));
 const { chromium } = require("playwright");
@@ -28,6 +30,8 @@ const { chromium } = require("playwright");
 const here = fileURLToPath(new URL(".", import.meta.url));
 const root = resolve(here, "..");
 const dist = join(root, "dist");
+const fixtures = resolve(root, "..", "journeys", "fixtures");
+const rotoscope = join(fixtures, "rotoscope.webm");
 const shots = join(root, "docs", "shots");
 
 const MIME = {
@@ -181,6 +185,7 @@ async function screenshotPanels(page, prefix) {
     [".scenes", `${prefix}-scene-list`],
     [".strip-wrap", `${prefix}-film-strip`],
     [".sound-panel", `${prefix}-sound-panel`],
+    [".film-export", `${prefix}-export-formats`],
   ];
   for (const [selector, name] of panels) {
     await page.locator(selector).screenshot({ path: join(shots, `${name}.png`) });
@@ -559,13 +564,27 @@ async function recoveryAndShots(browser, url, errors) {
     await auditContrast(page, "380x800");
 
     // -------------------------------------------------------------- export formats, 4K, PSD round trip
+    // The video formats appear after the encoder probe; wait for its sentence before reading the
+    // list, so the test does not race the answer.
+    await page.waitForFunction(
+      () => {
+        const note = document.querySelector('[data-testid="export-codecs"]')?.textContent ?? "";
+        return note.length > 0 && !note.startsWith("Asking");
+      },
+      null,
+      { timeout: 15_000 },
+    );
     const formatOptions = await page
       .getByTestId("export-format")
       .locator("option")
       .evaluateAll((options) => options.map((option) => option.value));
-    for (const format of ["apng", "webp", "psd", "ora"]) {
+    for (const format of ["apng", "webp", "psd", "ora", "webm"]) {
       assert(formatOptions.includes(format), `the format select offers ${format}`);
     }
+    const codecNote = await page.getByTestId("export-codecs").innerText();
+    assert.match(codecNote, /MP4: H\.264/, "the codec note names MP4");
+    assert.match(codecNote, /WebM: VP9/, "the codec note names WebM");
+    console.log(`  note  video formats: ${codecNote}`);
     const sizeOptions = await page
       .getByTestId("export-size")
       .locator("option")
@@ -609,6 +628,121 @@ async function recoveryAndShots(browser, url, errors) {
       "the PSD's planes are intact",
     );
 
+    // -------------------------------------------------------------- video: WebM with alpha and sound
+    const filmForVideo = await state(page);
+    const totalFrames = filmForVideo.film.scenes.reduce((sum, scene) => sum + scene.length, 0);
+    await page.getByTestId("export-format").selectOption("webm");
+    await page.getByTestId("export-size").selectOption("0.25");
+    await page.getByTestId("export-transparent").check();
+    const webmDownloadPromise = page.waitForEvent("download", { timeout: 180_000 });
+    await page.getByTestId("export").click();
+    const webmDownload = await webmDownloadPromise;
+    assert.match(webmDownload.suggestedFilename(), /\.webm$/, "the WebM download is named .webm");
+    const webmPath = await webmDownload.path();
+    assert(webmPath, "the WebM download has a path");
+    const webm = readWebm(await readFile(webmPath));
+    assert.equal(webm.docType, "webm", "the file is a WebM");
+    assert(webm.hasVideo, "the WebM has a video track");
+    assert.equal(webm.tracks.find((track) => track.type === "video")?.codecId, "V_VP9");
+    assert.equal(webm.tracks.find((track) => track.type === "video")?.width, 480);
+    assert.equal(webm.tracks.find((track) => track.type === "video")?.height, 270);
+    assert.equal(webm.videoFrames, totalFrames, "the WebM holds every frame of the film");
+    assert(webm.hasAlpha, "the WebM's video track has an alpha mode");
+    assert.equal(webm.alphaFrames, totalFrames, "every frame carries its alpha plane");
+    assert(webm.hasAudio, "the WebM carries the film's mix");
+    assert(webm.audioPackets > 0, "the mix is a track of Opus packets");
+    assert.equal(webm.tracks.find((track) => track.type === "audio")?.sampleRate, 48_000);
+    const afterWebm = await state(page);
+    assert.match(afterWebm.status, new RegExp(`Exported ${totalFrames} frames`));
+    console.log(
+      `  note  WebM ${webm.videoFrames} frames, ${webm.audioPackets} Opus packets, alpha on`,
+    );
+
+    // MP4 with sound runs only where the browser has an AAC encoder; the short film's journey
+    // launches installed Chrome for that path. Where it is missing the list must not offer it.
+    if (formatOptions.includes("mp4")) {
+      await page.getByTestId("export-format").selectOption("mp4");
+      await page.getByTestId("export-size").selectOption("0.25");
+      const mp4DownloadPromise = page.waitForEvent("download", { timeout: 180_000 });
+      await page.getByTestId("export").click();
+      const mp4Download = await mp4DownloadPromise;
+      assert.match(mp4Download.suggestedFilename(), /\.mp4$/, "the MP4 download is named .mp4");
+      const mp4Path = await mp4Download.path();
+      assert(mp4Path, "the MP4 download has a path");
+      const mp4 = readMp4(await readFile(mp4Path));
+      assert.equal(mp4.brand, "isom", "the MP4 has the isom brand");
+      assert(mp4.hasVideo, "the MP4 has a video track");
+      assert.equal(mp4.tracks.find((track) => track.handler === "vide")?.codec, "avc1");
+      assert.equal(mp4.videoFrames, totalFrames, "the MP4 holds every frame of the film");
+      assert(mp4.hasAudio, "the MP4 carries the film's mix");
+      const mp4Audio = mp4.tracks.find((track) => track.handler === "soun");
+      assert(mp4Audio, "the MP4 has an audio track");
+      assert(
+        ["mp4a", "Opus"].includes(mp4Audio.codec),
+        `the MP4 audio is AAC or Opus, not ${mp4Audio.codec}`,
+      );
+      console.log(`  note  MP4 ${mp4.videoFrames} frames with ${mp4Audio.codec} audio`);
+    } else {
+      assert.equal(
+        await page.getByTestId("export-format").locator('option[value="mp4"]').count(),
+        0,
+        "MP4 is absent from the list when its encoders are absent",
+      );
+    }
+
+    // -------------------------------------------------------------- video as a reference plane
+    const beforeReference = await state(page);
+    const referenceSceneId = beforeReference.film.settings.activeScene;
+    const referenceSceneBefore = beforeReference.film.scenes.find(
+      (scene) => scene.id === referenceSceneId,
+    );
+    assert(referenceSceneBefore, "the active scene exists");
+    const planesBefore = referenceSceneBefore.planes.length;
+    await page.getByTestId("add-reference-plane").click();
+    await page.waitForTimeout(200);
+    const withReference = await state(page);
+    const referenceSceneWith = withReference.film.scenes.find(
+      (scene) => scene.id === referenceSceneId,
+    );
+    assert.equal(
+      referenceSceneWith.planes.length,
+      planesBefore + 1,
+      "the Reference plane button adds a plane",
+    );
+    assert.equal(
+      referenceSceneWith.planes.find((plane) => plane.id === withReference.plane)?.kind,
+      "reference",
+      "the new plane is selected and is a reference",
+    );
+    await page.getByTestId("import-video").setInputFiles(rotoscope);
+    await page.waitForFunction(
+      () => /Imported .*reference plane/.test(window.__pegbar?.state().status),
+      null,
+      { timeout: 180_000 },
+    );
+    const afterReference = await state(page);
+    const referenceSceneAfter = afterReference.film.scenes.find(
+      (scene) => scene.id === referenceSceneId,
+    );
+    assert.equal(
+      referenceSceneAfter.planes.length,
+      planesBefore + 1,
+      "the video lands on the selected reference plane, not a second one",
+    );
+    const referencePlane = referenceSceneAfter.planes.find((plane) => plane.kind === "reference");
+    assert(referencePlane, "the scene has a reference plane");
+    const referenceDrawings = new Set(
+      referencePlane.exposures.map((exposure) => exposure.drawing).filter((id) => id !== null),
+    );
+    assert.equal(referenceDrawings.size, 24, "the video's 24 real frames become 24 drawings");
+    assert.equal(
+      afterReference.film.drawings.length - beforeReference.film.drawings.length,
+      24,
+      "the import adds exactly the video's drawings",
+    );
+    assert.match(afterReference.status, /Imported 24 frames/);
+    assert.match(afterReference.status, /stays out of exports/);
+
     // -------------------------------------------------------------- states that say what to do
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.waitForTimeout(250);
@@ -636,6 +770,52 @@ async function recoveryAndShots(browser, url, errors) {
     await page.waitForTimeout(200);
     await auditContrast(page, "380x800 licence error", { hover: false });
 
+    // -------------------------------------------------------------- progress and cancel
+    // A six-hundred-frame film takes long enough to see the bar; Cancel must stop the worker
+    // without waiting for a download that will never come.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.waitForTimeout(200);
+    await page.getByTestId("hold-count").fill("600");
+    await page.getByTestId("hold-apply").click();
+    await page.waitForTimeout(250);
+    const held = await state(page);
+    const heldScene = held.film.scenes.find(
+      (scene) => scene.id === held.film.settings.activeScene,
+    );
+    assert(heldScene && heldScene.length >= 600, "the long film has six hundred frames");
+    await page.getByTestId("export-format").selectOption("webm");
+    await page.getByTestId("export-size").selectOption("0.5");
+    await page.getByTestId("export-transparent").uncheck();
+    await page.getByTestId("export").click();
+    await page.waitForSelector('[role="progressbar"][aria-label="Export progress"]', {
+      timeout: 15_000,
+    });
+    await page.waitForFunction(
+      () => {
+        const bar = document.querySelector('[role="progressbar"][aria-label="Export progress"]');
+        return bar !== null && Number(bar.getAttribute("aria-valuenow")) >= 1;
+      },
+      null,
+      { timeout: 15_000 },
+    );
+    assert((await state(page)).exporting, "the progress bar is up while the export runs");
+    await page.locator('[data-testid="export-progress"]').screenshot({
+      path: join(shots, "1280-export-progress.png"),
+    });
+    await page.getByTestId("export-cancel").click();
+    await page.waitForFunction(() => window.__pegbar?.state().exporting === false, null, {
+      timeout: 15_000,
+    });
+    const cancelled = await state(page);
+    assert.equal(cancelled.status, "Export cancelled", "Cancel changes the status");
+    assert.equal(cancelled.exportProgress, null, "Cancel clears the progress bar");
+    assert.equal(
+      await page.locator('[data-testid="export-progress"]').count(),
+      0,
+      "the bar is gone after the cancel",
+    );
+    console.log("  ok  the export progress bar advanced and Cancel stopped the worker");
+
     assert.deepEqual(errors, [], `page errors: ${errors.join(" | ")}`);
     console.log("verified: recovery, full save, shortcuts, panels, contrast, 1280 and 380 layouts");
     for (const line of [
@@ -646,11 +826,142 @@ async function recoveryAndShots(browser, url, errors) {
       "sound import, waveform, levels, playback, a fake-device take and lip-sync",
       "the title and active scene are document state and survive a reload",
       "APNG, WebP, PSD and OpenRaster offered; 4K refused on free; a PSD round trip",
+      "WebM with alpha and its mix; MP4 with H.264 and AAC or Opus; the encoders' reason",
+      "a video imported onto a reference plane, and the reference kept out of an export",
+      "the export progress bar advances; Cancel stops the worker",
       "no horizontal overflow at 1280 and 380",
       "screenshots in app/docs/shots",
     ]) {
       console.log(`  ok  ${line}`);
     }
+  } finally {
+    await context.close();
+  }
+}
+
+async function videoOnAFreshFilm(browser, url, errors) {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    deviceScaleFactor: 1,
+    acceptDownloads: true,
+  });
+  const page = await context.newPage();
+  watch(page, errors);
+  try {
+    await page.goto(url);
+    await waitReady(page);
+    await page.waitForFunction(
+      () => {
+        const note = document.querySelector('[data-testid="export-codecs"]')?.textContent ?? "";
+        return note.length > 0 && !note.startsWith("Asking");
+      },
+      null,
+      { timeout: 15_000 },
+    );
+
+    // A video with no plane selected gets its own reference plane, one drawing per real frame.
+    await page.getByTestId("import-video").setInputFiles(rotoscope);
+    await page.waitForFunction(
+      () => /Imported .*reference plane/.test(window.__pegbar?.state().status),
+      null,
+      { timeout: 180_000 },
+    );
+    const imported = await state(page);
+    assert.equal(
+      imported.film.scenes[0].length,
+      24,
+      "the scene grew to the video's twenty-four frames",
+    );
+    const references = imported.film.scenes[0].planes.filter((plane) => plane.kind === "reference");
+    assert.equal(references.length, 1, "the import made one reference plane");
+    const drawings = new Set(
+      references[0].exposures.map((exposure) => exposure.drawing).filter((id) => id !== null),
+    );
+    assert.equal(drawings.size, 24, "the video's frames are on the reference plane");
+    assert.equal(imported.film.drawings.length, 24, "the import did not add extra drawings");
+
+    // A WebM of the blank working plane must not show the reference: the hand is a guide.
+    await page.getByTestId("export-format").selectOption("webm");
+    await page.getByTestId("export-size").selectOption("0.25");
+    await page.getByTestId("export-transparent").uncheck();
+    const webmDownloadPromise = page.waitForEvent("download", { timeout: 180_000 });
+    await page.getByTestId("export").click();
+    const webmDownload = await webmDownloadPromise;
+    const webmPath = await webmDownload.path();
+    assert(webmPath, "the reference film's WebM download has a path");
+    const webmBytes = await readFile(webmPath);
+    const webm = readWebm(webmBytes);
+    assert(webm.hasVideo, "the reference film's WebM has a picture");
+    assert.equal(webm.videoFrames, 24, "the reference film's WebM holds all twenty-four frames");
+    assert.equal(webm.hasAlpha, false, "the WebM is opaque when Clear background is off");
+    assert.equal(webm.hasAudio, false, "a silent film's WebM has no audio track");
+    const frame = await page.evaluate(async (base64) => {
+      const data = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+      const objectUrl = URL.createObjectURL(new Blob([data], { type: "video/webm" }));
+      const video = document.createElement("video");
+      video.muted = true;
+      video.style.cssText =
+        "position:fixed;left:-10000px;top:0;width:2px;height:2px;opacity:0;pointer-events:none;";
+      document.body.append(video);
+      video.src = objectUrl;
+      await new Promise((resolve, reject) => {
+        video.onloadeddata = resolve;
+        video.onerror = () => reject(new Error("the exported WebM did not decode"));
+      });
+      await new Promise((resolve, reject) => {
+        video.onseeked = resolve;
+        video.onerror = () => reject(new Error("the exported WebM could not seek"));
+        video.currentTime = 0.001;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const context2d = canvas.getContext("2d");
+      if (!context2d) throw new Error("no canvas for the exported frame");
+      context2d.drawImage(video, 0, 0);
+      const pixels = context2d.getImageData(0, 0, canvas.width, canvas.height).data;
+      let dark = 0;
+      for (let at = 0; at < pixels.length; at += 4) {
+        if (pixels[at] < 200 || pixels[at + 1] < 200 || pixels[at + 2] < 200) dark += 1;
+      }
+      video.remove();
+      URL.revokeObjectURL(objectUrl);
+      return { width: canvas.width, height: canvas.height, dark, total: pixels.length / 4 };
+    }, webmBytes.toString("base64"));
+    assert.equal(frame.width, 480, "the reference film's frames are half-field");
+    assert.equal(frame.height, 270);
+    assert(
+      frame.dark <= frame.total * 0.001,
+      `the reference plane stayed out of the export (${frame.dark} dark pixels)`,
+    );
+
+    // The same silent film can be an MP4, which proves the H.264 path and the MP4 muxer even on
+    // a browser where no AAC encoder exists.
+    const options = await page
+      .getByTestId("export-format")
+      .locator("option")
+      .evaluateAll((entries) => entries.map((entry) => entry.value));
+    const note = await page.getByTestId("export-codecs").innerText();
+    if (options.includes("mp4")) {
+      await page.getByTestId("export-format").selectOption("mp4");
+      await page.getByTestId("export-size").selectOption("0.25");
+      const mp4DownloadPromise = page.waitForEvent("download", { timeout: 180_000 });
+      await page.getByTestId("export").click();
+      const mp4Download = await mp4DownloadPromise;
+      const mp4Path = await mp4Download.path();
+      assert(mp4Path, "the silent MP4 download has a path");
+      const mp4 = readMp4(await readFile(mp4Path));
+      assert.equal(mp4.brand, "isom");
+      assert(mp4.hasVideo, "the silent MP4 has a picture");
+      assert.equal(mp4.hasAudio, false, "the silent MP4 has no audio track");
+      assert.equal(mp4.tracks.find((track) => track.handler === "vide")?.codec, "avc1");
+      assert.equal(mp4.videoFrames, 24, "the silent MP4 holds all twenty-four frames");
+      console.log(`  note  silent MP4 ${mp4.videoFrames} H.264 frames`);
+    } else {
+      assert.match(note, /H\.264/, "MP4 is absent only when its H.264 encoder is");
+      console.log(`  note  MP4 unavailable here: ${note}`);
+    }
+    assert.deepEqual(errors, [], `page errors: ${errors.join(" | ")}`);
   } finally {
     await context.close();
   }
@@ -671,6 +982,7 @@ async function main() {
   try {
     await firstRunAndKeys(browser, url, errors);
     await recoveryAndShots(browser, url, errors);
+    await videoOnAFreshFilm(browser, url, errors);
   } finally {
     await browser.close();
     await new Promise((done) => server.close(done));

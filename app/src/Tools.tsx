@@ -11,8 +11,10 @@ import { PalettePanel } from "./PalettePanel";
 import { SoundPanel } from "./SoundPanel";
 import { capFor } from "./shortcuts";
 import {
+  addReferencePlane,
   duplicateSheet,
   importFile,
+  importVideoFile,
   newSheet,
   openProject,
   redo,
@@ -43,8 +45,10 @@ export const Tools = memo(function Tools() {
   const canRedo = useStoreSelector((s) => s.canRedo);
   const undoLabel = useStoreSelector((s) => s.undoLabel);
   const redoLabel = useStoreSelector((s) => s.redoLabel);
+  const videoImporting = useStoreSelector((s) => s.videoImporting);
   const open = useRef<HTMLInputElement>(null);
   const sequence = useRef<HTMLInputElement>(null);
+  const video = useRef<HTMLInputElement>(null);
 
   return (
     <aside className="tools" aria-label="Tools">
@@ -216,9 +220,42 @@ export const Tools = memo(function Tools() {
             }}
           />
         </div>
+        <div className="tools__row">
+          <button
+            type="button"
+            className="button"
+            disabled={videoImporting}
+            onClick={() => video.current?.click()}
+          >
+            {videoImporting ? "Reading video…" : "Import video"}
+          </button>
+          <input
+            ref={video}
+            type="file"
+            accept="video/webm,video/mp4,video/ogg,.webm,.mp4,.mov,.ogv"
+            data-testid="import-video"
+            hidden
+            onChange={async (event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              event.target.value = "";
+              await importVideoFile(file);
+            }}
+          />
+          <button
+            type="button"
+            className="button"
+            data-testid="add-reference-plane"
+            onClick={addReferencePlane}
+          >
+            Reference plane
+          </button>
+        </div>
         <p className="panel__note">
           Import a PNG, a layered PSD or an OpenRaster; a Pegbar PSD or ORA comes back with its
-          planes. A PNG sequence is a .zip of frames, each held for two frames.
+          planes. Import a video to trace over it: its frames go on a reference plane that draws
+          under the working plane and stays out of exports. A PNG sequence is a .zip of frames,
+          each held for two frames.
         </p>
       </section>
 

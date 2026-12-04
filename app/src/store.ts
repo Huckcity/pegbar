@@ -24,6 +24,7 @@ import {
 } from "./persist";
 import { exposureRuns, nextCueId, planHold, runAt, stepDrawing } from "./sheet";
 import { playbackSeconds, startSound, startTake, stopSound, stopTake, takeActive } from "./sound";
+import { readVideoFrames } from "./video";
 import type {
   Brush,
   CameraKey,
@@ -50,6 +51,25 @@ import type {
 } from "./model";
 
 export type Tool = "pencil" | "eraser" | "fill";
+
+/** Every film export the Export button can make. Video is offered only when the page encodes it. */
+export type ExportFormat =
+  | "gif"
+  | "pngSequence"
+  | "spriteSheet"
+  | "apng"
+  | "webp"
+  | "psd"
+  | "ora"
+  | "mp4"
+  | "webm";
+
+/** What the worker has written so far, for the progress bar. */
+export interface ExportProgress {
+  done: number;
+  total: number;
+  phase: "frames" | "sound";
+}
 
 export interface State {
   ready: boolean;
@@ -84,6 +104,10 @@ export interface State {
   status: string;
   /** True while the worker is writing an export; the interface stays usable. */
   exporting: boolean;
+  /** How many frames the video export has written, or null for a format with no progress. */
+  exportProgress: ExportProgress | null;
+  /** True while a video is being read into a reference plane. */
+  videoImporting: boolean;
   /** Bumped on every engine change, so the canvas knows to repaint. */
   revision: number;
   /** Bumped when drawings change, so thumbnails redraw without redrawing on every pointer move. */
@@ -93,7 +117,7 @@ export interface State {
   /** Export size as a fraction of the field: 1, 0.5 or 0.25. */
   exportScale: number;
   /** Which film export the general Export button makes. */
-  exportFormat: "gif" | "pngSequence" | "spriteSheet" | "apng" | "webp" | "psd" | "ora";
+  exportFormat: ExportFormat;
   /** A sprite sheet's atlas is ready for the second click. */
   atlasReady: boolean;
   /** Export with no paper behind the drawing. */
@@ -215,6 +239,8 @@ const state: State = {
   licenceKey: null,
   status: "Warming up the light table",
   exporting: false,
+  exportProgress: null,
+  videoImporting: false,
   revision: 0,
   thumbRevision: 0,
   painting: false,
@@ -855,6 +881,21 @@ export function addPlane(): void {
     const id = engine_.addPlane(scene.id, `Plane ${scene.planes.length + 1}`);
     state.plane = id;
     state.status = "Plane added; draw the background on it";
+    refreshFilm();
+  });
+}
+
+/** Add an empty reference plane and make it active, ready for a video or image to import onto. */
+export function addReferencePlane(): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const scene = activeScene(film);
+    const count = scene.planes.filter((plane) => plane.kind === "reference").length + 1;
+    const id = requireEngine().addReferencePlane(scene.id, `Reference ${count}`);
+    state.plane = id;
+    state.status =
+      "Reference plane added; import a video onto it, then pick the working column to draw on";
     refreshFilm();
   });
 }
@@ -1665,7 +1706,11 @@ function exportOpts(format: string, overrides: Record<string, unknown> = {}): Re
     watermark: false,
     sound: true,
     atlas: { columns: null, padding: 0, json: true, powerOfTwo: false },
-    video: { codec: "h264", bitrateKbps: 6000, crf: 20 },
+    video: {
+      codec: format === "webm" ? "vp9" : "h264",
+      bitrateKbps: 6000,
+      crf: 20,
+    },
     ...overrides,
   };
 }
@@ -1721,13 +1766,20 @@ function workerExport(
     };
     worker.onmessage = (event: MessageEvent) => {
       const data = event.data as {
-        ok: boolean;
+        ok?: boolean;
         bytes?: Uint8Array;
         report?: ExportReport;
         message?: string;
         kind?: string;
+        progress?: ExportProgress;
       };
-      if (data.ok && data.bytes && data.report) {
+      if (data.progress) {
+        state.exportProgress = data.progress;
+        emit();
+        return;
+      }
+      const ok = data.ok === true;
+      if (ok && data.bytes && data.report) {
         finish(() => resolve({ bytes: data.bytes!, report: data.report! }));
       } else {
         finish(() =>
@@ -1751,14 +1803,13 @@ export function cancelExport(): void {
   }
   if (state.exporting) {
     state.exporting = false;
+    state.exportProgress = null;
     state.status = "Export cancelled";
     emit();
   }
 }
 
-export async function exportFilm(
-  format: "gif" | "pngSequence" | "spriteSheet" | "pegbar" | "apng" | "webp" | "psd" | "ora",
-): Promise<void> {
+export async function exportFilm(format: ExportFormat): Promise<void> {
   const film = state.film;
   if (!film || state.exporting) return;
   // A sprite sheet's atlas is a second file. The first click writes the sheet and keeps its
@@ -1776,6 +1827,7 @@ export async function exportFilm(
   const opts = exportOpts(format);
   exportCancelled = false;
   state.exporting = true;
+  state.exportProgress = null;
   state.error = null;
   state.status = "Exporting…";
   emit();
@@ -1796,7 +1848,14 @@ export async function exportFilm(
         return;
       }
       if (error instanceof EngineError) throw error;
-      // A browser that cannot start the worker must still be able to export.
+      // A browser that cannot start the worker must still be able to export a file the engine
+      // writes itself. Video needs the worker for its WebCodecs encoders, so say that instead.
+      if (format === "mp4" || format === "webm") {
+        throw new EngineError(
+          "unsupported",
+          "This browser could not start the video export worker; try a reload.",
+        );
+      }
       outcome = requireEngine().export(opts);
     }
     const { bytes, report } = outcome;
@@ -1817,6 +1876,7 @@ export async function exportFilm(
     fail(error);
   } finally {
     state.exporting = false;
+    state.exportProgress = null;
     emit();
   }
 }
@@ -1859,6 +1919,69 @@ export function importFile(bytes: Uint8Array, kind: ImportOpts["kind"], name: st
     sessionCleared = true;
     refreshFilm();
   });
+}
+
+/** The reference plane's name from a file name, with its extension dropped. */
+function videoStem(name: string): string {
+  const stem = name.replace(/\.[^.]+$/, "").trim();
+  return stem.length > 0 ? stem : "Video reference";
+}
+
+/**
+ * Read a video in the page and put its frames on a reference plane.
+ *
+ * The browser cannot demux a video, so this seeks an HTMLVideoElement through the file and turns
+ * each newly shown frame into a PNG; the engine then imports the sequence exactly as it imports
+ * any other PNG sequence. If a reference plane is selected the frames go onto it; otherwise a new
+ * reference plane is added under the working plane. A reference is a guide: it draws under the
+ * drawing and never appears in an export.
+ */
+export async function importVideoFile(file: File): Promise<void> {
+  if (state.videoImporting || !state.ready) return;
+  state.videoImporting = true;
+  state.error = null;
+  state.status = "Reading the video…";
+  emit();
+  try {
+    const read = await readVideoFrames(file, (done, total) => {
+      state.status = `Reading the video… ${done} of ${total}`;
+      emit();
+    });
+    const engine_ = requireEngine();
+    const film = engine_.film();
+    const scene = activeScene(film);
+    const active =
+      state.plane === null
+        ? undefined
+        : scene.planes.find((plane) => plane.id === state.plane);
+    const name = videoStem(file.name);
+    const plane =
+      active?.kind === "reference"
+        ? active.id
+        : engine_.addReferencePlane(scene.id, name);
+    const report = engine_.importInto(read.bytes, {
+      kind: "pngSequence",
+      scene: scene.id,
+      plane,
+      startFrame: 0,
+      hold: 1,
+      channel: "pencil",
+      name,
+    }) as unknown as ImportReport;
+    const frames = Number(report.drawings ?? read.frames);
+    const count = `${frames} ${frames === 1 ? "frame" : "frames"}`;
+    state.status = read.truncated
+      ? `Imported the first ${count} onto a reference plane · it draws under the working plane and stays out of exports`
+      : `Imported ${count} onto a reference plane · it draws under the working plane and stays out of exports`;
+    // The import is one document step; write the whole film so a reload keeps it.
+    sessionCleared = true;
+    refreshFilm();
+  } catch (error) {
+    fail(error);
+  } finally {
+    state.videoImporting = false;
+    emit();
+  }
 }
 
 // ------------------------------------------------------------------ rendering
