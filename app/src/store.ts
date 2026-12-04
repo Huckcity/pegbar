@@ -41,6 +41,7 @@ import type {
   ImportReport,
   MixLevels,
   OnionSkin,
+  Palette,
   Plane,
   Point,
   RenderOpts,
@@ -124,6 +125,10 @@ export interface State {
   atlasReady: boolean;
   /** Export with no paper behind the drawing. */
   exportTransparent: boolean;
+  /** The library paper stock the light table sits under, by its library id. */
+  paper: string | null;
+  /** That stock's base colour; null keeps the studio's own warm paper. */
+  paperColor: Color | null;
   autosave: AutoState;
   autosaveAt: number | null;
   /** True after a manual Save: the browser copy waits for the next change. */
@@ -251,6 +256,8 @@ const state: State = {
   exportFormat: "gif",
   atlasReady: false,
   exportTransparent: false,
+  paper: null,
+  paperColor: null,
   autosave: "idle",
   autosaveAt: null,
   sessionCleared: false,
@@ -1570,6 +1577,30 @@ export function removeSwatch(index: number): void {
   });
 }
 
+/**
+ * Replace the film's palette with one from the library or a pack. It is one undoable document
+ * step, so the swatches a person picked are what the palette panel and `h.state()` show.
+ */
+export function applyPalette(palette: Palette): void {
+  guard(() => {
+    requireEngine().setPalette(palette);
+    state.status = `Palette: ${palette.name}`;
+    refreshFilm();
+  });
+}
+
+/**
+ * Lay the light table under a library paper stock. The stock is the studio's working surface, not
+ * a mark on the film, so this never enters the undo trail or the document.
+ */
+export function setPaperStock(id: string, name: string, color: Color | null): void {
+  state.paper = id;
+  state.paperColor = color;
+  state.status = `Paper: ${name}`;
+  emit();
+  paintNow();
+}
+
 // ------------------------------------------------------------------ licence
 
 const LICENCE_STORAGE_KEY = "pegbar.licenceKey";
@@ -2048,7 +2079,7 @@ function editorRenderOpts(
   return {
     width,
     height,
-    background: TABLE_PAPER,
+    background: state.paperColor ?? TABLE_PAPER,
     paper: true,
     onion: state.onion && !state.playing ? { ...state.onionSkin } : null,
     channels: { pencil: true, ink: true, paint: true },

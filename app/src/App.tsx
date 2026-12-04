@@ -11,9 +11,11 @@ import { ExportBar } from "./ExportBar";
 import { ExposureSheet } from "./ExposureSheet";
 import { FirstRun } from "./FirstRun";
 import { LightTable } from "./LightTable";
+import { LibraryPanel } from "./LibraryPanel";
 import { SceneList } from "./SceneList";
 import { SheetStrip } from "./SheetStrip";
 import { Shortcuts } from "./Shortcuts";
+import { TemplatesDialog } from "./TemplatesDialog";
 import { Tools } from "./Tools";
 import { isTypingTarget, shortcutFor } from "./shortcuts";
 import {
@@ -50,6 +52,7 @@ declare global {
 export function App() {
   const state = useStore();
   const [keysOpen, setKeysOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
 
   useEffect(() => {
     window.__pegbar = { state: getState };
@@ -285,7 +288,10 @@ export function App() {
       ) : null}
 
       <main className="studio__body">
-        <Tools />
+        <div className="studio__tools">
+          <Tools />
+          <LibraryPanel onOpenTemplates={() => setTemplatesOpen(true)} />
+        </div>
         <section className="stage" aria-label="Light table and camera">
           {state.firstRun && state.ready ? <FirstRun onShowKeys={() => setKeysOpen(true)} /> : null}
           <LightTable />
@@ -329,6 +335,7 @@ export function App() {
       </footer>
 
       <Shortcuts open={keysOpen} onClose={() => setKeysOpen(false)} />
+      <TemplatesDialog open={templatesOpen} onClose={() => setTemplatesOpen(false)} />
     </div>
   );
 }
