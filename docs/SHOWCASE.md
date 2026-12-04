@@ -11,13 +11,13 @@ the released build and worth showing).
 | # | Piece | Milestone | Journey | State |
 |---|---|---|---|---|
 | 1 | A bouncing ball drawn on twos that loops without a seam | M1 | `ball` | good |
-| 2 | A pencil test of a walk cycle: eight drawings, onion skin on, played at 12 frames a second | M1 | `walk` | not started |
-| 3 | A coloured three-second looping sticker with a transparent background, exported as a GIF | M1 | `sticker` | not started |
-| 4 | A hand-lettered title card that writes itself on over two seconds | M1 | `title` | not started |
-| 5 | A six-frame run cycle exported as a sprite sheet with a JSON atlas, for a game | M1 | `sprites` | not started |
-| 6 | A twenty-second film of a figure crossing a hill: saved, closed, reopened, exported as a PNG sequence | M1 | `hill` | not started |
-| 7 | A pencil test made from scans of paper drawings | M1 | `scans` | not started |
-| 8 | A twelve-panel storyboard that plays back as a silent animatic | M1 | `animatic` | not started |
+| 2 | A pencil test of a walk cycle: eight drawings, onion skin on, played at 12 frames a second | M1 | `walk` | good |
+| 3 | A coloured three-second looping sticker with a transparent background, exported as a GIF | M1 | `sticker` | rough |
+| 4 | A hand-lettered title card that writes itself on over two seconds | M1 | `title` | rough |
+| 5 | A six-frame run cycle exported as a sprite sheet with a JSON atlas, for a game | M1 | `sprites` | rough |
+| 6 | A twenty-second film of a figure crossing a hill: saved, closed, reopened, exported as a PNG sequence | M1 | `hill` | good |
+| 7 | A pencil test made from scans of paper drawings | M1 | `scans` | rough |
+| 8 | A twelve-panel storyboard that plays back as a silent animatic | M1 | `animatic` | good |
 | 9 | A thirty-second title sequence with a camera push-in over three planes | M2 | `pushin` | not started |
 | 10 | A sixty-second short film with a sound track, exported as 1080p MP4 | M2 | `short` | not started |
 | 11 | A character saying one line, with the mouth shapes on the exposure sheet | M2 | `lipsync` | not started |

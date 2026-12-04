@@ -66,14 +66,15 @@ export default {
     const atlasPath = await h.download(() => h.press("export-sprites"), "run.json");
     const atlas = JSON.parse(await readFile(atlasPath, "utf8"));
     const frames = atlas.frames;
-    checkEqual(frames.length, scene.length, "the atlas has an entry per film frame");
-    checkEqual(atlas.width, SIZE.w * 3, "three frames across");
+    checkEqual(frames.length, FRAMES, "the atlas has one cell per drawing");
+    checkEqual(atlas.width, SIZE.w * 3, "three cells across");
     checkEqual(atlas.height, SIZE.h * 2, "two rows");
-    checkEqual(frames[0].w, SIZE.w, "a frame is a quarter of the field wide");
-    checkEqual(frames[0].h, SIZE.h, "a frame is a quarter of the field tall");
-    checkEqual(frames[1].x, SIZE.w, "the second frame is one cell to the right");
-    checkEqual(frames[3].x, 0, "the fourth frame starts a new row");
-    checkEqual(frames[3].y, SIZE.h, "the fourth frame is on the second row");
+    checkEqual(frames[0].w, SIZE.w, "a cell is a quarter of the field wide");
+    checkEqual(frames[0].h, SIZE.h, "a cell is a quarter of the field tall");
+    checkEqual(frames[0].frames, HOLD, "a cell stands for the frames its drawing is held for");
+    checkEqual(frames[1].x, SIZE.w, "the second cell is one cell to the right");
+    checkEqual(frames[3].x, 0, "the fourth cell starts a new row");
+    checkEqual(frames[3].y, SIZE.h, "the fourth cell is on the second row");
     h.note(`atlas ${atlas.width}x${atlas.height} with ${frames.length} frames`);
 
     // The sheet is a PNG of the size the atlas says.

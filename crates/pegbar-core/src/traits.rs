@@ -953,7 +953,8 @@ impl ExportFormat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AtlasOpts {
-    /// Frames per row; `None` puts every frame on one row.
+    /// Cells per row; `None` lays them out in a square-ish grid, `ceil(sqrt(cells))` per row and
+    /// never more columns than there are cells.
     pub columns: Option<u32>,
     /// Pixels between frames.
     pub padding: u32,

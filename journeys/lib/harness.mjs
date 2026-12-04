@@ -180,6 +180,11 @@ export class Harness {
       frame + 1,
       { timeout: 10_000 },
     );
+    // The caption changes with the state; the canvas is painted in an effect after it. Two
+    // animation frames later the light table shows the frame that was asked for.
+    await this.page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
   }
 
   /** Hold the current drawing for a typed number of frames. */
