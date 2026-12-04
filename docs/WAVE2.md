@@ -49,6 +49,50 @@ ink and paint set, every export format except audio muxing, video and PSD/OpenRa
 - **A session setter for the film title and the active scene**, so both are saved with the
   project.
 
+## Interface passes for M2
+
+### Pass A — formats, sizes and contrast (in flight)
+
+APNG, animated WebP, layered PSD and OpenRaster in the format select with the engine's own names
+(`apng`, `webp`, `psd`, `ora`); a double (4K) export size that the free tier refuses and Pro
+allows; PSD and OpenRaster import; a machine contrast audit at 1280×900 and 380×800; and the two
+camera centre sliders (`Camera centre across`, `Camera centre down`) that piece 12 needs.
+
+### Pass B — sound (after the sound workstream lands)
+
+**Goal:** pieces 10 and 11.
+
+1. A sound panel: tracks (add, rename, gain, pan, mute), clips placed against the exposure sheet,
+   and a waveform drawn from the engine's `peaks`.
+2. Playback of the scene's mix in time with the frames, from the engine's chunked mix.
+3. Recording: a record button that captures the microphone into a clip on a scratch track while
+   the film plays. Nothing records without a user gesture, and no automated run may open a
+   microphone.
+4. Import: WAV through the engine; MP3 and OGG decoded in the browser and handed to the engine.
+5. Mouth shapes: the exposure sheet's cue column shows viseme cues (`CueKind::Viseme`), and a
+   "Lip-sync this line" action calls the engine's `lip_sync` for a dialogue cue.
+6. Export with sound: MP4 and WebM carry the mix.
+
+Test ids to provide: `sound-panel`, `track-add`, `track-remove`, `clip-add`, `record`,
+`sound-import`, `waveform`, `lipsync`.
+
+### Pass C — video (the boundary is ready)
+
+**Goal:** pieces 10, 14 and 16.
+
+1. MP4 export: encode each rendered frame with WebCodecs `VideoEncoder` (H.264), collect the
+   chunks, and hand them to `WasmMp4Muxer` with the `avcC` description from the first chunk's
+   metadata. Audio goes through `AudioEncoder` (AAC) when the film has sound.
+2. WebM with alpha: encode the colour frames and the alpha frames as two VP9 streams and hand both
+   to `WasmWebmMuxer.addFrameWithAlpha`.
+3. Video reference import: decode a video file in the browser to frames, add a reference plane
+   with `engine.addReferencePlane`, and import the frames onto it as a sequence. A reference is
+   drawn under the working plane and never in an export.
+4. The export panel offers `mp4` and `webm`; the import panel accepts a video file.
+
+Test ids to provide: `export-format` values `mp4` and `webm`, `import-video`,
+`add-reference-plane`.
+
 ## Brief: sound
 
 **Target:** `crates/sound` only, plus `docs/PROPOSALS.md` for anything it needs from the contract.
