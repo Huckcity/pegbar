@@ -5,25 +5,45 @@ journey rig and kept under `journeys/out/`; `docs/SHOWCASE.md` holds their curre
 
 ## Unreleased
 
-M2, "Camera, sound and film", is in progress. The engine half is merged and proven; the
-interface passes that expose sound and video are landing now.
+M2, "Camera, sound and film". The camera moves, sound goes under a film, and a film exports in
+the formats a person actually needs.
 
-- **The camera's moves.** Two camera centre sliders in field pixels, so a pan can be keyed, and a
-  scene with no keys starts at the middle of the field at 100% rather than on a black corner.
-- **More export formats.** APNG, animated WebP, a layered PSD and OpenRaster in the export select,
-  and a Double (4K) size the free tier refuses and Pro allows.
-- **Import.** A layered PSD or OpenRaster opens with its planes, and MP3 and Ogg Vorbis decode for
-  a sound track.
-- **Sound, in the engine.** Bounded chunked playback that follows the frames, recording behind a
-  user gesture onto a scratch track, a mix meter with peak and RMS, and lip-sync that turns a line
-  of dialogue into mouth shapes on the exposure sheet. The panel that drives them is next.
+### What a person can make
+
+Eight more pieces, made in the real product by the journey rig:
+
+9. A thirty-second title sequence with a camera push-in over three planes.
+10. A sixty-second short film with a sound track, exported as 1080p MP4.
+11. A character saying one line, with the mouth shapes on the exposure sheet.
+12. A paper cut-out scene: a background painted once and held, a camera pan across it.
+13. A looping hand-drawn pattern that boils, exported at 4K.
+14. A rotoscope: a video of a hand traced over twenty-four frames.
+15. A film exported as a layered PSD that opens with its planes intact.
+16. A 1080p WebM with alpha for a game cutscene.
+
+### What is in it
+
+- **The camera.** Two centre sliders in field pixels, so a pan can be keyed; a scene with no keys
+  starts at the middle of the field at 100% rather than on a black corner; and a camera lane that
+  interpolates between keys.
+- **Sound.** A sound panel with tracks (rename, gain, pan, mute), clips placed at whole frames, a
+  waveform drawn from the engine's peaks, and a level check that reports the mix's peak and RMS.
+  Playback is scheduled on the audio clock, so the picture and the mix share one time. A Record
+  control captures the microphone onto a scratch track as one undo step, and opens it only from
+  its own press. MP3, Ogg Vorbis and WAV import through the engine's own sniffing.
+- **Lip-sync.** Every dialogue cue can be lip-synced: the line becomes one mouth shape per sound
+  the mouth makes, at a pace you choose, and the shapes appear on the exposure sheet's cue column.
+- **Export formats.** APNG, animated WebP, a layered PSD, OpenRaster, MP4 with its sound, and WebM
+  with alpha, alongside GIF, PNG sequence and sprite sheet. A Double (4K) size the free tier
+  refuses and Pro allows. The MP4's sound is AAC where the browser has an AAC encoder and Opus
+  where it does not, and the panel says which it chose.
+- **Import.** A layered PSD or OpenRaster opens with its planes. A video opens as a reference plane
+  to trace over, which shows under the drawing on the light table and is never in an export.
+- **The film title and the active scene** are saved with the project and undone in one step.
 - **The exposure sheet's timing.** Slip, merge, split and move a run, cut a scene, and a drawing
   numbering scheme that travels with the project file.
 - **Contrast.** An audit measures 34 colour pairs at 1280×900 and 380×800 and fails under 4.5:1 for
   text or 3:1 for focus rings. Every pair passes.
-- **Four more pieces**, made in the real product: 9 a thirty-second title sequence with a camera
-  push-in over three planes, 12 a paper cut-out scene with a camera pan, 13 a looping pattern that
-  boils exported at 4K, 15 a layered PSD that opens with its planes intact.
 
 ## v0.1.0 — First film (4 Dec 2026)
 
