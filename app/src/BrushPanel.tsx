@@ -63,6 +63,7 @@ export function BrushPanel() {
           max={120}
           value={brush.size}
           data-testid="brush-size"
+          aria-label="Brush size"
           onChange={(event) => setBrushSize(Number(event.target.value))}
         />
       </label>

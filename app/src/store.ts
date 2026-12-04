@@ -158,6 +158,7 @@ let initStarted = false;
 let sessionCleared = false;
 /** The atlas of the sprite sheet just exported, for the second click or the atlas button. */
 let lastAtlas: string | null = null;
+let journalQueued = false;
 const thumbnailCache = new Map<number, string>();
 const repainters = new Set<() => void>();
 let paintHandle: number | null = null;
@@ -328,19 +329,26 @@ function autosaveFailed(error: unknown): void {
 }
 
 function persistJournal(): void {
-  if (!engine || !state.ready) return;
-  if (sessionCleared) {
-    // A manual Save cleared the browser copy; the first change since then has to start a new
-    // full session, or a reload would lose the work that came after the file was written. A
-    // stroke is not finished yet, so wait for its last sample.
-    if (!state.painting) writeFullSession();
-    return;
-  }
-  const entries = engine.journal();
-  state.journalEntries = entries.length;
-  void ensureWriter()
-    .enqueue(undefined, entries)
-    .catch(autosaveFailed);
+  if (!engine || !state.ready || journalQueued) return;
+  // The journal's serialisation is not on the path between a click and the interface showing
+  // it. Read it in a microtask, after React has committed the step; the write is queued anyway.
+  journalQueued = true;
+  queueMicrotask(() => {
+    journalQueued = false;
+    if (!engine) return;
+    if (sessionCleared) {
+      // A manual Save cleared the browser copy; the first change since then has to start a new
+      // full session, or a reload would lose the work that came after the file was written. A
+      // stroke is not finished yet, so wait for its last sample.
+      if (!state.painting) writeFullSession();
+      return;
+    }
+    const entries = engine.journal();
+    state.journalEntries = entries.length;
+    void ensureWriter()
+      .enqueue(undefined, entries)
+      .catch(autosaveFailed);
+  });
 }
 
 function updateHistory(): void {
@@ -364,6 +372,7 @@ function refreshFilm(): void {
   updateHistory();
   const film = state.film;
   syncActive(film);
+  if (state.frame < 0) state.frame = 0;
   const length = activeScene(film).length;
   if (state.frame >= length) state.frame = Math.max(0, length - 1);
   for (const drawing of thumbnailCache.keys()) {
@@ -375,7 +384,6 @@ function refreshFilm(): void {
   state.thumbRevision += 1;
   persistJournal();
   emit();
-  paintNow();
 }
 
 /**
@@ -386,12 +394,12 @@ function refreshLight(): void {
   if (!engine) return;
   lastAtlas = null;
   state.atlasReady = false;
+  if (state.frame < 0) state.frame = 0;
   updateHistory();
   engine.drainEvents();
   state.thumbRevision += 1;
   persistJournal();
   emit();
-  paintNow();
 }
 
 function ensureWriter(): SessionWriter {
@@ -1478,7 +1486,7 @@ export function paint(canvas: HTMLCanvasElement): void {
   const film = state.film;
   if (!film || !engine) return;
   const scene = activeScene(film);
-  if (state.frame >= scene.length) return;
+  if (state.frame < 0 || state.frame >= scene.length) return;
   const width = film.field.w;
   const height = film.field.h;
   const pixels = engine.renderFrame(scene.id, state.frame, editorRenderOpts(film, width, height));
