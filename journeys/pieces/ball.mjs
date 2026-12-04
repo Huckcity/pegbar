@@ -138,7 +138,14 @@ export default {
     checkEqual(info.frameCount, scene.length, "the GIF has a frame per film frame");
     checkEqual(info.width, film.field.w / 2, "the GIF is half the field's width");
     checkEqual(info.height, film.field.h / 2, "the GIF is half the field's height");
-    h.note(`GIF ${info.width}x${info.height}, ${info.frameCount} frames`);
+    // Twenty-four frames at twenty-four a second is one second, however the GIF's whole
+    // centisecond delays have to be distributed to get there.
+    const seconds = (scene.length * film.fps.den) / film.fps.num;
+    check(
+      Math.abs(info.durationMs - seconds * 1000) <= 10,
+      `the GIF lasts ${info.durationMs}ms against the film's ${Math.round(seconds * 1000)}ms`,
+    );
+    h.note(`GIF ${info.width}x${info.height}, ${info.frameCount} frames, ${info.durationMs}ms`);
 
     // The free tier's mark is on the exported frame: its corner is not plain white. The browser
     // decodes the GIF, so the rig needs no external tool to look at an export.

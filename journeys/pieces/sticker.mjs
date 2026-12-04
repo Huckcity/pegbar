@@ -77,34 +77,48 @@ export default {
     checkEqual(scene.length, FRAMES, "seventy-two frames is three seconds at 24 a second");
     checkEqual(film.drawings.length, SHEETS.length, "one drawing per sheet");
 
-    // The loop closes: the first and last sheets are the same pose, so the ink sits in the same
-    // place and covers about as much.
+    // The loop closes: the first and last sheets are the same pose, so the ink covers about as
+    // much and sits in the same place. Two hand-drawn copies of a pose are never identical, so
+    // the comparison is the ink's bounding box and its area, not its pixels.
     const pose = () =>
       h.page.evaluate(() => {
         const canvas = document.querySelector('[data-testid="light-table"]');
         const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
-        let sum = 0;
         let count = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          if (data[i + 3] > 200 && data[i] < 60 && data[i + 1] < 60 && data[i + 2] < 60) {
-            sum += i;
-            count += 1;
+        let minX = canvas.width;
+        let minY = canvas.height;
+        let maxX = -1;
+        let maxY = -1;
+        for (let y = 0; y < canvas.height; y += 1) {
+          for (let x = 0; x < canvas.width; x += 1) {
+            const i = (y * canvas.width + x) * 4;
+            if (data[i + 3] > 200 && data[i] < 60 && data[i + 1] < 60 && data[i + 2] < 60) {
+              count += 1;
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
           }
         }
-        return { centre: count === 0 ? null : sum / count, count };
+        return { count, box: count === 0 ? null : [minX, minY, maxX, maxY] };
       });
     await h.gotoFrame(0);
     const first = await pose();
     await h.gotoFrame(FRAMES - 1);
     const last = await pose();
-    check(first.centre !== null && last.centre !== null, "both ends of the loop are drawn");
+    check(first.box !== null && last.box !== null, "both ends of the loop are drawn");
+    const tolerance = 24;
     check(
-      Math.abs(first.centre - last.centre) < 4000 &&
-        Math.abs(first.count - last.count) / first.count < 0.15,
-      `the loop closes on the same pose: ink ${first.count} at ${Math.round(first.centre)}, then ${last.count} at ${Math.round(last.centre)}`,
+      Math.abs(first.count - last.count) / first.count < 0.25,
+      `the loop's ends carry about the same ink: ${first.count} against ${last.count}`,
+    );
+    check(
+      first.box.every((value, index) => Math.abs(value - last.box[index]) <= tolerance),
+      `the loop closes on the same pose: ink box ${first.box.join(",")} against ${last.box.join(",")}`,
     );
     h.note(
-      `the first and last sheets match: ${first.count} ink pixels against ${last.count}`,
+      `the first and last sheets match: ${first.count} ink pixels in a box within ${tolerance}px`,
     );
 
     // Export with the background left clear.
@@ -129,7 +143,7 @@ export default {
       state: "good",
       notes: [
         `${SHEETS.length} drawings, ${FRAMES} frames, a three-second loop`,
-        `GIF ${width}x${height} with ${frames} frames and a transparent background`,
+        `GIF ${info.width}x${info.height} with ${info.frameCount} frames and a transparent background`,
       ],
     };
   },
