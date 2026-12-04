@@ -257,7 +257,16 @@ impl TileCaches {
             self.tiles
                 .remove_where(|k, _| k.drawing == drawing && k.channel == channel);
         }
-        let map = self.maps.entry(key).or_insert_with(|| TileMap::new(size));
+        let (map, fresh) = match self.maps.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => (entry.into_mut(), false),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                (entry.insert(TileMap::new(size)), true)
+            }
+        };
+        if fresh && raster.is_blank() {
+            map.state.fill(BLANK);
+            return Ok(false);
+        }
         if tx >= map.cols || ty >= map.rows {
             return Ok(false);
         }
@@ -487,33 +496,42 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_drawing_is_skipped_without_reading_a_tile() {
+        let mut caches = TileCaches::new(TILE as usize * TILE as usize * 4 * 2);
+        let size = Size::new(TILE * 2, TILE);
+        let raster = BlankRaster {
+            size,
+            data: tile_with_alpha(&vec![0; size.area() as usize]),
+        };
+        assert!(!caches
+            .ensure(&raster, DrawingId(1), Channel::Pencil, 0, 0)
+            .expect("read"));
+        assert_eq!(caches.reads(), 0, "a blank drawing costs no reads");
+        assert_eq!(caches.bytes(), 0);
+    }
+
+    #[test]
     fn blank_tiles_are_remembered_without_keeping_their_pixels() {
         let mut caches = TileCaches::new(TILE as usize * TILE as usize * 4 * 2);
         let size = Size::new(TILE * 2, TILE);
         let pixels = size.area() as usize;
-        let mut raster = BlankRaster {
-            size,
-            data: tile_with_alpha(&vec![0; pixels]),
-        };
+        let mut data = tile_with_alpha(&vec![0; pixels]);
+        // Put one mark in the second tile so the drawing is not blank as a whole.
+        data[(TILE as usize) * 4 + 3] = 255;
+        let raster = BlankRaster { size, data };
         assert!(!caches
             .ensure(&raster, DrawingId(1), Channel::Pencil, 0, 0)
             .expect("read"));
         assert_eq!(caches.reads(), 1);
         assert_eq!(caches.bytes(), 0, "a blank tile keeps no pixels");
-        raster.data[3] = 255;
-        assert!(
-            !caches
-                .ensure(&raster, DrawingId(1), Channel::Pencil, 0, 0)
-                .expect("read"),
-            "the blank map answers without reading the changed raster"
-        );
+        assert!(!caches
+            .ensure(&raster, DrawingId(1), Channel::Pencil, 0, 0)
+            .expect("read"));
         assert_eq!(
             caches.reads(),
             1,
             "a remembered blank tile is not read again"
         );
-        let second_tile = (TILE as usize) * 4 + 3;
-        raster.data[second_tile] = 255;
         assert!(caches
             .ensure(&raster, DrawingId(1), Channel::Pencil, 1, 0)
             .expect("read"));
