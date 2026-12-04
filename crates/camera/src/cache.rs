@@ -311,6 +311,8 @@ pub struct TileCaches {
     maps: HashMap<(DrawingId, Channel), TileMap>,
     tiles: ByteCache<SourceKey, SourceTile>,
     reads: usize,
+    /// Where a tile is read to before it is known to hold anything worth keeping.
+    buffer: Vec<[u8; 4]>,
 }
 
 impl TileCaches {
@@ -320,6 +322,7 @@ impl TileCaches {
             maps: HashMap::new(),
             tiles: ByteCache::new(budget, |t: &SourceTile| t.data.len() * 4),
             reads: 0,
+            buffer: Vec::new(),
         }
     }
 
@@ -365,16 +368,25 @@ impl TileCaches {
         map: &mut TileMap,
         tiles: &mut ByteCache<SourceKey, SourceTile>,
         reads: &mut usize,
+        buffer: &mut Vec<[u8; 4]>,
         raster: &dyn Raster,
         key: SourceKey,
     ) -> Result<u8> {
         let size = map.size;
         let tile = map.rect(key.tx, key.ty);
         let read = expand(tile, size);
-        let mut data = vec![[0u8; 4]; read.area() as usize];
-        raster.read_rect(read, data.as_flattened_mut())?;
+        buffer.resize(read.area() as usize, [0; 4]);
+        raster.read_rect(read, buffer.as_flattened_mut())?;
         *reads += 1;
-        let Some(core) = content_bounds(&data, read, tile) else {
+        // Most tiles of a drawing of a character are clear film, and the first frame that shows
+        // a drawing reads all of them. A tile of nothing but zeros is found sixteen bytes at a
+        // time; only a tile with something on it is measured pixel by pixel.
+        let core = if is_clear(buffer.as_flattened()) {
+            None
+        } else {
+            content_bounds(buffer, read, tile)
+        };
+        let Some(core) = core else {
             map.set_state(key.tx, key.ty, BLANK);
             return Ok(BLANK);
         };
@@ -382,9 +394,9 @@ impl TileCaches {
         // with a single pencil line costs a line, not 16 KiB.
         let tight = expand(core, size);
         let data = if tight == read {
-            data
+            buffer.clone()
         } else {
-            crop(&data, read, tight)
+            crop(buffer, read, tight)
         };
         let solid = core == tile && data.iter().all(|pixel| pixel[3] == 255);
         let state = if solid { SOLID } else { CONTENT };
@@ -433,7 +445,14 @@ impl TileCaches {
                             tx,
                             ty,
                         };
-                        Self::read(map, &mut self.tiles, &mut self.reads, raster, key)?
+                        Self::read(
+                            map,
+                            &mut self.tiles,
+                            &mut self.reads,
+                            &mut self.buffer,
+                            raster,
+                            key,
+                        )?
                     }
                     known => known,
                 };
@@ -472,7 +491,14 @@ impl TileCaches {
             return Ok(None);
         }
         if (state == UNKNOWN || !self.tiles.contains_key(&key))
-            && Self::read(map, &mut self.tiles, &mut self.reads, raster, key)? == BLANK
+            && Self::read(
+                map,
+                &mut self.tiles,
+                &mut self.reads,
+                &mut self.buffer,
+                raster,
+                key,
+            )? == BLANK
         {
             return Ok(None);
         }
@@ -509,6 +535,15 @@ fn crop(data: &[[u8; 4]], from: Rect, to: Rect) -> Vec<[u8; 4]> {
         out.extend_from_slice(&data[from_at..from_at + row]);
     }
     out
+}
+
+/// True when every byte is zero.
+fn is_clear(bytes: &[u8]) -> bool {
+    // A run at a time, so the compiler can test sixteen bytes at once and a tile with paint
+    // near its top is found out early.
+    bytes
+        .chunks(256)
+        .all(|run| run.iter().fold(0u8, |any, byte| any | byte) == 0)
 }
 
 /// The tight rectangle of non-transparent pixels inside a tile, or `None` when it is blank.
@@ -699,6 +734,38 @@ mod tests {
             .classify(&raster, DrawingId(1), Channel::Paint, wide, &mut states)
             .expect("classify");
         assert_eq!(states, vec![CONTENT, BLANK, BLANK, BLANK]);
+    }
+
+    #[test]
+    fn one_faint_pixel_anywhere_in_a_tile_keeps_it_from_being_clear_film() {
+        let size = Size::new(TILE * 3, TILE * 2);
+        let range = TileRange::of(size.as_rect());
+        // The first and the last pixel of the middle tile of the top row, and one in between:
+        // each alone must be found, and must not be seen by the tiles around it, whose border
+        // it is in.
+        for (x, y) in [(TILE, 0), (TILE * 2 - 1, TILE - 1), (TILE + 30, 17)] {
+            let mut alpha = vec![0u8; size.area() as usize];
+            alpha[(y * size.w + x) as usize] = 1;
+            let raster = BlankRaster {
+                size,
+                data: tile_with_alpha(&alpha),
+            };
+            let mut caches = TileCaches::new(1 << 20);
+            let mut states = Vec::new();
+            caches
+                .classify(&raster, DrawingId(1), Channel::Pencil, range, &mut states)
+                .expect("classify");
+            assert_eq!(
+                states,
+                vec![BLANK, CONTENT, BLANK, BLANK, BLANK, BLANK],
+                "a pixel at ({x}, {y})"
+            );
+            let tile = caches
+                .tile(&raster, DrawingId(1), Channel::Pencil, 1, 0)
+                .expect("read")
+                .expect("content");
+            assert_eq!(tile.core, Rect::new(x as i32, y as i32, 1, 1));
+        }
     }
 
     #[test]
