@@ -25,7 +25,13 @@ film pages and the site meet a person who has not seen them before.
 - **The gallery and the player page look like Pegbar**: the site's paper, type, peg marks, header
   and footer; a film is a sheet pinned on the wall; Open Graph tags and a favicon; unlisted films
   are not indexed.
-- **Six finished films in the library and the gallery**, four of them new.
+- **Six finished films in the library and the gallery**, four of them new: a bouncing ball, a walk
+  cycle on a windy street, a lighthouse at night and a multiplane evening over the hills.
+- **A long film reopens whole.** A saved film used to reopen at most 123 sheets at 1920×1080,
+  however little was drawn on them; the rest were left out with a warning in the status line,
+  and the next save lost them. Drawings are now budgeted by the memory they hold.
+- **The site names the address it is served from** (canonical link, share card, sitemap) and a
+  support mailbox that is read, until the product has its own domain.
 - **Eight pages for the jobs people search for** (sprite sheets, GIFs, frame-by-frame, rotoscoping,
   storyboards and animatics, stick figures, beginners, Chromebook and Linux), and the switching
   page answers "Adobe Animate alternative".

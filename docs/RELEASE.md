@@ -55,7 +55,7 @@ this run also proves the Worker end to end. Leave the gallery as the pieces leav
 unpublishes what it made.
 
 The gallery is then empty, and an empty gallery linked from the product page is worse than none.
-Before the release goes out, seed it with three films made in Pegbar, and keep their manage links
+Before the release goes out, seed it with the library's sample films (`node journeys/seed-gallery.mjs`), and keep their manage links
 in `publish/.sandbox/gallery-seeds.json` (gitignored) so they can be taken down later.
 
 Then, by hand in a browser against the deployed URL:
