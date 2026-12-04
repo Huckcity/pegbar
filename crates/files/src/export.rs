@@ -6,7 +6,8 @@ use pegbar_core::prelude::*;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::mark;
+use crate::layered::{self, Layer};
+use crate::{apng, mark, ora, pixels, psd, webp};
 use crate::{Buffer, Files};
 
 /// The frames an export covers, as scene and local frame pairs in film order.
@@ -61,22 +62,6 @@ fn render_opts(film: &Film, scene: SceneId, opts: &ExportOpts) -> RenderOpts {
     }
 }
 
-/// Straight-alpha RGBA for a PNG, from premultiplied pixels.
-fn unpremultiply(data: &[u8]) -> Vec<u8> {
-    let mut out = vec![0u8; data.len()];
-    for (dst, src) in out.chunks_exact_mut(4).zip(data.chunks_exact(4)) {
-        let alpha = u16::from(src[3]);
-        if alpha == 0 {
-            continue;
-        }
-        for c in 0..3 {
-            dst[c] = ((u16::from(src[c]) * 255 + alpha / 2) / alpha).min(255) as u8;
-        }
-        dst[3] = src[3];
-    }
-    out
-}
-
 fn png_bytes(frame: &Frame) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     {
@@ -87,7 +72,7 @@ fn png_bytes(frame: &Frame) -> Result<Vec<u8>> {
             .write_header()
             .map_err(|e| PegbarError::io(format!("could not write a PNG header: {e}")))?;
         writer
-            .write_image_data(&unpremultiply(&frame.rgba))
+            .write_image_data(&pixels::unpremultiply(&frame.rgba))
             .map_err(|e| PegbarError::io(format!("could not write PNG pixels: {e}")))?;
     }
     Ok(out)
@@ -331,6 +316,198 @@ impl Files {
         })
     }
 
+    fn export_apng(
+        &mut self,
+        film: &Film,
+        rasters: &dyn RasterStore,
+        opts: &ExportOpts,
+        sink: &mut dyn ByteSink,
+    ) -> Result<ExportReport> {
+        let frames = frame_list(film, opts);
+        if frames.is_empty() {
+            return Err(PegbarError::invalid("there are no frames to export"));
+        }
+        let fps = opts.fps.unwrap_or(film.fps);
+        let width = opts.width.max(1);
+        let height = opts.height.max(1);
+        let out = apng::write(
+            width,
+            height,
+            frames.len() as u32,
+            fps,
+            opts.loops,
+            |index| {
+                let (scene, frame) = frames[index as usize];
+                self.render_export_frame(film, rasters, scene, frame, opts)
+            },
+        )?;
+        sink.write(&out)?;
+        sink.finish()?;
+        Ok(ExportReport {
+            format: Some(ExportFormat::Apng),
+            frames: frames.len() as u32,
+            bytes: out.len() as u64,
+            atlas_json: None,
+            notes: vec![format!("APNG plays at {:.2} frames a second", fps.as_f64())],
+        })
+    }
+
+    fn export_webp(
+        &mut self,
+        film: &Film,
+        rasters: &dyn RasterStore,
+        opts: &ExportOpts,
+        sink: &mut dyn ByteSink,
+    ) -> Result<ExportReport> {
+        let frames = frame_list(film, opts);
+        if frames.is_empty() {
+            return Err(PegbarError::invalid("there are no frames to export"));
+        }
+        let fps = opts.fps.unwrap_or(film.fps);
+        let width = opts.width.max(1);
+        let height = opts.height.max(1);
+        let out = webp::write(
+            width,
+            height,
+            frames.len() as u32,
+            fps,
+            opts.loops,
+            |index| {
+                let (scene, frame) = frames[index as usize];
+                self.render_export_frame(film, rasters, scene, frame, opts)
+            },
+        )?;
+        sink.write(&out)?;
+        sink.finish()?;
+        Ok(ExportReport {
+            format: Some(ExportFormat::Webp),
+            frames: frames.len() as u32,
+            bytes: out.len() as u64,
+            atlas_json: None,
+            notes: vec!["the WebP is lossless".to_string()],
+        })
+    }
+
+    /// Every frame of every plane and channel, as a PSD or OpenRaster layer.
+    fn export_layers(
+        &self,
+        film: &Film,
+        rasters: &dyn RasterStore,
+        opts: &ExportOpts,
+    ) -> Result<Vec<Layer>> {
+        let frames = frame_list(film, opts);
+        if frames.is_empty() {
+            return Err(PegbarError::invalid("there are no frames to export"));
+        }
+        let mut layers = Vec::new();
+        for (scene_id, frame) in frames {
+            let Some(scene) = film.scene(scene_id) else {
+                continue;
+            };
+            for plane in &scene.planes {
+                let Some(drawing) = plane.drawing_at(frame) else {
+                    continue;
+                };
+                for channel in [Channel::Paint, Channel::Ink, Channel::Pencil] {
+                    let Some(raster) = rasters.raster(drawing, channel) else {
+                        continue;
+                    };
+                    let size = raster.size();
+                    if size.w == 0 || size.h == 0 {
+                        continue;
+                    }
+                    let mut premultiplied = vec![0u8; size.area() as usize * 4];
+                    raster.read_rect(size.as_rect(), &mut premultiplied)?;
+                    if premultiplied.chunks_exact(4).all(|px| px[3] == 0) {
+                        continue;
+                    }
+                    if layers.len() >= layered::MAX_LAYERS {
+                        return Err(PegbarError::invalid(format!(
+                            "this film needs more than {} layers; export fewer frames or scenes",
+                            layered::MAX_LAYERS
+                        )));
+                    }
+                    layers.push(Layer {
+                        name: layered::layer_name(&plane.name, channel, frame),
+                        x: plane.offset.x.round() as i32,
+                        y: plane.offset.y.round() as i32,
+                        width: size.w,
+                        height: size.h,
+                        pixels: pixels::unpremultiply(&premultiplied),
+                        opacity: (plane.opacity.clamp(0.0, 1.0) * 255.0).round() as u8,
+                        visible: plane.visible,
+                        blend: plane.blend,
+                    });
+                }
+            }
+        }
+        Ok(layers)
+    }
+
+    fn export_psd(
+        &mut self,
+        film: &Film,
+        rasters: &dyn RasterStore,
+        opts: &ExportOpts,
+        sink: &mut dyn ByteSink,
+    ) -> Result<ExportReport> {
+        let layers = self.export_layers(film, rasters, opts)?;
+        let frames = frame_list(film, opts);
+        let (scene, frame) = frames[0];
+        let composite = self.render_export_frame(film, rasters, scene, frame, opts)?;
+        let straight = pixels::unpremultiply(&composite.rgba);
+        if composite.width != opts.width.max(1) || composite.height != opts.height.max(1) {
+            return Err(PegbarError::invalid(
+                "the PSD render is not the requested size",
+            ));
+        }
+        let out = psd::write(opts.width.max(1), opts.height.max(1), &layers, &straight)?;
+        sink.write(&out)?;
+        sink.finish()?;
+        Ok(ExportReport {
+            format: Some(ExportFormat::Psd),
+            frames: frames.len() as u32,
+            bytes: out.len() as u64,
+            atlas_json: None,
+            notes: vec![format!(
+                "each plane and channel is a layer, one per frame ({} layers)",
+                layers.len()
+            )],
+        })
+    }
+
+    fn export_ora(
+        &mut self,
+        film: &Film,
+        rasters: &dyn RasterStore,
+        opts: &ExportOpts,
+        sink: &mut dyn ByteSink,
+    ) -> Result<ExportReport> {
+        let layers = self.export_layers(film, rasters, opts)?;
+        let frames = frame_list(film, opts);
+        let (scene, frame) = frames[0];
+        let composite = self.render_export_frame(film, rasters, scene, frame, opts)?;
+        let straight = pixels::unpremultiply(&composite.rgba);
+        if composite.width != opts.width.max(1) || composite.height != opts.height.max(1) {
+            return Err(PegbarError::invalid(
+                "the OpenRaster render is not the requested size",
+            ));
+        }
+        let out = ora::write(opts.width.max(1), opts.height.max(1), &layers, &straight)?;
+        sink.write(&out)?;
+        sink.finish()?;
+        Ok(ExportReport {
+            format: Some(ExportFormat::Ora),
+            frames: frames.len() as u32,
+            bytes: out.len() as u64,
+            atlas_json: None,
+            notes: vec![format!(
+                "each plane and channel is a layer, one per frame ({} layers)",
+                layers.len()
+            )],
+        })
+    }
+
     fn export_wav(
         &mut self,
         film: &Film,
@@ -360,7 +537,7 @@ impl Files {
         out.extend_from_slice(&((samples.len() * 2) as u32).to_le_bytes());
         for sample in &samples {
             let clamped = sample.clamp(-1.0, 1.0);
-            out.extend_from_slice(&((clamped * f32::from(i16::MAX)) as i16).to_le_bytes());
+            out.extend_from_slice(&((clamped * f32::from(i16::MAX)).round() as i16).to_le_bytes());
         }
         sink.write(&out)?;
         sink.finish()?;
@@ -388,7 +565,7 @@ impl Files {
         };
         let codec = match opts.format {
             ExportFormat::Webm => VideoCodec::Vp9,
-            _ => opts.video.codec,
+            _ => VideoCodec::H264,
         };
         if !encoder.supports(codec, opts.width, opts.height) {
             self.video = Some(encoder);
@@ -435,6 +612,16 @@ impl Files {
         self.video = Some(encoder);
         let mut report = encoded?;
         report.format = Some(opts.format);
+        if opts.format == ExportFormat::Mp4 && opts.video.codec != VideoCodec::H264 {
+            report
+                .notes
+                .push("MP4 is H.264 in this build; the requested codec was not used".to_string());
+        }
+        if opts.format == ExportFormat::Webm && opts.video.codec != VideoCodec::Vp9 {
+            report
+                .notes
+                .push("WebM is VP9 in this build; the requested codec was not used".to_string());
+        }
         Ok(report)
     }
 }
@@ -491,6 +678,10 @@ impl Exporter for Files {
                 })
             }
             ExportFormat::Gif => self.export_gif(film, rasters, opts, sink),
+            ExportFormat::Apng => self.export_apng(film, rasters, opts, sink),
+            ExportFormat::Webp => self.export_webp(film, rasters, opts, sink),
+            ExportFormat::Psd => self.export_psd(film, rasters, opts, sink),
+            ExportFormat::Ora => self.export_ora(film, rasters, opts, sink),
             ExportFormat::PngSequence => self.export_png_sequence(film, rasters, opts, sink),
             ExportFormat::SpriteSheet => self.export_sprite_sheet(film, rasters, opts, sink),
             ExportFormat::Wav => self.export_wav(film, sound, opts, sink),
@@ -693,27 +884,21 @@ mod tests {
     fn formats_this_build_does_not_write_are_refused() {
         let (film, store) = world();
         let mut files = Files::new();
-        for format in [
-            ExportFormat::Apng,
-            ExportFormat::Webp,
-            ExportFormat::Psd,
-            ExportFormat::Ora,
-            ExportFormat::ContactSheet,
-        ] {
-            let opts = ExportOpts::new(format, 48, 48);
-            let error = export_to_buffer(&mut files, &film, &store, &mut silence(), &opts)
-                .expect_err("unsupported");
-            assert!(
-                matches!(error, PegbarError::Unsupported(_)),
-                "{format:?}: {error:?}"
-            );
-        }
+        let format = ExportFormat::ContactSheet;
+        let opts = ExportOpts::new(format, 48, 48);
+        let error = export_to_buffer(&mut files, &film, &store, &mut silence(), &opts)
+            .expect_err("unsupported");
+        assert!(
+            matches!(error, PegbarError::Unsupported(_)),
+            "{format:?}: {error:?}"
+        );
     }
 
     #[test]
     fn video_without_an_encoder_says_so() {
         let (film, store) = world();
         let mut files = Files::new();
+        files.set_video_encoder(None);
         let opts = ExportOpts::new(ExportFormat::Mp4, 48, 48);
         let error = export_to_buffer(&mut files, &film, &store, &mut silence(), &opts)
             .expect_err("no encoder");
@@ -756,8 +941,14 @@ mod tests {
 
     #[test]
     fn unpremultiply_recovers_straight_colour() {
-        assert_eq!(unpremultiply(&[100, 50, 25, 128]), vec![199, 100, 50, 128]);
-        assert_eq!(unpremultiply(&[0, 0, 0, 0]), vec![0, 0, 0, 0]);
-        assert_eq!(unpremultiply(&[10, 20, 30, 255]), vec![10, 20, 30, 255]);
+        assert_eq!(
+            pixels::unpremultiply(&[100, 50, 25, 128]),
+            vec![199, 100, 50, 128]
+        );
+        assert_eq!(pixels::unpremultiply(&[0, 0, 0, 0]), vec![0, 0, 0, 0]);
+        assert_eq!(
+            pixels::unpremultiply(&[10, 20, 30, 255]),
+            vec![10, 20, 30, 255]
+        );
     }
 }

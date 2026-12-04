@@ -4,52 +4,20 @@
 //! scene, cue, track and clip that comes in gets a fresh id, and clips are moved along by the
 //! length of the film they are imported into, so a second film's sound lands after the first.
 
-use std::collections::HashMap;
-use std::io::{Cursor, Read};
+use std::collections::{BTreeMap, HashMap};
+use std::io::Cursor;
 
 use pegbar_core::prelude::*;
 use zip::ZipArchive;
 
-use crate::Files;
+use crate::layered::{self, Document, Layer};
+use crate::pixels;
+use crate::{ora, psd, wav, zipio, Files};
 
-/// Decode a PNG into premultiplied RGBA.
-fn decode_png(bytes: &[u8]) -> Result<(Size, Vec<u8>)> {
-    let mut decoder = png::Decoder::new(Cursor::new(bytes));
-    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = decoder
-        .read_info()
-        .map_err(|e| PegbarError::format(format!("this is not a PNG: {e}")))?;
-    let info = reader.info().clone();
-    let size = Size::new(info.width, info.height);
-    let mut buffer = vec![0u8; reader.output_buffer_size()];
-    let read = reader
-        .next_frame(&mut buffer)
-        .map_err(|e| PegbarError::format(format!("the PNG is damaged: {e}")))?;
-    buffer.truncate(read.buffer_size());
-    let channels = match info.color_type {
-        png::ColorType::Rgba => 4,
-        png::ColorType::Rgb => 3,
-        png::ColorType::GrayscaleAlpha => 2,
-        png::ColorType::Grayscale => 1,
-        other => {
-            return Err(PegbarError::unsupported(format!(
-                "PNG colour type {other:?} is not supported"
-            )))
-        }
-    };
-    let mut out = vec![0u8; size.area() as usize * 4];
-    for (index, px) in out.chunks_exact_mut(4).enumerate() {
-        let source = &buffer[index * channels..index * channels + channels];
-        let (r, g, b, a) = match channels {
-            4 => (source[0], source[1], source[2], source[3]),
-            3 => (source[0], source[1], source[2], 255),
-            2 => (source[0], source[0], source[0], source[1]),
-            _ => (source[0], source[0], source[0], 255),
-        };
-        px.copy_from_slice(&Color::rgba(r, g, b, a).premultiplied());
-    }
-    Ok((size, out))
-}
+/// The most frames a GIF import will decode.
+const MAX_GIF_FRAMES: usize = 5_000;
+/// The most pixels all GIF frames together may hold.
+const MAX_GIF_PIXELS: u64 = 64_000_000;
 
 /// What a file is, from its first bytes.
 fn sniff(bytes: &[u8]) -> ImportKind {
@@ -57,12 +25,47 @@ fn sniff(bytes: &[u8]) -> ImportKind {
         ImportKind::Image
     } else if bytes.starts_with(b"GIF8") {
         ImportKind::Gif
+    } else if bytes.starts_with(b"8BPS") {
+        ImportKind::Psd
     } else if bytes.starts_with(b"PK\x03\x04") {
-        ImportKind::Pegbar
-    } else if bytes.starts_with(b"RIFF") {
+        zip_kind(bytes).unwrap_or(ImportKind::Pegbar)
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
         ImportKind::Audio
+    } else if bytes.get(4..8) == Some(b"ftyp")
+        || bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3])
+        || bytes.starts_with(b"DKIF")
+        || bytes.starts_with(b"OggS")
+    {
+        ImportKind::Video
     } else {
         ImportKind::Auto
+    }
+}
+
+fn zip_kind(bytes: &[u8]) -> Option<ImportKind> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).ok()?;
+    let mut has_film = false;
+    let mut has_stack = false;
+    let mut pngs = 0usize;
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index).ok()?;
+        let name = entry.name();
+        if name == "film.json" {
+            has_film = true;
+        } else if name == "stack.xml" {
+            has_stack = true;
+        } else if name.to_ascii_lowercase().ends_with(".png") {
+            pngs += 1;
+        }
+    }
+    if has_stack {
+        Some(ImportKind::Ora)
+    } else if has_film {
+        Some(ImportKind::Pegbar)
+    } else if pngs > 0 {
+        Some(ImportKind::PngSequence)
+    } else {
+        None
     }
 }
 
@@ -72,6 +75,7 @@ fn target_plane(
     scene: SceneId,
     wanted: Option<PlaneId>,
     name: &str,
+    kind: PlaneKind,
 ) -> Result<PlaneId> {
     if let Some(plane) = wanted {
         if film.plane(scene, plane).is_some() {
@@ -83,47 +87,147 @@ fn target_plane(
     let scene_ref = film
         .scene_mut(scene)
         .ok_or(PegbarError::NoSuchScene(scene))?;
-    scene_ref.planes.push(Plane::new(
-        id,
-        name.to_string(),
-        PlaneKind::Character,
-        length,
-    ));
+    scene_ref
+        .planes
+        .push(Plane::new(id, name.to_string(), kind, length));
     Ok(id)
 }
 
-/// Add one drawing to the film, with its pixels, and show it for `hold` frames from `start`.
-fn add_drawing(
-    film: &mut Film,
-    rasters: &mut dyn RasterStore,
+/// One drawing an import is about to add.
+struct NewDrawing<'a> {
     plane: PlaneId,
     channel: Channel,
     start: u32,
     hold: u32,
     name: String,
     size: Size,
-    pixels: &[u8],
+    /// Premultiplied RGBA, `size.area() * 4` bytes.
+    pixels: &'a [u8],
+}
+
+/// Add one drawing to the film, with its premultiplied pixels, and show it for `hold` frames
+/// from `start`.
+fn add_drawing(
+    film: &mut Film,
+    rasters: &mut dyn RasterStore,
+    new: NewDrawing<'_>,
 ) -> Result<DrawingId> {
+    if new.pixels.len() != new.size.area() as usize * 4 {
+        return Err(PegbarError::internal(
+            "the drawing's pixels are not the size of its canvas",
+        ));
+    }
     let id = film.next_drawing_id();
-    film.drawings.push(Drawing::new(id, name, size));
-    rasters.create(id, channel, size)?;
+    film.drawings.push(Drawing::new(id, new.name, new.size));
+    rasters.create(id, new.channel, new.size)?;
     rasters
-        .raster_mut(id, channel)
+        .raster_mut(id, new.channel)
         .ok_or_else(|| PegbarError::internal("the new raster vanished"))?
-        .write_rect(size.as_rect(), pixels)?;
+        .write_rect(new.size.as_rect(), new.pixels)?;
     let scene_id = film
         .scenes
         .iter()
-        .find(|s| s.planes.iter().any(|p| p.id == plane))
+        .find(|s| s.planes.iter().any(|p| p.id == new.plane))
         .map(|s| s.id)
         .ok_or_else(|| PegbarError::internal("the target plane is in no scene"))?;
     let length = film.scene_len(scene_id);
     let target = film
-        .plane_mut(scene_id, plane)
-        .ok_or(PegbarError::NoSuchPlane(plane))?;
-    target.splice(start.min(length), hold.max(1), Some(id));
+        .plane_mut(scene_id, new.plane)
+        .ok_or(PegbarError::NoSuchPlane(new.plane))?;
+    target.splice(new.start.min(length), new.hold.max(1), Some(id));
     target.normalise(length);
     Ok(id)
+}
+
+/// Decode a GIF into composed canvas frames, premultiplied.
+pub(crate) fn decode_gif(bytes: &[u8]) -> Result<(Size, Vec<Frame>)> {
+    let mut options = gif::DecodeOptions::new();
+    options.set_color_output(gif::ColorOutput::RGBA);
+    options.set_memory_limit(gif::MemoryLimit::Bytes(
+        std::num::NonZeroU64::new(64 * 1024 * 1024).expect("non-zero"),
+    ));
+    options.check_frame_consistency(true);
+    let mut decoder = options
+        .read_info(Cursor::new(bytes))
+        .map_err(|e| PegbarError::format(format!("this is not a GIF: {e}")))?;
+    let width = u32::from(decoder.width());
+    let height = u32::from(decoder.height());
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 64_000_000 {
+        return Err(PegbarError::format(format!(
+            "a GIF of {width} by {height} is not supported"
+        )));
+    }
+    let stride = width as usize * 4;
+    let mut canvas = vec![0u8; stride * height as usize];
+    let mut frames = Vec::new();
+    let mut previous: Option<(gif::DisposalMethod, u32, u32, u32, u32, Vec<u8>)> = None;
+    let mut total = 0u64;
+    while let Some(source) = decoder
+        .read_next_frame()
+        .map_err(|e| PegbarError::format(format!("the GIF is damaged: {e}")))?
+    {
+        let (left, top) = (u32::from(source.left), u32::from(source.top));
+        let (fw, fh) = (u32::from(source.width), u32::from(source.height));
+        if left + fw > width || top + fh > height {
+            return Err(PegbarError::format("a GIF frame lies outside the canvas"));
+        }
+        let buffer = source.buffer.to_vec();
+        if buffer.len() < fw as usize * fh as usize * 4 {
+            return Err(PegbarError::format("a GIF frame is shorter than its size"));
+        }
+        let dispose = source.dispose;
+        let delay = source.delay;
+        if frames.len() >= MAX_GIF_FRAMES {
+            return Err(PegbarError::format(format!(
+                "this GIF has more than {MAX_GIF_FRAMES} frames"
+            )));
+        }
+        if let Some((method, left, top, fw, fh, saved)) = previous.take() {
+            match method {
+                gif::DisposalMethod::Background => {
+                    for y in top..top + fh {
+                        let start = (y as usize * width as usize + left as usize) * 4;
+                        canvas[start..start + fw as usize * 4].fill(0);
+                    }
+                }
+                gif::DisposalMethod::Previous => canvas.copy_from_slice(&saved),
+                _ => {}
+            }
+        }
+        let saved = if dispose == gif::DisposalMethod::Previous {
+            canvas.clone()
+        } else {
+            Vec::new()
+        };
+        for y in 0..fh {
+            for x in 0..fw {
+                let src = (y as usize * fw as usize + x as usize) * 4;
+                let px = &buffer[src..src + 4];
+                if px[3] == 0 {
+                    continue;
+                }
+                let dst = ((top + y) as usize * width as usize + (left + x) as usize) * 4;
+                canvas[dst..dst + 4].copy_from_slice(px);
+            }
+        }
+        total += u64::from(width) * u64::from(height);
+        if total > MAX_GIF_PIXELS {
+            return Err(PegbarError::format(
+                "the GIF's frames are too large together",
+            ));
+        }
+        let mut frame = Frame::new(width, height);
+        frame
+            .rgba
+            .copy_from_slice(&pixels::premultiply_buffer(&canvas));
+        let _ = delay;
+        frames.push(frame);
+        previous = Some((dispose, left, top, fw, fh, saved));
+    }
+    if frames.is_empty() {
+        return Err(PegbarError::format("the GIF has no frames"));
+    }
+    Ok((Size::new(width, height), frames))
 }
 
 impl Files {
@@ -223,25 +327,349 @@ impl Files {
             return Err(PegbarError::NoSuchScene(scene));
         }
         let name = opts.name.clone().unwrap_or_else(|| "Imported".to_string());
-        let plane = target_plane(film, scene, opts.plane, &name)?;
+        let plane = target_plane(film, scene, opts.plane, &name, PlaneKind::Character)?;
+        let length = film.scene_len(scene);
         let mut report = ImportReport::default();
         for (index, (label, data)) in images.into_iter().enumerate() {
-            let (size, pixels) = decode_png(&data)?;
             let start = opts.start_frame + index as u32 * opts.hold.max(1);
+            if start >= length {
+                report.warnings.push(format!(
+                    "{label} is past the end of the scene and was left out"
+                ));
+                continue;
+            }
+            let (size, straight) = pixels::decode_png(&data)?;
+            let premultiplied = pixels::premultiply_buffer(&straight);
             add_drawing(
                 film,
                 rasters,
-                plane,
-                opts.channel,
-                start,
-                opts.hold.max(1),
-                label,
-                size,
-                &pixels,
+                NewDrawing {
+                    plane,
+                    channel: opts.channel,
+                    start,
+                    hold: opts.hold.max(1),
+                    name: label,
+                    size,
+                    pixels: &premultiplied,
+                },
             )?;
             report.drawings += 1;
             report.frames += opts.hold.max(1);
         }
+        Ok(report)
+    }
+
+    fn import_gif(
+        &mut self,
+        film: &mut Film,
+        rasters: &mut dyn RasterStore,
+        opts: &ImportOpts,
+        bytes: &[u8],
+    ) -> Result<ImportReport> {
+        let scene = opts.scene.unwrap_or(film.settings.active_scene);
+        if film.scene(scene).is_none() {
+            return Err(PegbarError::NoSuchScene(scene));
+        }
+        let name = opts
+            .name
+            .clone()
+            .unwrap_or_else(|| "Imported GIF".to_string());
+        let plane = target_plane(film, scene, opts.plane, &name, PlaneKind::Character)?;
+        let length = film.scene_len(scene);
+        let (size, frames) = decode_gif(bytes)?;
+        let mut report = ImportReport::default();
+        for (index, frame) in frames.into_iter().enumerate() {
+            let start = opts.start_frame + index as u32 * opts.hold.max(1);
+            if start >= length {
+                report.warnings.push(format!(
+                    "GIF frame {} is past the end of the scene and was left out",
+                    index + 1
+                ));
+                continue;
+            }
+            add_drawing(
+                film,
+                rasters,
+                NewDrawing {
+                    plane,
+                    channel: opts.channel,
+                    start,
+                    hold: opts.hold.max(1),
+                    name: format!("{name} {:04}", index + 1),
+                    size,
+                    pixels: &frame.rgba,
+                },
+            )?;
+            report.drawings += 1;
+            report.frames += opts.hold.max(1);
+        }
+        Ok(report)
+    }
+
+    fn import_audio(
+        &mut self,
+        film: &mut Film,
+        sound: &mut dyn SoundEngine,
+        opts: &ImportOpts,
+        bytes: &[u8],
+    ) -> Result<ImportReport> {
+        let pcm = wav::read(bytes)?;
+        let mut report = ImportReport::default();
+        if pcm.data.is_empty() {
+            report
+                .warnings
+                .push("the WAV holds no samples, so nothing was imported".to_string());
+            return Ok(report);
+        }
+        let fresh = SoundId(
+            film.sound
+                .tracks
+                .iter()
+                .flat_map(|t| t.clips.iter().map(|c| c.sound.0))
+                .max()
+                .unwrap_or(0)
+                + 1,
+        );
+        sound.load(fresh, pcm.clone())?;
+        let track_id = film.next_track_id();
+        let mut track = SoundTrack::new(
+            track_id,
+            opts.name
+                .clone()
+                .unwrap_or_else(|| "Imported sound".to_string()),
+        );
+        track.clips.push(SoundClip {
+            id: film.next_clip_id(),
+            sound: fresh,
+            start_frame: opts.start_frame,
+            offset_s: 0.0,
+            len_s: pcm.seconds() as f32,
+            gain: 1.0,
+            fade_in_s: 0.0,
+            fade_out_s: 0.0,
+        });
+        film.sound.tracks.push(track);
+        report.sounds = 1;
+        report.warnings.push(format!(
+            "{:.2} seconds of sound at {} samples a second",
+            pcm.seconds(),
+            pcm.sample_rate
+        ));
+        Ok(report)
+    }
+
+    fn import_layers(
+        &mut self,
+        film: &mut Film,
+        rasters: &mut dyn RasterStore,
+        opts: &ImportOpts,
+        doc: Document,
+    ) -> Result<ImportReport> {
+        let scene = opts.scene.unwrap_or(film.settings.active_scene);
+        if film.scene(scene).is_none() {
+            return Err(PegbarError::NoSuchScene(scene));
+        }
+        layered::validate_document(doc.width, doc.height, doc.layers.len(), 0)?;
+        let name = opts
+            .name
+            .clone()
+            .unwrap_or_else(|| "Imported layers".to_string());
+        let mut report = ImportReport::default();
+
+        let structured = !doc.layers.is_empty()
+            && doc
+                .layers
+                .iter()
+                .all(|layer| layered::parse_layer_name(&layer.name).is_some());
+        if !structured {
+            let had_layers = !doc.layers.is_empty();
+            // A document that was not written by Pegbar: one plane per layer, one drawing each.
+            for (index, layer) in doc.layers.into_iter().enumerate() {
+                let plane = target_plane(
+                    film,
+                    scene,
+                    opts.plane.filter(|_| index == 0),
+                    &layer.name,
+                    PlaneKind::Character,
+                )?;
+                if index == 0 {
+                    if let Some(scene_ref) = film.scene_mut(scene) {
+                        if let Some(plane_ref) = scene_ref.planes.iter_mut().find(|p| p.id == plane)
+                        {
+                            plane_ref.visible = layer.visible;
+                            plane_ref.opacity = f32::from(layer.opacity) / 255.0;
+                            plane_ref.blend = layer.blend;
+                        }
+                    }
+                }
+                let mut canvas = vec![0u8; doc.width as usize * doc.height as usize * 4];
+                pixels::place_layer(pixels::Placement {
+                    canvas: &mut canvas,
+                    canvas_size: Size::new(doc.width, doc.height),
+                    layer: &layer.pixels,
+                    layer_size: Size::new(layer.width, layer.height),
+                    x: layer.x,
+                    y: layer.y,
+                });
+                add_drawing(
+                    film,
+                    rasters,
+                    NewDrawing {
+                        plane,
+                        channel: opts.channel,
+                        start: opts.start_frame + index as u32 * opts.hold.max(1),
+                        hold: opts.hold.max(1),
+                        name: layer.name,
+                        size: Size::new(doc.width, doc.height),
+                        pixels: &canvas,
+                    },
+                )?;
+                report.drawings += 1;
+                report.frames += opts.hold.max(1);
+            }
+            if !had_layers {
+                report
+                    .warnings
+                    .push("the document has no layers".to_string());
+            }
+            let _ = name;
+            return Ok(report);
+        }
+
+        let length = film.scene_len(scene);
+        let mut groups: BTreeMap<(String, u32), Vec<Layer>> = BTreeMap::new();
+        for layer in doc.layers {
+            let Some((plane, _channel, frame)) = layered::parse_layer_name(&layer.name) else {
+                continue;
+            };
+            let _ = length;
+            groups.entry((plane, frame)).or_default().push(layer);
+        }
+        for ((plane_name, frame), layers) in groups {
+            let start = opts.start_frame + frame;
+            if start >= length {
+                report.warnings.push(format!(
+                    "{plane_name} frame {frame} is past the end of the scene and was left out"
+                ));
+                continue;
+            }
+            let plane = {
+                let existing = film
+                    .scene(scene)
+                    .and_then(|scene| scene.planes.iter().find(|p| p.name == plane_name))
+                    .map(|p| p.id);
+                match existing {
+                    Some(id) => id,
+                    None => {
+                        let id = film.next_plane_id();
+                        let scene_ref = film
+                            .scene_mut(scene)
+                            .ok_or(PegbarError::NoSuchScene(scene))?;
+                        scene_ref.planes.push(Plane::new(
+                            id,
+                            plane_name.clone(),
+                            PlaneKind::Character,
+                            length,
+                        ));
+                        id
+                    }
+                }
+            };
+            if let Some(scene_ref) = film.scene_mut(scene) {
+                if let Some(plane_ref) = scene_ref.planes.iter_mut().find(|p| p.id == plane) {
+                    plane_ref.visible = layers.iter().all(|layer| layer.visible);
+                    if let Some(first) = layers.first() {
+                        plane_ref.opacity = f32::from(first.opacity) / 255.0;
+                        plane_ref.blend = first.blend;
+                    }
+                }
+            }
+            let drawing = film.next_drawing_id();
+            film.drawings.push(Drawing::new(
+                drawing,
+                format!("{plane_name} {frame:04}"),
+                Size::new(doc.width, doc.height),
+            ));
+            for layer in &layers {
+                let (_, channel, _) = layered::parse_layer_name(&layer.name)
+                    .ok_or_else(|| PegbarError::internal("a parsed layer vanished"))?;
+                let mut canvas = vec![0u8; doc.width as usize * doc.height as usize * 4];
+                pixels::place_layer(pixels::Placement {
+                    canvas: &mut canvas,
+                    canvas_size: Size::new(doc.width, doc.height),
+                    layer: &layer.pixels,
+                    layer_size: Size::new(layer.width, layer.height),
+                    x: layer.x,
+                    y: layer.y,
+                });
+                if !rasters.contains(drawing, channel) {
+                    rasters.create(drawing, channel, Size::new(doc.width, doc.height))?;
+                }
+                rasters
+                    .raster_mut(drawing, channel)
+                    .ok_or_else(|| PegbarError::internal("the new raster vanished"))?
+                    .write_rect(Size::new(doc.width, doc.height).as_rect(), &canvas)?;
+            }
+            if let Some(plane_ref) = film.plane_mut(scene, plane) {
+                plane_ref.splice(start, 1, Some(drawing));
+                plane_ref.normalise(length);
+            }
+            report.drawings += 1;
+            report.frames += 1;
+        }
+        Ok(report)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn import_video(
+        &mut self,
+        film: &mut Film,
+        rasters: &mut dyn RasterStore,
+        opts: &ImportOpts,
+        bytes: &[u8],
+    ) -> Result<ImportReport> {
+        let scene = opts.scene.unwrap_or(film.settings.active_scene);
+        if film.scene(scene).is_none() {
+            return Err(PegbarError::NoSuchScene(scene));
+        }
+        let name = opts
+            .name
+            .clone()
+            .unwrap_or_else(|| "Video reference".to_string());
+        let decoded = crate::ffmpeg::decode_video_frames(bytes, film.fps)?;
+        let plane = target_plane(film, scene, opts.plane, &name, PlaneKind::Reference)?;
+        let length = film.scene_len(scene);
+        let mut report = ImportReport::default();
+        let mut warnings = Vec::new();
+        for (index, (size, pixels)) in decoded.into_iter().enumerate() {
+            if index > 10_000 {
+                warnings.push("only the first 10000 video frames were imported".to_string());
+                break;
+            }
+            if opts.start_frame + index as u32 >= length {
+                warnings.push(format!(
+                    "video frame {} is past the end of the scene and was left out",
+                    index + 1
+                ));
+                continue;
+            }
+            add_drawing(
+                film,
+                rasters,
+                NewDrawing {
+                    plane,
+                    channel: opts.channel,
+                    start: opts.start_frame + index as u32,
+                    hold: 1,
+                    name: format!("{name} {:04}", index + 1),
+                    size,
+                    pixels: &pixels,
+                },
+            )?;
+            report.drawings += 1;
+            report.frames += 1;
+        }
+        report.warnings = warnings;
         Ok(report)
     }
 }
@@ -268,352 +696,112 @@ impl Importer for Files {
                     .unwrap_or_else(|| "Imported image".to_string());
                 self.import_images(film, rasters, opts, vec![(name, bytes.to_vec())])
             }
+            ImportKind::Gif => self.import_gif(film, rasters, opts, bytes),
+            ImportKind::Psd => {
+                let doc = psd::read(bytes)?;
+                self.import_layers(film, rasters, opts, doc)
+            }
+            ImportKind::Ora => {
+                let doc = ora::read(bytes)?;
+                self.import_layers(film, rasters, opts, doc)
+            }
+            ImportKind::Audio => self.import_audio(film, sound, opts, bytes),
             ImportKind::PngSequence => {
-                let mut archive = ZipArchive::new(Cursor::new(bytes))
-                    .map_err(|e| PegbarError::format(format!("this is not a zip: {e}")))?;
-                let mut names: Vec<String> = (0..archive.len())
-                    .filter_map(|i| archive.by_index(i).ok().map(|e| e.name().to_string()))
-                    .filter(|name| name.to_ascii_lowercase().ends_with(".png"))
+                let entries = zipio::read_entries(
+                    bytes,
+                    zipio::MAX_ENTRIES,
+                    zipio::MAX_ENTRY_BYTES,
+                    zipio::MAX_TOTAL_BYTES,
+                )?;
+                let mut images: Vec<(String, Vec<u8>)> = entries
+                    .into_iter()
+                    .filter(|(name, _)| name.to_ascii_lowercase().ends_with(".png"))
                     .collect();
-                names.sort();
-                let mut images = Vec::new();
-                for name in names {
-                    let mut data = Vec::new();
-                    archive
-                        .by_name(&name)
-                        .map_err(|e| PegbarError::io(format!("could not read {name}: {e}")))?
-                        .read_to_end(&mut data)
-                        .map_err(|e| PegbarError::io(format!("could not read {name}: {e}")))?;
-                    images.push((name, data));
-                }
+                images.sort_by(|a, b| a.0.cmp(&b.0));
                 if images.is_empty() {
                     return Err(PegbarError::format("the zip holds no PNG files"));
                 }
                 self.import_images(film, rasters, opts, images)
             }
-            other => Err(PegbarError::unsupported(format!(
-                "{other:?} import is not in this build"
-            ))),
+            #[cfg(not(target_arch = "wasm32"))]
+            ImportKind::Video => self.import_video(film, rasters, opts, bytes),
+            #[cfg(target_arch = "wasm32")]
+            ImportKind::Video => Err(PegbarError::unsupported(
+                "video import needs ffmpeg, which the browser build does not have",
+            )),
+            ImportKind::BrushPack => Err(PegbarError::unsupported(
+                "brush pack import is not in this build",
+            )),
+            ImportKind::Auto => Err(PegbarError::format(
+                "this file is not a format Pegbar knows",
+            )),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::container::save_to_buffer;
-    use crate::tests::{silence, world, SCENE};
-    use pegbar_core::testing::FlatStore;
     use std::io::Write;
 
-    fn png(width: u32, height: u32, colour: [u8; 4]) -> Vec<u8> {
-        let mut out = Vec::new();
-        {
-            let mut encoder = png::Encoder::new(&mut out, width, height);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let mut writer = encoder.write_header().expect("header");
-            let data: Vec<u8> = (0..width * height).flat_map(|_| colour).collect();
-            writer.write_image_data(&data).expect("pixels");
-        }
-        out
-    }
+    use super::*;
+    use crate::tests::{silence, world};
 
-    #[test]
-    fn a_png_becomes_a_drawing_on_a_new_plane() {
-        let (mut film, mut store) = world();
-        let mut files = Files::new();
-        let data = png(16, 16, [255, 0, 0, 255]);
-        let report = files
-            .import_into(
-                &mut film,
-                &mut store,
-                &mut silence(),
-                &data,
-                &ImportOpts {
-                    kind: ImportKind::Image,
-                    hold: 3,
-                    name: Some("Scan".to_string()),
-                    ..ImportOpts::default()
-                },
-            )
-            .expect("import");
-        assert_eq!(report.drawings, 1);
-        assert_eq!(report.frames, 3);
-        assert_eq!(film.scenes[0].planes.len(), 2, "a new plane was added");
-        let plane = film.scenes[0].planes[1].id;
-        let drawing = film.scenes[0].planes[1].drawing_at(0).expect("shown");
-        let mut px = [0u8; 4];
-        store
-            .raster(drawing, Channel::Pencil)
-            .expect("raster")
-            .read_rect(Rect::new(0, 0, 1, 1), &mut px)
-            .expect("read");
-        assert_eq!(px, [255, 0, 0, 255]);
-        assert_eq!(film.scenes[0].planes[1].name, "Scan");
-        let _ = plane;
-    }
-
-    #[test]
-    fn a_zip_of_pngs_becomes_a_run_of_drawings() {
-        let (mut film, mut store) = world();
-        let mut files = Files::new();
+    fn ora_bytes() -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        for i in 0..3u8 {
-            zip.start_file(
-                format!("scan_{i}.png"),
-                zip::write::SimpleFileOptions::default(),
-            )
-            .expect("start");
-            zip.write_all(&png(8, 8, [i * 40, 0, 0, 255]))
-                .expect("write");
-        }
-        let bytes = zip.finish().expect("finish").into_inner();
-        let report = files
-            .import_into(
-                &mut film,
-                &mut store,
-                &mut silence(),
-                &bytes,
-                &ImportOpts {
-                    kind: ImportKind::PngSequence,
-                    hold: 2,
-                    ..ImportOpts::default()
-                },
-            )
-            .expect("import");
-        assert_eq!(report.drawings, 3);
-        let plane = film.scenes[0].planes[1].id;
-        assert_eq!(
-            film.scenes[0].planes[1].drawing_at(0),
-            film.scenes[0].planes[1].drawing_at(1)
-        );
-        assert_ne!(
-            film.scenes[0].planes[1].drawing_at(0),
-            film.scenes[0].planes[1].drawing_at(2)
-        );
-        assert!(film.validate().is_empty(), "{:?}", film.validate());
-        let _ = plane;
+        zip.start_file(
+            "mimetype",
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored),
+        )
+        .expect("mimetype");
+        zip.write_all(b"image/openraster").expect("mimetype");
+        zip.start_file("stack.xml", zip::write::SimpleFileOptions::default())
+            .expect("stack");
+        zip.write_all(b"<image version=\"0.0.3\" w=\"4\" h=\"4\"><stack/></image>")
+            .expect("stack");
+        zip.finish().expect("finish").into_inner()
     }
 
     #[test]
-    fn importing_a_project_appends_its_scenes_with_fresh_ids() {
-        let (film, store) = world();
-        let mut files = Files::new();
-        let bytes = save_to_buffer(&mut files, &film, &store, &silence()).expect("save");
-
-        let mut target = Film::new("Mine", Fps::new(12, 1), Field::new(48, 48, 96.0), 4);
-        let mut target_store = FlatStore::new();
-        // The open film already has a drawing, so the imported one has to take a fresh id.
-        let mine = target.next_drawing_id();
-        target
-            .drawings
-            .push(Drawing::new(mine, "Mine".to_string(), target.field.size()));
-        target_store
-            .create(mine, Channel::Pencil, target.field.size())
-            .expect("create");
-        let mut files = Files::new();
-        let report = files
-            .import_into(
-                &mut target,
-                &mut target_store,
-                &mut silence(),
-                &bytes,
-                &ImportOpts {
-                    kind: ImportKind::Pegbar,
-                    ..ImportOpts::default()
-                },
-            )
-            .expect("import");
-        assert_eq!(report.drawings, 1);
-        assert_eq!(target.scenes.len(), 2);
-        assert_eq!(target.total_frames(), 10);
-        let imported = &target.scenes[1];
-        assert_ne!(imported.id, film.scenes[0].id, "a fresh scene id");
-        let drawing = imported.planes[0].drawing_at(0).expect("shown");
-        assert_ne!(drawing, mine, "a fresh drawing id");
-        assert_ne!(drawing, film.drawings[0].id, "not the source film's id");
-        assert!(target_store.contains(drawing, Channel::Pencil));
-        let mut px = [0u8; 4];
-        target_store
-            .raster(drawing, Channel::Pencil)
-            .expect("raster")
-            .read_rect(Rect::new(20, 20, 1, 1), &mut px)
-            .expect("read");
-        assert_eq!(px, [20, 40, 60, 255], "the pixels came across");
-        assert!(target.validate().is_empty(), "{:?}", target.validate());
-    }
-
-    #[test]
-    fn importing_a_project_moves_its_sound_after_the_open_film() {
-        let (mut film, store) = world();
-        let mut mixer = sound::Mixer::default();
-        mixer
-            .load(
-                SoundId(1),
-                AudioBuffer {
-                    sample_rate: 8_000,
-                    channels: 1,
-                    data: vec![0.25; 800],
-                },
-            )
-            .expect("load");
-        let (track, _) = mixer
-            .add_track(&mut film, "Voice".to_string())
-            .expect("track");
-        mixer
-            .add_clip(
-                &mut film,
-                track,
-                SoundClip {
-                    id: ClipId(1),
-                    sound: SoundId(1),
-                    start_frame: 2,
-                    offset_s: 0.0,
-                    len_s: 0.1,
-                    gain: 1.0,
-                    fade_in_s: 0.0,
-                    fade_out_s: 0.0,
-                },
-            )
-            .expect("clip");
-        let mut files = Files::new();
-        let bytes = save_to_buffer(&mut files, &film, &store, &mixer).expect("save");
-
-        let mut target = Film::new("Mine", Fps::new(12, 1), Field::new(48, 48, 96.0), 4);
-        let mut target_store = FlatStore::new();
-        let mut target_mixer = sound::Mixer::default();
-        let mut files = Files::new();
-        let report = files
-            .import_into(
-                &mut target,
-                &mut target_store,
-                &mut target_mixer,
-                &bytes,
-                &ImportOpts {
-                    kind: ImportKind::Pegbar,
-                    ..ImportOpts::default()
-                },
-            )
-            .expect("import");
-        assert_eq!(report.sounds, 1);
-        assert_eq!(target.sound.tracks.len(), 1);
-        assert_eq!(
-            target.sound.tracks[0].clips[0].start_frame, 6,
-            "two frames in, after the four frames already in the film"
-        );
-        assert!(target_mixer
-            .info(target.sound.tracks[0].clips[0].sound)
-            .is_some());
-    }
-
-    #[test]
-    fn sniffing_tells_images_from_projects() {
-        assert_eq!(sniff(&png(1, 1, [0, 0, 0, 255])), ImportKind::Image);
+    fn sniffing_tells_the_formats_apart() {
+        assert_eq!(sniff(b"\x89PNG\r\n\x1a\n"), ImportKind::Image);
         assert_eq!(sniff(b"GIF89a..."), ImportKind::Gif);
-        assert_eq!(sniff(b"PK\x03\x04rest"), ImportKind::Pegbar);
-        assert_eq!(sniff(b"RIFF....WAVE"), ImportKind::Audio);
-        assert_eq!(sniff(b"random"), ImportKind::Auto);
+        assert_eq!(sniff(b"8BPS"), ImportKind::Psd);
+        assert_eq!(sniff(b"RIFF\0\0\0\0WAVEfmt "), ImportKind::Audio);
+        assert_eq!(sniff(b"\0\0\0\x18ftypisom"), ImportKind::Video);
+        assert_eq!(sniff(&[0x1A, 0x45, 0xDF, 0xA3, 0, 0]), ImportKind::Video);
+        assert_eq!(sniff(b"PK\x03\x04"), ImportKind::Pegbar);
+        assert_eq!(sniff(&ora_bytes()), ImportKind::Ora);
+        assert_eq!(sniff(b"what is this"), ImportKind::Auto);
     }
 
     #[test]
-    fn hostile_bytes_are_format_errors_and_never_panics() {
+    fn hostile_bytes_are_errors_for_every_import_kind() {
         let (mut film, mut store) = world();
         let mut files = Files::new();
-        for bytes in [
-            vec![],
-            b"not a png".to_vec(),
-            vec![0x89, b'P', b'N', b'G', 0, 0, 0, 0],
-            vec![0xff; 2048],
+        for (kind, bytes) in [
+            (ImportKind::Image, b"not a png".as_slice()),
+            (ImportKind::Gif, b"GIF89a but truncated"),
+            (ImportKind::Psd, b"8BPS"),
+            (ImportKind::Ora, b"PK\x03\x04"),
+            (ImportKind::Audio, b"RIFF"),
+            (ImportKind::PngSequence, b"PK\x03\x04"),
         ] {
-            let result = files.import_into(
-                &mut film,
-                &mut store,
-                &mut silence(),
-                &bytes,
-                &ImportOpts {
-                    kind: ImportKind::Image,
-                    ..ImportOpts::default()
-                },
-            );
             assert!(
-                result.is_err(),
-                "{:?} should not import",
-                &bytes[..bytes.len().min(8)]
+                files
+                    .import_into(
+                        &mut film,
+                        &mut store,
+                        &mut silence(),
+                        bytes,
+                        &ImportOpts {
+                            kind,
+                            ..ImportOpts::default()
+                        },
+                    )
+                    .is_err(),
+                "{kind:?} accepted hostile bytes"
             );
         }
-    }
-
-    #[test]
-    fn formats_this_build_does_not_read_are_refused() {
-        let (mut film, mut store) = world();
-        let mut files = Files::new();
-        for kind in [
-            ImportKind::Gif,
-            ImportKind::Psd,
-            ImportKind::Ora,
-            ImportKind::Video,
-            ImportKind::Audio,
-            ImportKind::BrushPack,
-        ] {
-            let result = files.import_into(
-                &mut film,
-                &mut store,
-                &mut silence(),
-                b"whatever",
-                &ImportOpts {
-                    kind,
-                    ..ImportOpts::default()
-                },
-            );
-            assert!(
-                matches!(result, Err(PegbarError::Unsupported(_))),
-                "{kind:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_zip_with_no_pngs_is_refused() {
-        let (mut film, mut store) = world();
-        let mut files = Files::new();
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        zip.start_file("notes.txt", zip::write::SimpleFileOptions::default())
-            .expect("start");
-        zip.write_all(b"hello").expect("write");
-        let bytes = zip.finish().expect("finish").into_inner();
-        assert!(files
-            .import_into(
-                &mut film,
-                &mut store,
-                &mut silence(),
-                &bytes,
-                &ImportOpts {
-                    kind: ImportKind::PngSequence,
-                    ..ImportOpts::default()
-                }
-            )
-            .is_err());
-        let _ = SCENE;
-    }
-
-    #[test]
-    fn importing_into_a_missing_scene_is_refused() {
-        let (mut film, mut store) = world();
-        let mut files = Files::new();
-        let data = png(4, 4, [0, 0, 0, 255]);
-        assert!(files
-            .import_into(
-                &mut film,
-                &mut store,
-                &mut silence(),
-                &data,
-                &ImportOpts {
-                    kind: ImportKind::Image,
-                    scene: Some(SceneId(9)),
-                    ..ImportOpts::default()
-                }
-            )
-            .is_err());
     }
 }

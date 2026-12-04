@@ -12,6 +12,19 @@ use crate::{Buffer, Files};
 /// The container layout version.
 pub const CONTAINER_VERSION: u32 = 1;
 
+/// The largest `film.json` this build reads.
+const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
+/// The most drawings a project may hold.
+const MAX_DRAWINGS: usize = 100_000;
+/// The largest drawing canvas, in pixels.
+const MAX_DRAWING_PIXELS: u64 = 64_000_000;
+/// The most pixels all drawings may hold together.
+const MAX_TOTAL_PIXELS: u64 = 256_000_000;
+/// The largest sound buffer this build reads, in bytes.
+const MAX_SOUND_BYTES: u64 = 512 * 1024 * 1024;
+/// The most sound bytes all sounds may hold together.
+const MAX_TOTAL_SOUND_BYTES: u64 = 512 * 1024 * 1024;
+
 /// The manifest of the sounds in a project file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,30 +137,70 @@ impl Files {
     pub(crate) fn read_container(&self, bytes: &[u8]) -> Result<LoadedFilm> {
         let mut archive = ZipArchive::new(Cursor::new(bytes))
             .map_err(|e| PegbarError::format(format!("this is not a Pegbar project: {e}")))?;
+        if archive.len() > 100_000 {
+            return Err(PegbarError::format(
+                "this project holds more files than this build allows",
+            ));
+        }
         let mut warnings = Vec::new();
 
         let mut manifest = Vec::new();
-        archive
-            .by_name("film.json")
-            .map_err(|_| PegbarError::format("this project file has no film.json"))?
-            .read_to_end(&mut manifest)
-            .map_err(|e| PegbarError::io(format!("could not read film.json: {e}")))?;
+        {
+            let file = archive
+                .by_name("film.json")
+                .map_err(|_| PegbarError::format("this project file has no film.json"))?;
+            if file.size() > MAX_MANIFEST_BYTES {
+                return Err(PegbarError::format("film.json is too large"));
+            }
+            file.take(MAX_MANIFEST_BYTES + 1)
+                .read_to_end(&mut manifest)
+                .map_err(|e| PegbarError::io(format!("could not read film.json: {e}")))?;
+        }
+        if manifest.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(PegbarError::format("film.json is too large"));
+        }
         let mut film: Film = serde_json::from_slice(&manifest)
             .map_err(|e| PegbarError::format(format!("film.json is damaged: {e}")))?;
         pegbar_core::version::migrate(&mut film)?;
+        if film.drawings.len() > MAX_DRAWINGS {
+            return Err(PegbarError::format(
+                "this project holds more drawings than this build allows",
+            ));
+        }
 
         let mut rasters = paper::Store::new();
+        let mut total_pixels = 0u64;
         for drawing in &film.drawings {
+            let area = drawing.size.area();
+            if area > MAX_DRAWING_PIXELS || total_pixels + area > MAX_TOTAL_PIXELS {
+                warnings.push(format!(
+                    "drawing {} is {} by {} and was left out",
+                    drawing.name, drawing.size.w, drawing.size.h
+                ));
+                continue;
+            }
+            total_pixels += area;
             for channel in Channel::ALL {
                 let name = format!("drawings/{}/{}.rgba", drawing.id, channel.name());
-                let Ok(mut entry) = archive.by_name(&name) else {
+                let Ok(entry) = archive.by_name(&name) else {
                     continue;
                 };
-                let mut pixels = Vec::new();
+                let want = drawing.size.area() as usize * 4;
+                if entry.size() != want as u64 {
+                    warnings.push(format!(
+                        "drawing {} {} is {} bytes and should be {}; it was left out",
+                        drawing.name,
+                        channel.name(),
+                        entry.size(),
+                        want
+                    ));
+                    continue;
+                }
+                let mut pixels = Vec::with_capacity(want);
                 entry
+                    .take(want as u64 + 1)
                     .read_to_end(&mut pixels)
                     .map_err(|e| PegbarError::io(format!("could not read {name}: {e}")))?;
-                let want = drawing.size.area() as usize * 4;
                 if pixels.len() != want {
                     warnings.push(format!(
                         "drawing {} {} is {} bytes and should be {}; it was left out",
@@ -168,26 +221,56 @@ impl Files {
 
         let mut sounds = Vec::new();
         let entries: Vec<SoundEntry> = match archive.by_name("sounds.json") {
-            Ok(mut entry) => {
+            Ok(entry) => {
+                if entry.size() > 16 * 1024 * 1024 {
+                    return Err(PegbarError::format("sounds.json is too large"));
+                }
                 let mut raw = Vec::new();
                 entry
+                    .take(16 * 1024 * 1024 + 1)
                     .read_to_end(&mut raw)
                     .map_err(|e| PegbarError::io(format!("could not read sounds.json: {e}")))?;
-                serde_json::from_slice(&raw)
-                    .map_err(|e| PegbarError::format(format!("sounds.json is damaged: {e}")))?
+                let entries: Vec<SoundEntry> = serde_json::from_slice(&raw)
+                    .map_err(|e| PegbarError::format(format!("sounds.json is damaged: {e}")))?;
+                if entries.len() > 10_000 {
+                    return Err(PegbarError::format(
+                        "this project lists more sounds than this build allows",
+                    ));
+                }
+                entries
             }
             Err(_) => Vec::new(),
         };
+        let mut total_sound_bytes = 0u64;
         for entry in entries {
-            let Ok(mut file) = archive.by_name(&format!("sound/{}.f32", entry.id)) else {
+            let Ok(file) = archive.by_name(&format!("sound/{}.f32", entry.id)) else {
                 warnings.push(format!("sound {} is listed but missing", entry.id));
                 continue;
             };
-            let mut raw = Vec::new();
-            file.read_to_end(&mut raw)
+            let want = entry
+                .frames
+                .checked_mul(u64::from(entry.channels.max(1)))
+                .and_then(|samples| samples.checked_mul(4))
+                .ok_or_else(|| PegbarError::format("a sound is too large"))?;
+            if want > MAX_SOUND_BYTES || total_sound_bytes + want > MAX_TOTAL_SOUND_BYTES {
+                warnings.push(format!("sound {} is too large and was left out", entry.id));
+                continue;
+            }
+            total_sound_bytes += want;
+            if file.size() != want {
+                warnings.push(format!(
+                    "sound {} is {} bytes and should be {}; it was left out",
+                    entry.id,
+                    file.size(),
+                    want
+                ));
+                continue;
+            }
+            let mut raw = Vec::with_capacity(want as usize);
+            file.take(want + 1)
+                .read_to_end(&mut raw)
                 .map_err(|e| PegbarError::io(format!("could not read sound {}: {e}", entry.id)))?;
-            let want = entry.frames as usize * entry.channels.max(1) as usize * 4;
-            if raw.len() != want {
+            if raw.len() as u64 != want {
                 warnings.push(format!(
                     "sound {} is {} bytes and should be {}; it was left out",
                     entry.id,
