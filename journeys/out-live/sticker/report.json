@@ -1,0 +1,12 @@
+{
+  "piece": 3,
+  "journey": "sticker",
+  "state": "rough",
+  "notes": [
+    "page.waitForFunction: Timeout 30000ms exceeded."
+  ],
+  "log": [],
+  "failure": "page.waitForFunction: Timeout 30000ms exceeded.",
+  "seconds": 30.3,
+  "ranAt": "2026-12-04T03:17:54.980Z"
+}

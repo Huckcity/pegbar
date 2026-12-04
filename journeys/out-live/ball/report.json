@@ -10,11 +10,11 @@
   "log": [
     "12 drawings, 24 frames, every run two frames long",
     "ball centre moves 15-111 pixels a sheet; the seam step is 111",
-    "GIF 960x540, 24 frames",
+    "GIF 960x540, 24 frames, 1000ms",
     "the exported frame carries the free tier's mark (1313 pixels in the corner)",
-    "project file 168350 bytes"
+    "project file 168346 bytes"
   ],
   "failure": null,
-  "seconds": 23.9,
-  "ranAt": "2026-12-04T02:33:03.217Z"
+  "seconds": 24.1,
+  "ranAt": "2026-12-04T03:22:20.092Z"
 }

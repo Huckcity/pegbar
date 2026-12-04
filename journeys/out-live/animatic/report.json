@@ -1,0 +1,17 @@
+{
+  "piece": 8,
+  "journey": "animatic",
+  "state": "good",
+  "notes": [
+    "12 panels, 288 frames, a second each",
+    "playback moved through 6 panels",
+    "silent, as an animatic is"
+  ],
+  "log": [
+    "every panel is a different drawing",
+    "playback moved through 6 panels in twelve seconds"
+  ],
+  "failure": null,
+  "seconds": 47.1,
+  "ranAt": "2026-12-04T03:21:55.926Z"
+}

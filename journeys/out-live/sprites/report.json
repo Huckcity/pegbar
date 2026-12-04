@@ -1,0 +1,12 @@
+{
+  "piece": 5,
+  "journey": "sprites",
+  "state": "rough",
+  "notes": [
+    "page.waitForFunction: Timeout 30000ms exceeded."
+  ],
+  "log": [],
+  "failure": "page.waitForFunction: Timeout 30000ms exceeded.",
+  "seconds": 30.3,
+  "ranAt": "2026-12-04T03:17:24.675Z"
+}
