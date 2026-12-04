@@ -92,6 +92,9 @@ exported it, and reported eighteen moments of friction. Fixed here:
   the start of the scene; and an erase reported "Drawn".
 - **Lip-sync had no legend.** The cue form now says what the V marks mean and that the mouths are
   drawn by hand.
+- **A dot that would not erase** was not reproducible: the engine clears a dot at that place at
+  both sizes the pass tried, and the cause was the banner's layout shift above, which moved the
+  paper under the pointer. Worth watching in the next cold-user pass.
 
 Written down rather than fixed:
 
