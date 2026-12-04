@@ -157,6 +157,36 @@ export class Harness {
     );
   }
 
+  /** Hold the current drawing for a typed number of frames. */
+  async hold(count) {
+    await this.page.getByTestId("hold-count").fill(String(count));
+    await this.page.getByTestId("hold-apply").click();
+  }
+
+  /** Turn the export's transparent background on or off. */
+  async setTransparent(on) {
+    const box = this.page.getByTestId("export-transparent");
+    if ((await box.isChecked()) !== on) await box.click();
+  }
+
+  /** Import a zip of PNG frames through the real file input. */
+  async importSequence(path) {
+    await this.page.getByTestId("import-sequence").setInputFiles(path);
+  }
+
+  /** Open a project file through the real file input. */
+  async openProject(path) {
+    await this.page.getByTestId("open-input").setInputFiles(path);
+    await this.page.waitForFunction(() => window.__pegbar.state().status.startsWith("Opened"), null, {
+      timeout: 30_000,
+    });
+  }
+
+  /** Add a plane to the scene. */
+  async addPlane() {
+    await this.page.getByTestId("add-plane").click();
+  }
+
   /** A circle in film pixels, as points for a stroke. */
   static circle(cx, cy, rx, ry = rx, count = 40) {
     const points = [];
