@@ -5,6 +5,9 @@ import react from "@vitejs/plugin-react";
 // is served as-is: no bundling of the module, and no import analysis of the generated bindings.
 export default defineConfig({
   plugins: [react()],
+  // Relative asset paths, so the built studio works at a domain root and under a prefix such as
+  // /app/, where the product site mounts it.
+  base: "./",
   build: {
     target: "es2022",
     outDir: "dist",

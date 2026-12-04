@@ -12,9 +12,9 @@
     "ball centre moves 15-111 pixels a sheet; the seam step is 111",
     "GIF 960x540, 24 frames",
     "the exported frame carries the free tier's mark (1313 pixels in the corner)",
-    "project file 150642 bytes"
+    "project file 177637 bytes"
   ],
   "failure": null,
-  "seconds": 61.1,
-  "ranAt": "2026-12-04T02:03:33.071Z"
+  "seconds": 24.4,
+  "ranAt": "2026-12-04T02:22:31.160Z"
 }
