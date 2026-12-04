@@ -5,16 +5,20 @@ from the next actions. Do not re-plan from scratch.
 
 ## Now
 
-- **Milestone:** M3, "Publish and start from something", in progress. M2 "Camera, sound and film"
+- **Milestone:** M3, "Publish and start from something", at its gate. M2 "Camera, sound and film"
   is released as `v0.2.0` and M1 "First film" as `v0.1.0`.
-- **Phase:** wave 3 is dispatched: the films Worker (share links, the player page, the gallery),
-  the library content (four templates, sample films, two packs), and the studio's two halves (start
-  from something; share it). The briefs and the frozen contracts are `docs/WAVE3.md`.
+- **Phase:** wave 3 has landed and merged, and the five M3 pieces pass against the local build.
+  The films Worker is deployed at `https://pegbar-films.adam-p-gibbons.workers.dev` (share links,
+  the player page, the gallery, D1 and R2, 34 tests). The library has four new templates, two
+  sample films and two packs. The studio starts from something (the library's brushes, palettes
+  and papers; New film from a template; the brush editor; pack export and import) and shares
+  (captions as WebVTT; publishing with a share link, a manage link, a byline and the gallery).
+  The briefs and the frozen contracts are `docs/WAVE3.md`.
 - **Plan change:** accounts and sync moved from M3 to M4, and M4's old content became M5. M3
   publishing is link-based: a film carries a share link and a manage link, and ownership is the
   manage key, so there is no sign-in to attack. `docs/WAVE3.md` says why.
-- **Showcase:** pieces 1 to 16 are `good` in the real product, against the deployed build. Pieces
-  17 to 21 are M3's and are not started.
+- **Showcase:** pieces 1 to 21 are made in the real product; 1 to 16 are `good` against the
+  deployed build, and 17 to 21 pass locally and go to the deployed gate next.
 
 ## What is live
 
