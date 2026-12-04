@@ -25,7 +25,7 @@ export default {
     await h.openTemplate("explainer-two-minute");
     const film = await h.film();
     const scene = film.scenes[0];
-    checkEqual(film.fps, 24, "the template plays at 24 frames a second");
+    checkEqual(film.fps.num, 24, "the template plays at 24 frames a second");
     checkEqual(scene.length, 2880, "the template is two minutes long");
     const lines = scene.cues.filter((cue) => cue.kind === "dialogue");
     check(lines.length >= 8, `the template carries caption cues (${lines.length})`);
@@ -119,7 +119,7 @@ export default {
     return {
       state: "good",
       notes: [
-        `a ${scene.length}-frame film at ${film.fps} fps, with a recorded take on the scratch track`,
+        `a ${scene.length}-frame film at ${film.fps.num} fps, with a recorded take on the scratch track`,
         `${lines.length} captions, shown over the light table and downloaded as WebVTT`,
         "published with its captions, which the player page serves as a captions track",
       ],

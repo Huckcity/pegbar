@@ -92,27 +92,53 @@ export default {
       if (panel === 0 || panel === PANELS.length - 1) await h.shot(`02-panel-${panel + 1}`);
     }
 
-    // It animates: the first panel's figure is in a different place on the two drawings.
-    const centroid = async (frame) => {
-      await h.gotoFrame(frame);
-      return h.page.evaluate(() => {
-        const canvas = document.querySelector('[data-testid="light-table"]');
-        const data = canvas.getContext("2d").getImageData(0, 0, 960, 540).data;
-        let sum = 0;
-        let n = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          if (data[i + 3] < 200) continue;
-          if (Math.abs(data[i] - 242) + Math.abs(data[i + 1] - 236) + Math.abs(data[i + 2] - 221) < 60) continue;
-          const pixel = i / 4;
-          sum += pixel % 960;
-          n += 1;
+    // It animates: between the two drawings the first panel's figure is in a different place. The
+    // light table shows the camera's view, so while the camera sits on the first panel the whole
+    // canvas is that panel; and it shows the template's panel frames and the neighbouring drawings
+    // as ghosts, so switch the ghosts off and measure the ink that changed rather than all of it.
+    if ((await h.state()).onion) await h.press("onion");
+    await h.gotoFrame(firstFrameOf.get(drawings[0]));
+    await h.page.evaluate(() => {
+      const canvas = document.querySelector('[data-testid="light-table"]');
+      window.__panel = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+    });
+    await h.gotoFrame(firstFrameOf.get(drawings[1]));
+    const moved = await h.page.evaluate(() => {
+      const canvas = document.querySelector('[data-testid="light-table"]');
+      const now = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+      const before = window.__panel;
+      const isInk = (data, i) =>
+        data[i + 3] >= 200 &&
+        Math.abs(data[i] - 242) + Math.abs(data[i + 1] - 236) + Math.abs(data[i + 2] - 221) > 60;
+      let addedSum = 0;
+      let added = 0;
+      let removedSum = 0;
+      let removed = 0;
+      for (let i = 0; i < now.length; i += 4) {
+        const x = (i / 4) % canvas.width;
+        const inkNow = isInk(now, i);
+        const inkBefore = isInk(before, i);
+        if (inkNow && !inkBefore) {
+          addedSum += x;
+          added += 1;
+        } else if (inkBefore && !inkNow) {
+          removedSum += x;
+          removed += 1;
         }
-        return n === 0 ? -1 : sum / n;
-      });
-    };
-    const a = await centroid(firstFrameOf.get(drawings[0]));
-    const b = await centroid(firstFrameOf.get(drawings[1]));
-    check(a >= 0 && b >= 0, "the first panel has ink on both drawings");
+      }
+      return {
+        added,
+        removed,
+        addedMean: added === 0 ? -1 : addedSum / added,
+        removedMean: removed === 0 ? -1 : removedSum / removed,
+      };
+    });
+    const a = moved.removedMean;
+    const b = moved.addedMean;
+    check(
+      moved.added > 200 && moved.removed > 200,
+      `the first panel changes between the drawings (${moved.added} pixels in, ${moved.removed} out)`,
+    );
     check(Math.abs(a - b) > 20, `the first panel's figure moves between the drawings (${a.toFixed(0)} then ${b.toFixed(0)})`);
 
     // Publish it to the gallery.
