@@ -6,95 +6,85 @@ from the next actions. Do not re-plan from scratch.
 ## Now
 
 - **Milestone:** M1, "First film". Gate: end of day 1, 4 Dec 2026.
-- **Phase:** wave 1 is landing. Merged: `paper`, `camera`, `library`, `site`, `ink`. Still running:
-  `files`, `studio`, `publish`, a site follow-up (honest tier copy, the `/app/` mount) and a
-  cold-user pass.
-- **Showcase:** piece 1 (the bouncing ball) is `good`. Pieces 2 to 8 have journeys written and
-  waiting for the interface's controls.
+- **Phase:** wave 1 has landed. Merged: `paper`, `camera`, `library`, `site`, `ink`, `files`,
+  `studio`, `publish`. In flight: the `files` import fix, the `studio` punch list from the
+  cold-user pass, and an independent security review of `publish/`.
+- **Showcase:** seven of eight pieces are `good` in the real product: 1 ball, 2 walk, 3 sticker,
+  4 title, 5 sprites, 6 hill, 8 animatic. Piece 7 (scans) waits on the import fix.
 
 ## What works
 
-The spine, end to end, in a real browser and on a deployed URL:
+- **Engines** (Rust): `paper` (tiled canvases, the full brush set, real selection), `sheet`,
+  `camera` (tile reads, per-plane caches, 136 MiB ceiling, 7 ms frames), `ink` (gap closing, line
+  cleanup, grain, CIELAB recolour, run painting, styled fills), `sound` (spine), `files` (project,
+  GIF with exact timing, PNG sequence, sprite sheet with one cell per pose, APNG, WebP, PSD,
+  OpenRaster, MP4, WebM, imports, six fuzz targets), `session`.
+- **Browser boundary:** `pegbar-wasm` with `fillRun` and `recolourNear` wired.
+- **Application:** the studio interface: exposure sheet, film strip with thumbnails, scene list,
+  camera lane, brush, palette, channel, light-table and licence panels, every shortcut with a
+  keyboard dialog, IndexedDB autosave and journal recovery, first-run, empty, loading and error
+  states, the identity pass and a 380 px layout. 32 unit tests.
+- **Site:** product page with the four prices and an M1/milestone split, getting started, manual,
+  Harmony/Animate switching, terms and privacy with the ALGD seller block; the studio is mounted at
+  `/app/` with its own Content-Security-Policy.
+- **Paid tier:** the licence Worker is deployed at
+  `https://pegbar-licence.adam-p-gibbons.workers.dev`, the sandbox payment link is wired into the
+  product page, and `journeys/licence-proof.mjs` pastes a Worker-minted key into the studio and
+  sees Pro unlock with no mark on a full-size export.
+- **Library:** 16 brushes, 4 papers, 6 palettes, 3 `.pegbar` templates, all CC0.
+- **Journey rig:** `journeys/run.mjs`, `journeys/feel.mjs`, `journeys/licence-proof.mjs`. The rig
+  needs no external tool: it reads GIF and zip itself and decodes images in the page.
+- **Deployed:** the application at `https://pegbar-app.adam-p-gibbons.workers.dev` is the old spine
+  build; M1 deploys with `scripts/deploy-site.sh`.
+- **Registered:** `Huckcity/factory`, `Huckcity/lookout`, the board's owner map. The repository is
+  `Huckcity/pegbar`, private until M1.
 
-- **Engines** (Rust): `paper`, `sheet`, `camera`, `ink`, `sound`, `files`, `session`. The paper
-  crate now stores tiled canvases, the full brush set and real selection; the camera crate reads
-  tiles, caches per plane and channel, and invalidates precisely.
-- **Browser boundary:** `pegbar-wasm` builds for `wasm32-unknown-unknown` (1.68 MB, 508 KB
-  gzipped).
-- **Application:** `app/` draws on the light table with real pointer events, flips, plays,
-  undoes, saves, opens and exports; 588 KB gzipped with the engine.
-- **Command line:** `pegbar new|info|list|validate|export`.
-- **Library:** `library/` has 16 brushes, 4 papers, 6 palettes and 3 real `.pegbar` templates,
-  all CC0, all loading through the engine (`node library/tools/check.mjs --strict`).
-- **Journey rig:** `journeys/run.mjs` drives the built application (or a deployed one with
-  `PEGBAR_URL`) and updates `docs/SHOWCASE.md`. `journeys/feel.mjs` measures the charter's feel
-  budgets.
-- **Deployed:** `https://pegbar-app.adam-p-gibbons.workers.dev` (Cloudflare Worker serving
-  `app/dist`, tailing to `lookout-tail`). Journey 1 passes against it.
-- **Registered:** `Huckcity/factory` estate register, `Huckcity/lookout` sites, the board's owner
-  map. The repository is `Huckcity/pegbar`, private until M1.
+## What the checks say
 
-## What the feel check says
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and
+  `cargo test --workspace` are green on `main`.
+- `node journeys/run.mjs`: seven of eight good; `scans` fails on the import clip.
+- `node journeys/feel.mjs`: every budget holds except undo, 96 ms against 60 ms. The studio
+  workstream has it as a punch-list item.
+- `node library/tools/check.mjs --strict`: 16 brushes, 4 papers, 6 palettes, 3 templates.
 
-`node journeys/feel.mjs` against main, with `paper` and `camera` merged:
+## The cold-user pass
 
-| Budget | Measured | Limit |
-|---|---|---|
-| Cold start to a ready light table | 123 ms | 2500 ms |
-| Pointer down to the stroke on screen | 23 ms | 50 ms |
-| New sheet | 50 ms | 80 ms |
-| Undo a stroke | 45 ms | 60 ms |
-| Playback frames in two seconds | 48 | 40 |
-| GIF export of 61 frames at 960x540 | 915 ms | 7625 ms |
-| Application and engine, gzipped | 588 KB | 3500 KB |
+A person who had never seen Pegbar made a thirty-second title card, and found what no journey can:
+the film strip grows until it breaks the layout because every duplicate appends " copy" and the
+names wrap; an export freezes the interface with no progress; nothing shows the frame rate or the
+running time; "Held for 1 more frames"; two controls both labelled "Size"; a free-limit message in
+jargon, shown twice; no scrollbar on the strip. The studio workstream has the list with the
+evidence in `/tmp/cold-user/`. The pass ran against the old deployed build, so the parts the
+studio has since fixed (thumbnails, keyboard dialog, first-run, numeric hold) are already done.
 
-Every budget holds. The compositor was the whole cost: before it landed the same script measured
-242 ms, 615 ms, 634 ms and 4 frames. The interface's paint path is not a bottleneck, and the
-interface workstream has been told not to regress these numbers.
+## Open work
 
-## Open merges and contract work
-
-- **Contract, applied and wired.** Ink's proposals 1, 3 and 4 are on main: `FillStyle` on
-  `FillOpts`, `FillRun` with `Ink::fill_run`, and `Ink::recolour_near`. `Session::fill_run` and
-  `Session::recolour_near` record their ops, and the wasm boundary exposes `fillRun` and
-  `recolourNear`. The studio workstream has been told to paint a run with the paint bucket.
-- **Deferred contract:** a palette per plane (Ink's proposal 2) is for the milestone that needs
+- **Import clip (files, in flight):** `import_images` stops at the scene length, so a twelve-scan
+  zip into a one-frame film keeps one scan. It must extend the scene as part of the import op.
+- **Punch list (studio, in flight):** the cold-user findings above and the undo budget.
+- **Security review (in flight):** an independent review of `publish/`. The workstream's own review
+  was manual because `skill://security-review` is not installed on this workstation.
+- **Deferred contract:** a palette per plane (Ink's proposal 2), for the milestone that needs
   piece 12; the likely shape is `Plane.palette: Option<PaletteId>` with `Film.palettes`.
-- **The studio is mounted at `/app/` on the site's Worker.** `app/vite.config.ts` sets
-  `base: "./"` so the build works at a root and under a prefix; journey 1 passes against
-  `http://127.0.0.1:8123/app/`. The site follow-up now in flight adds the copy of `app/dist` into
-  `site/dist/app` and a `/app/*` policy in `site/static/_headers` that allows WebAssembly.
-- **Main's CI is red until `files` merges.** `crates/files` fails
-  `cargo clippy --workspace --all-targets -- -D warnings` from the spine commit: `add_drawing`
-  takes 9 arguments, and four test helpers (`PLANE`, `stroked`, `alpha_at`, `render`) are dead.
-  The `files` workstream owns that crate and has the list.
-- **A public quick tunnel may be up.** The publish workstream exposes a loopback Stripe proxy
-  through `cloudflared` to prove the sandbox purchase. The proxy is token-guarded, allowlisted and
-  rate-limited, and it must be torn down when the proof is done; check
-  `o2ctl services ls` for `pegbar-proxy` and `pegbar-tunnel` before ending a session.
-- **`RenderOpts.paper` is not composited yet** (camera's note): paper stock in exports is an M2
-  item, as is dirty-tile stroke invalidation.
-- Wave 1's worktrees are `~/unpane/streams/sjg7qk/worktrees/<name>` on branches `wave1/<name>`.
-
-## What each workstream is doing
-
-See `docs/WORKSTREAMS.md`. Wave 1: `paper`, `camera`, `files`, `ink`, `studio`, `library`,
-`site`, `publish`. Wave 2: `sheet`, `sound`. Wave 4: `script`.
+- **M2 items:** paper stock in exports (`RenderOpts.paper` is not composited), dirty-tile stroke
+  invalidation, a session setter for the active scene so the engine clock follows a scene switch.
+  See `docs/WAVE2.md` for the wave-2 briefs.
 
 ## Next three actions
 
-1. Merge `ink`, `files`, `studio`, `site` and `publish` as they land, wiring `session` and the
-   wasm boundary to the new fill and recolour methods, then run every journey and the feel check
-   on main.
-2. Ship M1: deploy the application and the product page, prove the sandbox purchase, make the
-   repository public, tag `v0.1.0`, fold in the cold-user pass.
-3. Start wave 2 (`sheet`, `sound`) on whatever the M1 gate shows is furthest from good.
+1. Merge the `files` import fix and the `studio` punch list, then run every journey, the feel
+   check and the licence proof on `main`.
+2. Ship M1 with `docs/RELEASE.md`: build, deploy with `scripts/deploy-site.sh`, prove against the
+   deployed URL, make the repository public, tag `v0.1.0`.
+3. Start wave 2 (`sound`, `sheet`) from `docs/WAVE2.md`.
 
 ## Approvals Adam owes
 
 On the board as `Huckcity/ops#22` (Waiting on Adam, due 5 Dec 2026):
 
 - Domain: `pegbar.app` (unregistered on 4 Dec 2026; `pegbar.studio` and `pegbar.dev` also free).
-- Live Stripe objects for Pro (£79 one-off) and Studio (£12 per seat per month) on the ALGD
-  shared account. The sandbox proof uses ALGD Tests.
+- Live Stripe objects for Pro (£79 one-off) and Studio (£12 per seat per month) on the ALGD shared
+  account, and a live `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. The proof uses ALGD Tests.
 - Which owner agent takes Pegbar; until one is chartered its issues go to any agent.
+- A refund and revocation policy for the perpetual Pro key: there is no refund handler yet.
