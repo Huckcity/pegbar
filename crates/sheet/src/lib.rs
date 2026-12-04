@@ -1120,7 +1120,13 @@ mod tests {
             drawings.push(id);
         }
         let (back, _) = sheet
-            .add_plane(&mut film, SCENE, "Back".to_string(), Some(0))
+            .add_plane(
+                &mut film,
+                SCENE,
+                "Back".to_string(),
+                PlaneKind::Background,
+                Some(0),
+            )
             .expect("back plane");
         sheet
             .set_exposure(&mut film, SCENE, PLANE, 0, 6, Some(drawings[0]))

@@ -641,7 +641,13 @@ mod tests {
         let (a, _) = sheet.new_drawing(&mut film, &mut rasters, None).expect("a");
         let (b, _) = sheet.new_drawing(&mut film, &mut rasters, None).expect("b");
         let (back, _) = sheet
-            .add_plane(&mut film, SCENE, "Back".to_string(), Some(0))
+            .add_plane(
+                &mut film,
+                SCENE,
+                "Back".to_string(),
+                PlaneKind::Background,
+                Some(0),
+            )
             .expect("plane");
         expose(&mut sheet, &mut film, 0, 4, Some(a));
         sheet

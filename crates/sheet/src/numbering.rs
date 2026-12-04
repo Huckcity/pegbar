@@ -200,7 +200,13 @@ mod tests {
         let mut sheet = Sheet::with_numbering(Numbering::Lettered);
         let top = drawing(&mut sheet, &mut film, &mut rasters, "one");
         let (back, _) = sheet
-            .add_plane(&mut film, SCENE, "Back".to_string(), Some(0))
+            .add_plane(
+                &mut film,
+                SCENE,
+                "Back".to_string(),
+                PlaneKind::Background,
+                Some(0),
+            )
             .expect("plane");
         sheet
             .set_exposure(&mut film, SCENE, PLANE, 0, 2, Some(top))
@@ -381,7 +387,13 @@ mod tests {
         let mut sheet = Sheet::with_numbering(Numbering::Plain);
         let front = drawing(&mut sheet, &mut film, &mut rasters, "front");
         let (back, _) = sheet
-            .add_plane(&mut film, SCENE, "Back".to_string(), Some(0))
+            .add_plane(
+                &mut film,
+                SCENE,
+                "Back".to_string(),
+                PlaneKind::Background,
+                Some(0),
+            )
             .expect("plane");
         let sky = drawing(&mut sheet, &mut film, &mut rasters, "1");
         sheet
