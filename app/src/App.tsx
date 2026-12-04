@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from "react";
 import { CameraLane } from "./CameraLane";
+import { ExportBar } from "./ExportBar";
 import { ExposureSheet } from "./ExposureSheet";
 import { FirstRun } from "./FirstRun";
 import { LightTable } from "./LightTable";
@@ -25,6 +26,7 @@ import {
   newSheet,
   redo,
   setChannel,
+  setFilmTitle,
   setFps,
   setTool,
   stepDrawings,
@@ -172,10 +174,19 @@ export function App() {
             <span />
           </span>
           <h1>Pegbar</h1>
+          <p className="studio__tagline">Draw on paper. Time it on the sheet.</p>
         </div>
-        <p className="studio__tagline">Draw on paper. Time it on the sheet.</p>
         <div className="studio__meta">
-          {state.film ? <span className="studio__film">{state.film.meta.title}</span> : null}
+          {state.film ? (
+            <input
+              className="studio__title"
+              type="text"
+              value={state.title}
+              aria-label="Film title"
+              spellCheck={false}
+              onChange={(event) => setFilmTitle(event.target.value)}
+            />
+          ) : null}
           {scene ? (
             <span className="studio__film">
               {scene.name} · {scene.length} {scene.length === 1 ? "frame" : "frames"}
@@ -210,6 +221,7 @@ export function App() {
             </div>
           ) : null}
         </div>
+        <ExportBar />
       </header>
 
       {state.error ? (

@@ -26,6 +26,7 @@ import { exposureRuns, nextCueId, planHold, runAt, stepDrawing } from "./sheet";
 import type {
   Brush,
   CameraKey,
+  CameraPose,
   Channel,
   Color,
   Cue,
@@ -51,6 +52,8 @@ export interface State {
   film: Film | null;
   frame: number;
   playing: boolean;
+  /** The film's working title, shown and used for download names. */
+  title: string;
   /** The film's rate on the clock: 12, 24, 25 or 30 frames a second. */
   fps: number;
   onion: boolean;
@@ -185,6 +188,7 @@ const state: State = {
   film: null,
   frame: 0,
   playing: false,
+  title: "Untitled film",
   fps: 24,
   onion: true,
   onionSkin: { ...ONION },
@@ -339,6 +343,15 @@ export function drawingName(film: Film | null, id: number | null): string {
   return film.drawings.find((drawing) => drawing.id === id)?.name ?? String(id);
 }
 
+/** The camera's interpolated pose on the current frame: what the canvas actually shows. */
+export function cameraPoseNow(): CameraPose | null {
+  const film = state.film;
+  if (!film || !engine) return null;
+  const scene = activeScene(film);
+  if (state.frame < 0 || state.frame >= scene.length) return null;
+  return engine.poseAt(scene.id, state.frame);
+}
+
 function syncActive(film: Film): void {
   if (film.scenes.length === 0) return;
   if (!film.scenes.some((candidate) => candidate.id === state.scene)) {
@@ -476,7 +489,9 @@ function writeFullSession(): void {
 
 /** The thirty-second autosave. A manual Save pauses it until the next change. */
 export function autosaveNow(): void {
-  if (!engine || !state.ready || sessionCleared) return;
+  // A save in the middle of a stroke would checkpoint the journal with the stroke half made;
+  // the stroke end journals itself, so wait for the hand to lift.
+  if (!engine || !state.ready || sessionCleared || state.painting) return;
   writeFullSession();
 }
 
@@ -553,6 +568,7 @@ export async function init(): Promise<void> {
     state.firstRun = !restored && !firstRunSeen();
     state.ready = true;
     state.onionSkin = { ...engine.film().settings.onion };
+    state.title = engine.film().meta.title.trim() || "Untitled film";
     state.fps = Math.round(engine.film().fps.num / Math.max(1, engine.film().fps.den));
     if (restored) {
       state.scene = engine.film().settings.activeScene;
@@ -763,7 +779,7 @@ export function holdFrames(count: number): void {
     const plan = planHold(exposureRuns(plane), state.frame, count, scene.length);
     if (!plan) {
       engine_.insertFrames(scene.id, plane.id, runEnd(), count, null);
-      state.status = `Held for ${count} more ${count === 1 ? "frame" : "frames"}`;
+      state.status = `Added ${count} ${count === 1 ? "frame" : "frames"}`;
       refreshFilm();
       return;
     }
@@ -773,7 +789,7 @@ export function holdFrames(count: number): void {
     if (plan.insert > 0) {
       engine_.insertFrames(scene.id, plane.id, plan.insertAt, plan.insert, plan.drawing);
     }
-    state.status = `Held for ${count} more ${count === 1 ? "frame" : "frames"}`;
+    state.status = `Added ${count} ${count === 1 ? "frame" : "frames"}`;
     refreshFilm();
   });
 }
@@ -1339,8 +1355,14 @@ function download(bytes: Uint8Array, name: string, type: string): void {
 }
 
 function fileStem(film: Film): string {
-  const title = film.meta.title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const title = (state.title || film.meta.title).trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
   return title.length > 0 ? title : "film";
+}
+
+/** The film's name as shown in the header and used for every download. */
+export function setFilmTitle(title: string): void {
+  state.title = title;
+  emit();
 }
 
 /**
@@ -1378,6 +1400,7 @@ export function openProject(bytes: Uint8Array): void {
     markFirstRunSeen();
     state.onionSkin = { ...requireEngine().film().settings.onion };
     const opened = requireEngine().film();
+    state.title = opened.meta.title.trim() || "Untitled film";
     state.fps = Math.round(opened.fps.num / Math.max(1, opened.fps.den));
     state.status = warnings.length > 0 ? `Opened with ${warnings.length} warnings` : "Opened";
     // Opening a file is not a journal entry; write the whole opened film as the new session.
@@ -1615,7 +1638,7 @@ function editorRenderOpts(
     height,
     background: TABLE_PAPER,
     paper: true,
-    onion: state.onion ? { ...state.onionSkin } : null,
+    onion: state.onion && !state.playing ? { ...state.onionSkin } : null,
     channels: { pencil: true, ink: true, paint: true },
     reference: false,
     guides: true,

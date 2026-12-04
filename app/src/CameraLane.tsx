@@ -7,7 +7,7 @@
  */
 
 import { memo } from "react";
-import { activeScene, gotoFrame, keyCamera, removeCameraKey, setCameraEase, setCameraRotation, setCameraZoom, useStoreSelector } from "./store";
+import { activeScene, cameraPoseNow, gotoFrame, keyCamera, removeCameraKey, setCameraEase, setCameraRotation, setCameraZoom, useStoreSelector } from "./store";
 import type { CameraKey, Ease } from "./model";
 
 const EASES: Ease[] = [
@@ -42,6 +42,9 @@ export const CameraLane = memo(function CameraLane() {
   const scene = activeScene(film);
   const keys: CameraKey[] = [...scene.camera.keys].sort((a, b) => a.frame - b.frame);
   const key = keys.find((candidate) => candidate.frame === frame) ?? null;
+  const pose = cameraPoseNow();
+  const zoom = pose?.zoom ?? 1;
+  const rotation = pose?.rotation ?? 0;
   const length = Math.max(1, scene.length);
 
   return (
@@ -56,29 +59,32 @@ export const CameraLane = memo(function CameraLane() {
       </header>
 
       <div className="camera__lane-wrap">
-        <div
-          className="camera__lane"
-          aria-hidden="true"
-          onClick={(event) => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            if (rect.width === 0) return;
-            const fraction = (event.clientX - rect.left) / rect.width;
-            gotoFrame(Math.round(fraction * (length - 1)));
-          }}
-        >
+        <div className="camera__lane" data-testid="camera-lane">
           <span
             className="camera__playhead"
+            aria-hidden="true"
             style={{ left: `${((frame + 0.5) / length) * 100}%` }}
           />
           {keys.map((candidate) => (
             <span
               key={candidate.frame}
+              aria-hidden="true"
               className={
                 candidate.frame === frame ? "camera__key camera__key--current" : "camera__key"
               }
               style={{ left: `${((candidate.frame + 0.5) / length) * 100}%` }}
             />
           ))}
+          <input
+            className="camera__scrub"
+            type="range"
+            min={0}
+            max={Math.max(0, length - 1)}
+            step={1}
+            value={Math.min(frame, Math.max(0, length - 1))}
+            aria-label={`Camera lane playhead, frame ${frame + 1} of ${length}`}
+            onChange={(event) => gotoFrame(Number(event.target.value))}
+          />
         </div>
         <div className="camera__key-list" role="group" aria-label="Camera keys">
           {keys.map((candidate) => (
@@ -132,11 +138,11 @@ export const CameraLane = memo(function CameraLane() {
             min={0.25}
             max={4}
             step={0.05}
-            value={key?.zoom ?? 1}
+            value={zoom}
             aria-label="Camera zoom on this frame"
             onChange={(event) => setCameraZoom(Number(event.target.value))}
           />
-          <output>{Math.round((key?.zoom ?? 1) * 100)}%</output>
+          <output>{Math.round(zoom * 100)}%</output>
         </label>
         <label className="inline-field">
           <span>Turn</span>
@@ -145,11 +151,11 @@ export const CameraLane = memo(function CameraLane() {
             min={-180}
             max={180}
             step={1}
-            value={key?.rotation ?? 0}
+            value={rotation}
             aria-label="Camera rotation on this frame"
             onChange={(event) => setCameraRotation(Number(event.target.value))}
           />
-          <output>{Math.round(key?.rotation ?? 0)}°</output>
+          <output>{Math.round(rotation)}°</output>
         </label>
       </div>
     </section>

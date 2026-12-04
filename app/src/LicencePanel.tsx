@@ -34,7 +34,7 @@ export const LicencePanel = memo(function LicencePanel() {
         <p className="tier" data-testid="tier">
           <strong>{tier.tier === "free" ? "Free tier" : `${tier.tier[0]!.toUpperCase()}${tier.tier.slice(1)}`}</strong>
           {" · "}
-          exports up to {tier.maxExportHeight} lines
+          exports up to {tier.maxExportHeight} pixels high
           {tier.watermark ? ", with the Pegbar mark" : ", no mark"}
         </p>
       ) : (

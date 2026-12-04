@@ -11,16 +11,11 @@ import { PalettePanel } from "./PalettePanel";
 import { capFor } from "./shortcuts";
 import {
   duplicateSheet,
-  exportAtlas,
-  exportFilm,
   importFile,
   newSheet,
   openProject,
   redo,
   saveProject,
-  setExportScale,
-  setExportFormat,
-  setExportTransparent,
   setChannel,
   setTool,
   togglePlay,
@@ -47,11 +42,6 @@ export const Tools = memo(function Tools() {
   const canRedo = useStoreSelector((s) => s.canRedo);
   const undoLabel = useStoreSelector((s) => s.undoLabel);
   const redoLabel = useStoreSelector((s) => s.redoLabel);
-  const exporting = useStoreSelector((s) => s.exporting);
-  const exportScale = useStoreSelector((s) => s.exportScale);
-  const exportFormat = useStoreSelector((s) => s.exportFormat);
-  const atlasReady = useStoreSelector((s) => s.atlasReady);
-  const exportTransparent = useStoreSelector((s) => s.exportTransparent);
   const open = useRef<HTMLInputElement>(null);
   const sequence = useRef<HTMLInputElement>(null);
 
@@ -188,93 +178,6 @@ export const Tools = memo(function Tools() {
             }}
           />
         </div>
-
-        <div className="tools__row">
-          <button
-            type="button"
-            className="button"
-            data-testid="export-gif"
-            disabled={exporting}
-            onClick={() => void exportFilm("gif")}
-          >
-            Export GIF
-          </button>
-          <button
-            type="button"
-            className="button"
-            data-testid="export-sprites"
-            disabled={exporting}
-            onClick={() => void exportFilm("spriteSheet")}
-          >
-            Sprite sheet
-          </button>
-          <button
-            type="button"
-            className="button"
-            data-testid="export-png-sequence"
-            disabled={exporting}
-            onClick={() => void exportFilm("pngSequence")}
-          >
-            PNG sequence
-          </button>
-        </div>
-
-        <label className="inline-field">
-          <span>Export size</span>
-          <select
-            data-testid="export-size"
-            value={String(exportScale)}
-            onChange={(event) => setExportScale(Number(event.target.value))}
-          >
-            <option value="1">Field size</option>
-            <option value="0.5">Half</option>
-            <option value="0.25">Quarter</option>
-          </select>
-        </label>
-
-        <div className="tools__row">
-          <label className="inline-field">
-            <span>Format</span>
-            <select
-              data-testid="export-format"
-              value={exportFormat}
-              onChange={(event) => setExportFormat(event.target.value as "gif" | "pngSequence" | "spriteSheet")}
-            >
-              <option value="gif">GIF</option>
-              <option value="pngSequence">PNG sequence</option>
-              <option value="spriteSheet">Sprite sheet</option>
-            </select>
-          </label>
-          <button
-            type="button"
-            className="button"
-            data-testid="export"
-            disabled={exporting}
-            onClick={() => void exportFilm(exportFormat)}
-          >
-            Export
-          </button>
-          <button
-            type="button"
-            className="button"
-            data-testid="export-atlas"
-            disabled={!atlasReady || exporting}
-            onClick={exportAtlas}
-          >
-            Atlas JSON
-          </button>
-        </div>
-
-        <label className="check">
-          <input
-            type="checkbox"
-            data-testid="export-transparent"
-            aria-label="Transparent background"
-            checked={exportTransparent}
-            onChange={(event) => setExportTransparent(event.target.checked)}
-          />
-          <span>Transparent background</span>
-        </label>
 
         <div className="tools__row">
           <button
