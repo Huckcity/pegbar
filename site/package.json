@@ -1,0 +1,12 @@
+{
+  "name": "pegbar-site",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The Pegbar product site: static pages a Cloudflare Worker serves.",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check tools/build.mjs && node --check src/config.mjs && node --check src/layout.mjs && node --check src/pages.mjs && node --check worker.js && node --test test/*.test.mjs"
+  }
+}

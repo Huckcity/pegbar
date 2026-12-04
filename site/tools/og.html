@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "Familjen Grotesk"; src: url("../static/fonts/familjen-grotesk-latin-400-normal.woff2") format("woff2"); font-weight: 400; }
+  @font-face { font-family: "Familjen Grotesk"; src: url("../static/fonts/familjen-grotesk-latin-700-normal.woff2") format("woff2"); font-weight: 700; }
+  @font-face { font-family: "Courier Prime"; src: url("../static/fonts/courier-prime-latin-400-normal.woff2") format("woff2"); font-weight: 400; }
+  @font-face { font-family: "Courier Prime"; src: url("../static/fonts/courier-prime-latin-700-normal.woff2") format("woff2"); font-weight: 700; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    background: #f4efe4;
+    background-image: radial-gradient(rgba(29,26,22,.05) .55px, transparent .55px);
+    background-size: 7px 7px;
+    color: #1d1a16;
+    font-family: "Familjen Grotesk", sans-serif;
+    display: grid;
+    grid-template-columns: 600px 600px;
+  }
+  .left { padding: 56px 24px 42px 64px; display: flex; flex-direction: column; }
+  .peg { display: flex; gap: 74px; margin-bottom: 44px; }
+  .peg span { width: 34px; height: 11px; border: 2px solid #1d1a16; border-radius: 7px; background: #fbf8f0; display: block; }
+  .peg span:nth-child(2) { border-radius: 50%; width: 13px; height: 13px; margin-top: -1px; }
+  h1 { font-size: 104px; line-height: .9; letter-spacing: -.04em; margin: 0 0 22px; font-weight: 700; }
+  .sub { font-size: 27px; line-height: 1.25; margin: 0; color: #5d564a; max-width: 440px; }
+  .price { margin-top: auto; font-family: "Courier Prime", monospace; font-size: 17px; font-weight: 700; letter-spacing: .03em; border-top: 2px solid #1d1a16; padding-top: 16px; max-width: 470px; }
+  .domain { font-family: "Courier Prime", monospace; font-size: 14px; color: #5d564a; margin: 10px 0 0; }
+  .right { background: #cfe2d6; border-left: 2px solid #1d1a16; display: grid; place-items: center; }
+  .paper { width: 470px; height: 520px; background: #fbf8f0; border: 2px solid #1d1a16; box-shadow: 14px 14px 0 #ded4bf; transform: rotate(1.2deg); position: relative; }
+  .holes { display: flex; gap: 58px; justify-content: center; padding-top: 18px; }
+  .holes i { display: block; width: 28px; height: 12px; border: 2px solid #1d1a16; border-radius: 7px; background: #f4efe4; }
+  .holes i:nth-child(2) { width: 13px; height: 13px; border-radius: 50%; }
+  .label { font-family: "Courier Prime", monospace; font-size: 11px; font-weight: 700; letter-spacing: .08em; color: #5d564a; padding: 26px 30px 0; }
+  svg { display: block; width: 100%; height: auto; margin-top: 4px; }
+  .ball { fill: #fbf8f0; stroke: #1d1a16; stroke-width: 2.4; }
+  .ghost { fill: none; stroke: #9f2f22; stroke-width: 1.5; stroke-dasharray: 3 4; opacity: .55; }
+  .arc { fill: none; stroke: #9f2f22; stroke-width: 2; stroke-dasharray: 6 7; opacity: .85; }
+  .rule { stroke: #cdc2ac; stroke-width: 1; }
+  .frame { font-family: "Courier Prime", monospace; font-size: 15px; font-weight: 700; fill: #1d1a16; }
+  .hold { font-family: "Courier Prime", monospace; font-size: 13px; fill: #5d564a; }
+</style>
+</head>
+<body>
+  <div class="left">
+    <div class="peg" aria-hidden="true"><span></span><span></span><span></span></div>
+    <h1>Pegbar</h1>
+    <p class="sub">A hand-drawn animation studio for the browser and the desktop. Sheets, a light table, an exposure sheet and a peg bar.</p>
+    <p class="price">Free to start, and Pro is £79 once.</p>
+    <p class="domain">pegbar.app</p>
+  </div>
+  <div class="right">
+    <div class="paper">
+      <div class="holes" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="label">BOUNCE / ON TWOS / 24 FPS</div>
+      <svg viewBox="0 0 430 400">
+        <polyline class="arc" points="220,78 220,138 220,198 220,258 220,198 220,138"/>
+        <line class="rule" x1="34" y1="120" x2="396" y2="120"/>
+        <line class="rule" x1="34" y1="180" x2="396" y2="180"/>
+        <line class="rule" x1="34" y1="240" x2="396" y2="240"/>
+        <line class="rule" x1="34" y1="300" x2="396" y2="300"/>
+        <text class="frame" x="38" y="86">01</text><circle class="ball" cx="220" cy="78" r="18"/><text class="hold" x="368" y="86">2</text>
+        <text class="frame" x="38" y="146">03</text><circle class="ghost" cx="220" cy="78" r="18"/><circle class="ball" cx="220" cy="138" r="18"/><text class="hold" x="368" y="146">2</text>
+        <text class="frame" x="38" y="206">05</text><circle class="ghost" cx="220" cy="138" r="18"/><circle class="ball" cx="220" cy="198" r="18"/><text class="hold" x="368" y="206">2</text>
+        <text class="frame" x="38" y="266">07</text><circle class="ghost" cx="220" cy="198" r="18"/><ellipse class="ball" cx="220" cy="266" rx="24" ry="13"/><text class="hold" x="368" y="266">2</text>
+        <text class="frame" x="38" y="326">09</text><circle class="ghost" cx="220" cy="258" r="18"/><circle class="ball" cx="220" cy="198" r="18"/><text class="hold" x="368" y="326">2</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
