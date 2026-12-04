@@ -218,33 +218,35 @@ export function PublishPanel() {
           {status}
         </p>
 
-        {record ? (
-          <div className="publish-dialog__links">
-            <label className="field">
-              <span className="field__label">Share link</span>
-              <input
-                type="text"
-                readOnly
-                data-testid="publish-url"
-                aria-label="Share link"
-                value={record.url}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-            </label>
-            <label className="field">
-              <span className="field__label">
-                Manage link
-                <span className="field__label-note">keep this: it is the only key</span>
-              </span>
-              <input
-                type="text"
-                readOnly
-                data-testid="publish-manage-url"
-                aria-label="Manage link"
-                value={record.manageUrl}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-            </label>
+        <div className="publish-dialog__links">
+          <label className="field">
+            <span className="field__label">Share link</span>
+            <input
+              type="text"
+              readOnly
+              data-testid="publish-url"
+              aria-label="Share link"
+              placeholder="Publishing makes one"
+              value={record?.url ?? ""}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          </label>
+          <label className="field">
+            <span className="field__label">
+              Manage link
+              <span className="field__label-note">keep this: it is the only key</span>
+            </span>
+            <input
+              type="text"
+              readOnly
+              data-testid="publish-manage-url"
+              aria-label="Manage link"
+              placeholder="Publishing makes one"
+              value={record?.manageUrl ?? ""}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          </label>
+          {record ? (
             <div className="publish-dialog__row">
               <a className="button" href={record.url} target="_blank" rel="noreferrer">
                 Open the player
@@ -259,8 +261,8 @@ export function PublishPanel() {
                 Unpublish
               </button>
             </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </dialog>
     </>
   );
