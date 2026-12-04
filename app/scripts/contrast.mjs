@@ -319,7 +319,32 @@ async function focusMeasurements(page) {
  * disabled and focus tokens, so `{ hover: false }` audits their unique text and disabled controls
  * without hovering the same buttons again.
  */
-export async function auditContrast(page, label, { hover: withHover = true, focus: withFocus = true } = {}) {
+export async function auditContrast(page, label, options = {}) {
+  await auditVisible(page, label, options);
+  // The rail's other tabs, the Export menu and the folded sections are part of the studio too.
+  // Open each one the way a person would and measure what it shows, then put the desk back.
+  // A modal dialog owns the page while it is open; there is nothing behind it to open.
+  if (await page.evaluate(() => document.querySelector("dialog[open]") !== null)) return;
+  const openers = await page.evaluate(() => [
+    ...new Set(
+      [...document.querySelectorAll("[hidden][data-reveal-by]")]
+        .filter((node) => !node.parentElement?.closest("[hidden]"))
+        .map((node) => node.getAttribute("data-reveal-by")),
+    ),
+  ]);
+  for (const opener of openers) {
+    const button = page.locator(`[data-testid="${opener}"]`);
+    if (!(await button.isVisible()) || !(await button.isEnabled())) continue;
+    await button.click();
+    await auditVisible(page, `${label}, ${opener} open`, options);
+    // A tab is closed by choosing another; everything else closes with a second press.
+    if (!opener.startsWith("tab-")) await button.click();
+  }
+  const first = page.locator('[data-testid="tab-draw"]');
+  if (await first.isVisible()) await first.click();
+}
+
+async function auditVisible(page, label, { hover: withHover = true, focus: withFocus = true } = {}) {
   await page.evaluate(installContrastHelpers);
   await page.evaluate(() => window.scrollTo(0, 0));
 

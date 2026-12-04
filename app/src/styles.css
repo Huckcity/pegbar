@@ -3074,3 +3074,33 @@ input[type="color"] {
   min-width: 0;
   max-width: 100%;
 }
+
+/* The accent ring disappears on the error banner's red; ring its buttons in ink instead. */
+.studio__error .button:focus-visible {
+  outline-color: var(--ink);
+}
+
+/* The progress of an export hangs under the Export button, over the desk. */
+.export-menu__progress {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 30;
+  width: max-content;
+  max-width: min(26rem, calc(100vw - 1.2rem));
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--ink-2);
+  box-shadow: 0 14px 36px rgb(0 0 0 / 60%);
+}
+
+@media (max-width: 560px) {
+  .export-menu__progress {
+    left: 0.6rem;
+    right: 0.6rem;
+    width: auto;
+  }
+}

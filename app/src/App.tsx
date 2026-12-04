@@ -77,6 +77,52 @@ declare global {
 }
 
 /**
+ * The export's progress, where the Export menu was a moment ago: over the desk, not in the
+ * header's row, so it neither moves the paper nor sits under another button.
+ */
+function ExportProgress() {
+  const exporting = useStoreSelector((s) => s.exporting);
+  const progress = useStoreSelector((s) => s.exportProgress);
+  if (!exporting) return null;
+  return (
+    <div className="export-bar export-menu__progress" role="status" data-testid="export-progress">
+      {progress ? (
+        <div
+          className="export-bar__meter"
+          role="progressbar"
+          aria-label="Export progress"
+          aria-valuemin={0}
+          aria-valuemax={Math.max(1, progress.total)}
+          aria-valuenow={progress.done}
+        >
+          <span
+            className="export-bar__fill"
+            style={{ width: `${Math.round((100 * progress.done) / Math.max(1, progress.total))}%` }}
+          />
+        </div>
+      ) : (
+        <span className="export-bar__pulse" aria-hidden="true" />
+      )}
+      <span>
+        {progress
+          ? progress.phase === "sound"
+            ? "Mixing the sound…"
+            : `Encoding frame ${progress.done} of ${progress.total}…`
+          : "Exporting the film… the studio still works."}
+      </span>
+      <button
+        type="button"
+        className="button button--small"
+        data-testid="export-cancel"
+        onClick={cancelExport}
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+/**
  * Export, behind one button. The panel stays mounted while it is closed so the format and size a
  * person chose are still there the next time; `data-reveal-by` names the button that opens it.
  * It closes on Escape, on a press anywhere outside it, and when an export starts.
@@ -137,6 +183,7 @@ function ExportMenu() {
           <span className="export-menu__note">The dialogue cues as a WebVTT file.</span>
         </div>
       </div>
+      <ExportProgress />
     </div>
   );
 }
@@ -365,47 +412,6 @@ export function App() {
           <p className="studio__status" data-testid="status" role="status" aria-live="polite">
             {state.status}
           </p>
-          {state.exporting ? (
-            <div className="export-bar" role="status" data-testid="export-progress">
-              {state.exportProgress ? (
-                <div
-                  className="export-bar__meter"
-                  role="progressbar"
-                  aria-label="Export progress"
-                  aria-valuemin={0}
-                  aria-valuemax={Math.max(1, state.exportProgress.total)}
-                  aria-valuenow={state.exportProgress.done}
-                >
-                  <span
-                    className="export-bar__fill"
-                    style={{
-                      width: `${Math.round(
-                        (100 * state.exportProgress.done) /
-                          Math.max(1, state.exportProgress.total),
-                      )}%`,
-                    }}
-                  />
-                </div>
-              ) : (
-                <span className="export-bar__pulse" aria-hidden="true" />
-              )}
-              <span>
-                {state.exportProgress
-                  ? state.exportProgress.phase === "sound"
-                    ? "Mixing the sound…"
-                    : `Encoding frame ${state.exportProgress.done} of ${state.exportProgress.total}…`
-                  : "Exporting the film… the studio still works."}
-              </span>
-              <button
-                type="button"
-                className="button button--small"
-                data-testid="export-cancel"
-                onClick={cancelExport}
-              >
-                Cancel
-              </button>
-            </div>
-          ) : null}
         </div>
         <div className="studio__actions">
           <button
