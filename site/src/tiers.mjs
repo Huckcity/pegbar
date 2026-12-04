@@ -1,37 +1,47 @@
 // The price table, as data. A release updates this file; the page renders it without copy edits.
-// "Included today" is what the M1 release does. Every "Coming in Mx" group is a named milestone,
-// not a promise that the feature is in the release now.
+//
+// "Included today" is what the studio does now, as the code enforces it: the engine's
+// entitlements (crates/pegbar-core/src/licence.rs) and the export check in app/src/store.ts. The
+// whole studio is free; a free export is at most FREE_LINES pixels high and carries the mark, and
+// a Pro key takes the mark off and raises the limit to PRO_LINES. "Planned" is work that is not
+// in the studio, named by what it is. A tier with `planned: true` is not on sale and has no
+// button.
 import { PRODUCT } from './config.mjs';
+
+/** The tallest export each tier writes, in pixels. */
+export const FREE_LINES = 720;
+export const PRO_LINES = 2160;
+
+export const TODAY = 'Included today';
+export const PLANNED = 'Planned';
 
 export const TIERS = [
   {
     n: '01',
     name: 'Free',
     price: PRODUCT.prices.free,
-    unit: 'to start',
-    body: 'The browser studio, with no account and no time limit.',
+    unit: 'with no account',
+    body: 'The whole studio in a browser tab, with no account and no time limit.',
     groups: [
       {
-        label: 'Included today',
+        label: TODAY,
         items: [
-          'Draw on the light table with onion skin',
-          'The exposure sheet with holds, new and duplicate sheets',
-          'Pencil, eraser and flood fill',
-          'Undo and redo',
-          'Playback at 12 or 24 frames a second',
-          'Save and reopen a .pegbar project file',
-          'Unlimited local projects',
-          'Export as GIF, PNG sequence and a sprite sheet with a JSON atlas',
-          'Export up to 720p with a small Pegbar mark',
+          'Every drawing tool: sixteen brushes, the eraser, Fill, the pencil, ink and paint channels, palettes and the brush editor',
+          'The light table, the exposure sheet, planes and scenes',
+          'Sound tracks, recording from the microphone, cues, lip-sync and captions',
+          'A camera with keyed zooms, turns and pans',
+          'Video on a reference plane, for rotoscoping',
+          'Templates, the brush, palette and paper library, and packs',
+          'Every export format: GIF, APNG, animated WebP, PNG sequence, sprite sheet with a JSON atlas, PSD, OpenRaster, WebM and MP4',
+          'Imports: PNG, PSD, OpenRaster, a zip of PNG frames and video',
+          'Publishing a film to a share link, with a place in the gallery if you want one',
+          'Saving and reopening <code>.pegbar</code> project files, with autosave in the browser',
+          `Exports up to ${FREE_LINES} pixels high, which is 1280 by 720 on the standard field, with a small “Made with Pegbar” mark`,
         ],
       },
       {
-        label: 'Coming in M2',
-        items: ['Sound tracks and cues', 'MP4 and WebM with alpha', 'APNG and WebP'],
-      },
-      {
-        label: 'Coming in M3',
-        items: ['Accounts, hosted projects and share links', '100 MB hosted storage', 'A camera that moves'],
+        label: PLANNED,
+        items: ['Accounts, with films synced across devices'],
       },
     ],
     action: `<a class="buy buy--ghost" href="${PRODUCT.appPath}">Start drawing</a>`,
@@ -41,38 +51,21 @@ export const TIERS = [
     name: 'Pro',
     price: PRODUCT.prices.pro,
     unit: 'once',
-    body: 'The full studio for one person, without the mark and with larger exports.',
+    body: 'One payment for one person. It changes two things: the mark comes off, and exports go up to full size and double size.',
     best: true,
     groups: [
       {
-        label: 'Included today',
+        label: TODAY,
         items: [
-          'Everything in Free, without the Pegbar mark',
-          'Export up to 1080p',
-          'GIF, PNG sequence and sprite sheets with a JSON atlas',
+          'Everything in Free',
+          'No mark on exports or published films',
+          `Exports up to ${PRO_LINES} pixels high: Field size, 1920 by 1080, and Double, 3840 by 2160, on the standard field`,
+          'A licence key by email after checkout, pasted into the Film tab of the studio',
         ],
       },
       {
-        label: 'Coming in M2',
-        items: [
-          'Sound tracks and cues',
-          'MP4, WebM with alpha, APNG and WebP',
-          'PSD and OpenRaster in and out',
-        ],
-      },
-      {
-        label: 'Coming in M3',
-        items: [
-          '4K export',
-          'A camera that moves',
-          'Accounts, hosted projects and share links',
-          'Rotoscope and lip-sync',
-          'Every brush and paper pack',
-        ],
-      },
-      {
-        label: 'Coming in M4',
-        items: ['Scripting', 'The desktop app with an offline licence key'],
+        label: PLANNED,
+        items: ['The desktop app with an offline licence key', 'Scripting'],
       },
     ],
     action: `<a class="buy" href="${PRODUCT.proLink}">Buy Pro, ${PRODUCT.prices.pro} once</a>`,
@@ -81,45 +74,40 @@ export const TIERS = [
     n: '03',
     name: 'Studio',
     price: PRODUCT.prices.studio,
-    unit: 'per seat, per month',
-    body: 'For a small team working on the same film.',
+    unit: 'per seat, per month, when it opens',
+    body: 'Studio is not on sale yet. It is planned for a small team working on the same film, and none of it is in the studio today.',
+    planned: true,
     groups: [
       {
-        label: 'Included today',
-        items: ['The M1 studio, on Free and Pro today'],
-      },
-      {
-        label: 'Coming in M3',
+        label: PLANNED,
         items: [
-          'Studio billing, with Pro for every seat',
-          'Accounts and hosted projects',
+          'Pro for every seat',
           'A shared library',
           'Review links with comments pinned to a frame',
-          '8K export',
-          '100 GB per seat',
+          'Batch rendering',
+          `Exports above ${PRO_LINES} pixels high`,
         ],
       },
-      {
-        label: 'Coming in M4',
-        items: ['Batch rendering'],
-      },
     ],
-    action: `<a class="buy buy--ghost" href="mailto:${PRODUCT.support}?subject=Pegbar%20Studio">Ask about Studio</a>`,
+    action: '',
   },
   {
     n: '04',
     name: 'Content packs',
     price: PRODUCT.prices.packs,
-    unit: 'each',
-    body: 'Brushes and paper for the studio.',
+    unit: 'each, not on sale yet',
+    body: 'Brushes, paper stocks and palettes to add to the library. No pack is on sale yet.',
     groups: [
       {
-        label: 'Included today',
-        items: ['The starter brushes and paper in the studio'],
+        label: TODAY,
+        items: [
+          'Two packs in the Library tab, both free: the Pegbar starter pack, and Ink and paper',
+          'Your own brushes exported as a pack, and any pack imported from a file',
+        ],
       },
       {
-        label: 'Coming in M3',
-        items: ['Brush packs and paper stocks for sale'],
+        label: PLANNED,
+        items: ['Paid packs'],
       },
     ],
     action: '',

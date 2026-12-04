@@ -51,7 +51,7 @@ Do:
 - "A film is a stack of paper."
 - "A hold is the same number down the column."
 - "The whole film is twenty-four frames, one second."
-- "Pixels come across as PNG. Timing comes across when you rebuild it on the film strip."
+- "Pixels come across as PNG. Timing comes across when you rebuild it on the exposure sheet."
 - "There is one session cookie and no analytics cookies."
 
 Don't:
@@ -60,13 +60,14 @@ Don't:
 - "No subscriptions. Just art." (set-up-and-twist)
 - "The future of animation is here." (a claim with nothing behind it)
 - "Cancel any time. No contracts. No surprises." (three fragments saying one thing)
-- "Coming soon" or "on the roadmap" (name the milestone instead: "Coming in M2")
+- "Coming soon", "on the roadmap" or a milestone code such as "Coming in M2" (say "Planned" and name the feature)
 
 ## Verification
 
 - 1280 px and 380 px screenshots of all fifteen pages in `site/docs/`: the home page, getting started, the manual, switching, the eight pages under “What you can make”, terms, privacy and the 404 page.
 - `npm run build` writes the static site, and the price is on the first screen and in the price table.
-- The price table keeps M1 under “Included today” and names M2, M3 or M4 for every later feature; the hero and footer describe the browser studio, not the M4 desktop app.
+- The price table lists what the studio does now under “Included today” and names each unbuilt feature under “Planned”; a tier that is not on sale has no button. The hero and footer describe the browser studio.
+- The studio pictures in `static/made/` are retaken from the built studio with `node tools/shots.mjs --app <url of app/dist>`.
 - The built studio is mounted at `/app/` when `../app/dist` exists; the site CSP and the app CSP are separate rules in `_headers`.
 - `~/.agents/skills/tools/copy-lint.sh --file` clean on every rendered page.
 - No paragraph has a measure cap; the container is the only width limit.
