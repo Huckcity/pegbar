@@ -1,19 +1,38 @@
-//! Pegbar's canvas: one flat premultiplied RGBA8 buffer per drawing channel, and the store that
-//! holds them.
+//! Pegbar's canvas: premultiplied RGBA8 pixels held as 256x256 tiles, allocated only where
+//! something has been drawn, and the store that holds the canvases.
 //!
-//! The spine keeps a whole canvas in one allocation. The trait is what everything else depends
-//! on, so a tiled store can replace this without touching a caller.
+//! A blank 1080p drawing costs a map and a size, not eight megabytes. Reads of missing tiles
+//! return transparent pixels without allocating; writes allocate the tiles they touch. The whole
+//! flat image is materialised only for callers of [`Canvas::pixels`], and cached until the next
+//! write.
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use pegbar_core::prelude::*;
 
+/// The edge of one tile, in pixels.
+pub const TILE: u32 = 256;
+
+/// Bytes in one full tile.
+pub(crate) const TILE_BYTES: usize = (TILE * TILE * 4) as usize;
+
 /// One drawing channel's pixels.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Canvas {
     size: Size,
-    data: Vec<u8>,
+    /// Allocated tiles, keyed by tile column and row. Edge tiles are full size; only the part
+    /// inside the canvas is ever read or written.
+    tiles: BTreeMap<(u32, u32), Vec<u8>>,
     dirty: Vec<Rect>,
+    /// The flat image, built on demand by [`Canvas::pixels`].
+    flat: OnceLock<Vec<u8>>,
+}
+
+impl PartialEq for Canvas {
+    fn eq(&self, other: &Self) -> bool {
+        self.size == other.size && self.tiles == other.tiles && self.dirty == other.dirty
+    }
 }
 
 impl Canvas {
@@ -21,30 +40,69 @@ impl Canvas {
     pub fn new(size: Size) -> Self {
         Canvas {
             size,
-            data: vec![0; size.area() as usize * 4],
+            tiles: BTreeMap::new(),
             dirty: Vec::new(),
+            flat: OnceLock::new(),
         }
     }
 
-    /// The whole canvas: `size.h` rows of `size.w * 4` bytes.
+    /// The whole canvas: `size.h` rows of `size.w * 4` bytes, materialised and cached.
+    ///
+    /// This copies the tiles into one allocation; drawing code should use the [`Raster`]
+    /// rectangle methods instead so it never pays for empty space.
     pub fn pixels(&self) -> &[u8] {
-        &self.data
-    }
-
-    /// The whole canvas, mutably.
-    pub fn pixels_mut(&mut self) -> &mut [u8] {
-        &mut self.data
+        self.flat.get_or_init(|| {
+            let mut out = vec![0u8; self.size.area() as usize * 4];
+            for row in 0..self.size.h as usize {
+                self.copy_row_out(
+                    row as i32,
+                    0,
+                    self.size.w as usize,
+                    &mut out,
+                    row * self.size.w as usize,
+                );
+            }
+            out
+        })
     }
 
     /// Record that `rect` changed.
     pub fn mark_dirty(&mut self, rect: Rect) {
+        if rect.is_empty() {
+            return;
+        }
         if !self.dirty.contains(&rect) {
             self.dirty.push(rect);
         }
     }
 
-    fn index(&self, x: i32, y: i32) -> usize {
-        (y as usize * self.size.w as usize + x as usize) * 4
+    /// Allocate the tile at `(tx, ty)` if it does not exist yet.
+    fn tile_mut(&mut self, tx: u32, ty: u32) -> &mut Vec<u8> {
+        self.tiles
+            .entry((tx, ty))
+            .or_insert_with(|| vec![0; TILE_BYTES])
+    }
+
+    /// Copy one row of `rect` out of the tiles into `out` (which is laid out as `rect`).
+    fn copy_row_out(&self, y: i32, x: i32, width: usize, out: &mut [u8], out_row: usize) {
+        let ty = y as u32 / TILE;
+        let ty_off = (y as u32 % TILE) as usize;
+        let mut col = 0usize;
+        while col < width {
+            let x_at = x + col as i32;
+            let tx = x_at as u32 / TILE;
+            let tx_off = (x_at as u32 % TILE) as usize;
+            let run = (width - col).min((TILE as usize) - tx_off);
+            let dst = (out_row + col) * 4;
+            match self.tiles.get(&(tx, ty)) {
+                Some(tile) => {
+                    let src = (ty_off * TILE as usize + tx_off) * 4;
+                    out[dst..dst + run * 4].copy_from_slice(&tile[src..src + run * 4]);
+                }
+                None => out[dst..dst + run * 4].fill(0),
+            }
+            col += run;
+        }
     }
 
     fn check(&self, rect: Rect, bytes: usize) -> Result<()> {
@@ -71,22 +129,54 @@ impl Raster for Canvas {
 
     fn read_rect(&self, rect: Rect, out: &mut [u8]) -> Result<()> {
         self.check(rect, out.len())?;
-        let row_bytes = rect.w as usize * 4;
+        if let Some(flat) = self.flat.get() {
+            let row_bytes = rect.w as usize * 4;
+            for row in 0..rect.h as usize {
+                let from = ((rect.y as usize + row) * self.size.w as usize + rect.x as usize) * 4;
+                out[row * row_bytes..(row + 1) * row_bytes]
+                    .copy_from_slice(&flat[from..from + row_bytes]);
+            }
+            return Ok(());
+        }
         for row in 0..rect.h as usize {
-            let from = self.index(rect.x, rect.y + row as i32);
-            out[row * row_bytes..(row + 1) * row_bytes]
-                .copy_from_slice(&self.data[from..from + row_bytes]);
+            self.copy_row_out(
+                rect.y + row as i32,
+                rect.x,
+                rect.w as usize,
+                out,
+                row * rect.w as usize,
+            );
         }
         Ok(())
     }
 
     fn write_rect(&mut self, rect: Rect, src: &[u8]) -> Result<()> {
         self.check(rect, src.len())?;
+        if rect.is_empty() {
+            return Ok(());
+        }
+        // Any cached flat image is stale from here on.
+        self.flat = OnceLock::new();
         let row_bytes = rect.w as usize * 4;
         for row in 0..rect.h as usize {
-            let at = self.index(rect.x, rect.y + row as i32);
-            self.data[at..at + row_bytes]
-                .copy_from_slice(&src[row * row_bytes..(row + 1) * row_bytes]);
+            let y = rect.y + row as i32;
+            let ty = y as u32 / TILE;
+            let ty_off = (y as u32 % TILE) as usize;
+            let src_row = &src[row * row_bytes..(row + 1) * row_bytes];
+            let mut col = 0usize;
+            while col < rect.w as usize {
+                let x = rect.x + col as i32;
+                let tx = x as u32 / TILE;
+                let tx_off = (x as u32 % TILE) as usize;
+                let run = (rect.w as usize - col).min((TILE as usize) - tx_off);
+                let run_bytes = &src_row[col * 4..(col + run) * 4];
+                if self.tiles.contains_key(&(tx, ty)) || run_bytes.iter().any(|b| *b != 0) {
+                    let tile = self.tile_mut(tx, ty);
+                    let at = (ty_off * TILE as usize + tx_off) * 4;
+                    tile[at..at + run * 4].copy_from_slice(run_bytes);
+                }
+                col += run;
+            }
         }
         self.mark_dirty(rect);
         Ok(())
@@ -101,16 +191,21 @@ impl Raster for Canvas {
     }
 
     fn clear(&mut self) {
-        self.data.iter_mut().for_each(|b| *b = 0);
+        self.tiles.clear();
+        self.flat = OnceLock::new();
+        self.dirty.clear();
         self.mark_dirty(self.size.as_rect());
     }
 
     fn is_blank(&self) -> bool {
-        self.data.chunks_exact(4).all(|p| p[3] == 0)
+        self.tiles
+            .values()
+            .all(|tile| tile.chunks_exact(4).all(|p| p[3] == 0))
     }
 
     fn memory_bytes(&self) -> usize {
-        self.data.len()
+        let flat = self.flat.get().map_or(0, Vec::len);
+        std::mem::size_of::<Self>() + self.tiles.len() * TILE_BYTES + flat
     }
 }
 
@@ -182,22 +277,26 @@ impl RasterStore for Store {
             return Ok(());
         }
         let (dx, dy) = anchor.offset(canvas.size, size);
+        // The columns of the old canvas that land inside the new one.
+        let sx0 = (-dx).max(0);
+        let sx1 = (canvas.size.w as i32).min(size.w as i32 - dx);
+        let mut row = Vec::new();
         let mut next = Canvas::new(size);
-        for y in 0..canvas.size.h as i32 {
-            let ty = y + dy;
-            if ty < 0 || ty >= size.h as i32 {
-                continue;
-            }
-            for x in 0..canvas.size.w as i32 {
-                let tx = x + dx;
-                if tx < 0 || tx >= size.w as i32 {
+        if sx1 > sx0 {
+            row.resize((sx1 - sx0) as usize * 4, 0);
+            for y in 0..canvas.size.h as i32 {
+                let ty = y + dy;
+                if ty < 0 || ty >= size.h as i32 {
                     continue;
                 }
-                let from = canvas.index(x, y);
-                let to = next.index(tx, ty);
-                next.data[to..to + 4].copy_from_slice(&canvas.data[from..from + 4]);
+                canvas.read_rect(Rect::new(sx0, y, (sx1 - sx0) as u32, 1), &mut row)?;
+                if row.iter().all(|b| *b == 0) {
+                    continue;
+                }
+                next.write_rect(Rect::new(sx0 + dx, ty, (sx1 - sx0) as u32, 1), &row)?;
             }
         }
+        next.dirty.clear();
         next.mark_dirty(size.as_rect());
         *canvas = next;
         Ok(())
@@ -278,6 +377,89 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_1080p_drawing_costs_almost_nothing() {
+        let canvas = Canvas::new(Size::new(1920, 1080));
+        assert!(canvas.is_blank());
+        assert!(
+            canvas.memory_bytes() < 64 * 1024,
+            "a blank 1080p canvas must not allocate eight megabytes, got {}",
+            canvas.memory_bytes()
+        );
+        let mut out = vec![0u8; 64 * 64 * 4];
+        canvas
+            .read_rect(Rect::new(900, 500, 64, 64), &mut out)
+            .expect("read");
+        assert!(out.iter().all(|b| *b == 0), "missing tiles read as nothing");
+        assert!(canvas.memory_bytes() < 64 * 1024, "reads do not allocate");
+    }
+
+    #[test]
+    fn only_touched_tiles_are_allocated_and_clear_frees_them() {
+        let mut canvas = Canvas::new(Size::new(1920, 1080));
+        let before = canvas.memory_bytes();
+        canvas
+            .write_rect(Rect::new(1000, 700, 8, 8), &[7u8; 8 * 8 * 4])
+            .expect("write");
+        let after = canvas.memory_bytes();
+        assert!(after > before);
+        assert!(
+            after < before + TILE_BYTES + 4096,
+            "one small mark allocates one tile, not the image"
+        );
+        assert!(!canvas.is_blank());
+        canvas.clear();
+        assert!(canvas.is_blank());
+        assert_eq!(canvas.memory_bytes(), before);
+        assert_eq!(canvas.dirty(), &[Size::new(1920, 1080).as_rect()]);
+    }
+
+    #[test]
+    fn writes_of_transparent_pixels_do_not_allocate() {
+        let mut canvas = Canvas::new(Size::new(512, 512));
+        let before = canvas.memory_bytes();
+        canvas
+            .write_rect(Rect::new(10, 10, 32, 32), &[0u8; 32 * 32 * 4])
+            .expect("write");
+        assert_eq!(canvas.memory_bytes(), before);
+    }
+
+    #[test]
+    fn rectangles_straddling_tiles_round_trip() {
+        let mut canvas = Canvas::new(Size::new(600, 300));
+        let rect = Rect::new(250, 250, 12, 12);
+        let pixels: Vec<u8> = (0..rect.area() * 4).map(|i| (i % 251) as u8).collect();
+        canvas.write_rect(rect, &pixels).expect("write");
+        let mut out = vec![0u8; pixels.len()];
+        canvas.read_rect(rect, &mut out).expect("read");
+        assert_eq!(out, pixels);
+        let mut row = vec![0u8; 300 * 4];
+        canvas
+            .read_rect(Rect::new(0, 253, 300, 1), &mut row)
+            .expect("read row");
+        assert!(
+            row.iter().any(|b| *b != 0),
+            "the mark survives a row read across the seam"
+        );
+    }
+
+    #[test]
+    fn pixels_materialises_the_whole_canvas_and_invalidates() {
+        let mut canvas = Canvas::new(Size::new(300, 10));
+        canvas
+            .write_rect(Rect::new(299, 9, 1, 1), &[1, 2, 3, 4])
+            .expect("write");
+        let flat = canvas.pixels().to_vec();
+        assert_eq!(flat.len(), 300 * 10 * 4);
+        assert_eq!(&flat[(9 * 300 + 299) * 4..][..4], [1, 2, 3, 4]);
+        canvas
+            .write_rect(Rect::new(0, 0, 1, 1), &[9, 9, 9, 9])
+            .expect("write again");
+        let flat = canvas.pixels();
+        assert_eq!(&flat[..4], [9, 9, 9, 9]);
+        assert_eq!(&flat[(9 * 300 + 299) * 4..][..4], [1, 2, 3, 4]);
+    }
+
+    #[test]
     fn resize_keeps_what_fits_and_anchors_it() {
         let mut store = Store::new();
         store
@@ -313,6 +495,38 @@ mod tests {
     }
 
     #[test]
+    fn resize_across_tile_seams_keeps_pigment() {
+        let mut store = Store::new();
+        store
+            .create(DrawingId(1), Channel::Pencil, Size::new(300, 300))
+            .expect("create");
+        store
+            .canvas_mut(DrawingId(1), Channel::Pencil)
+            .expect("canvas")
+            .write_rect(Rect::new(255, 255, 2, 2), &[5u8; 16])
+            .expect("write");
+        store
+            .resize(
+                DrawingId(1),
+                Channel::Pencil,
+                Size::new(280, 280),
+                Anchor::TopLeft,
+            )
+            .expect("resize");
+        let canvas = store.canvas(DrawingId(1), Channel::Pencil).expect("canvas");
+        let mut out = vec![0u8; 4];
+        canvas
+            .read_rect(Rect::new(255, 255, 1, 1), &mut out)
+            .expect("read");
+        assert_eq!(out, [5, 5, 5, 5]);
+        let mut gone = vec![0u8; 4];
+        canvas
+            .read_rect(Rect::new(279, 279, 1, 1), &mut gone)
+            .expect("read");
+        assert_eq!(gone, [0, 0, 0, 0]);
+    }
+
+    #[test]
     fn creating_twice_is_an_error_and_removing_twice_is_an_error() {
         let mut store = Store::new();
         store
@@ -344,5 +558,27 @@ mod tests {
             .clone_channel(DrawingId(1), DrawingId(2), Channel::Paint)
             .is_err());
         assert_eq!(store.channels(DrawingId(2)), vec![Channel::Paint]);
+        let mut out = vec![0u8; 16];
+        store
+            .canvas(DrawingId(2), Channel::Paint)
+            .expect("copy")
+            .read_rect(Size::new(2, 2).as_rect(), &mut out)
+            .expect("read");
+        assert_eq!(out, [7u8; 16]);
+    }
+
+    #[test]
+    fn a_whole_canvas_patch_round_trips_through_the_tiles() {
+        let mut canvas = Canvas::new(Size::new(600, 600));
+        let all = Size::new(600, 600).as_rect();
+        let before = canvas.pixels().to_vec();
+        let mut after = before.clone();
+        for (i, b) in after.iter_mut().enumerate() {
+            *b = (i % 256) as u8;
+        }
+        canvas.write_rect(all, &after).expect("write");
+        let mut back = vec![0u8; after.len()];
+        canvas.read_rect(all, &mut back).expect("read");
+        assert_eq!(back, after);
     }
 }
