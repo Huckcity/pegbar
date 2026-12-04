@@ -24,10 +24,21 @@ import {
   slipPlane,
   useStoreSelector,
 } from "./store";
-import type { CueKind, Film, Scene } from "./model";
+import type { CueKind, Film, Plane, Scene } from "./model";
 
 function planeLetter(index: number): string {
   return String.fromCharCode(65 + (index % 26));
+}
+
+/**
+ * A plane's name as a person needs to read it. A reference plane is a guide, not content: it
+ * draws over the paper while you trace but every export leaves it out, so the sheet says so
+ * wherever it names the column.
+ */
+function planeLabel(plane: Plane): string {
+  return plane.kind === "reference"
+    ? `${plane.name}, a reference plane of guides that never export`
+    : plane.name;
 }
 
 /**
@@ -106,12 +117,13 @@ const SheetRows = memo(function SheetRows({
             </td>
             {row.cells.map((cell, index) => {
               const plane = scene.planes[index]!;
+              const name = planeLabel(plane);
               const label =
                 cell.drawing === null
-                  ? `Frame ${row.frame + 1}, ${plane.name}: empty`
+                  ? `Frame ${row.frame + 1}, ${name}: empty`
                   : cell.held
-                    ? `Frame ${row.frame + 1}, ${plane.name}: ${cell.name} held from frame ${cell.runStart + 1}`
-                    : `Frame ${row.frame + 1}, ${plane.name}: drawing ${cell.name}`;
+                    ? `Frame ${row.frame + 1}, ${name}: ${cell.name} held from frame ${cell.runStart + 1}`
+                    : `Frame ${row.frame + 1}, ${name}: drawing ${cell.name}`;
               return (
                 <td key={plane.id} className="sheet__cell">
                   <button
@@ -167,7 +179,11 @@ export const ExposureSheet = memo(function ExposureSheet() {
   const active = scene.planes.find((plane) => plane.id === planeId) ?? scene.planes[0]!;
   const activeIndex = scene.planes.findIndex((plane) => plane.id === active.id);
   const hasCues = scene.cues.length > 0;
-  const addCount = holdCount(holdText);
+  const requested = Number.parseInt(holdText, 10);
+  // A negative is not a smaller hold: it is a request to delete frames, which lives on another
+  // button. Say so rather than quietly turning it into one frame.
+  const negative = Number.isFinite(requested) && requested < 0;
+  const addCount = negative ? 0 : holdCount(holdText);
   const run = runAt(exposureRuns(active), frame);
   const runAfter = (run?.len ?? 0) + addCount;
 
@@ -178,6 +194,7 @@ export const ExposureSheet = memo(function ExposureSheet() {
           <h2 id="sheet-title">Exposure sheet</h2>
           <p className="panel__sub">
             {scene.name} · {scene.length} {scene.length === 1 ? "frame" : "frames"} · {active.name}
+            {active.kind === "reference" ? " (guides: they do not export)" : ""}
           </p>
         </div>
       </header>
@@ -201,18 +218,28 @@ export const ExposureSheet = memo(function ExposureSheet() {
                   <button
                     type="button"
                     className={
-                      plane.id === active.id
+                      (plane.id === active.id
                         ? "sheet__plane sheet__plane--active"
-                        : "sheet__plane"
+                        : "sheet__plane") +
+                      (plane.kind === "reference" ? " sheet__plane--reference" : "")
                     }
                     aria-pressed={plane.id === active.id}
-                    aria-label={`Work on sheet column ${planeLetter(index)}, ${plane.name}`}
+                    aria-label={`Work on sheet column ${planeLetter(index)}, ${planeLabel(plane)}`}
                     onClick={() => selectPlane(plane.id)}
                   >
                     <span className="sheet__plane-letter" aria-hidden="true">
                       {planeLetter(index)}
                     </span>
                     {plane.name}
+                    {plane.kind === "reference" ? (
+                      <span
+                        className="sheet__plane-tag"
+                        aria-hidden="true"
+                        title="A reference plane is a guide: it draws over the paper but never exports"
+                      >
+                        guides · no export
+                      </span>
+                    ) : null}
                   </button>
                 </th>
               ))}
@@ -240,9 +267,10 @@ export const ExposureSheet = memo(function ExposureSheet() {
           type="button"
           className="button"
           data-testid="hold-apply"
+          disabled={negative}
           onClick={() => holdFrames(addCount)}
         >
-          Add {addCount} {addCount === 1 ? "frame" : "frames"}
+          {negative ? "Add frames" : `Add ${addCount} ${addCount === 1 ? "frame" : "frames"}`}
         </button>
         <button
           type="button"
@@ -262,11 +290,17 @@ export const ExposureSheet = memo(function ExposureSheet() {
         >
           +2
         </button>
-        <span className="sheet__result" aria-live="polite">
-          {run
-            ? `Held for ${run.len}; adding ${addCount} makes it ${runAfter}`
-            : `Adds ${addCount} blank ${addCount === 1 ? "frame" : "frames"}`}
-        </span>
+        {negative ? (
+          <span className="sheet__result sheet__result--error" role="alert" data-testid="hold-error">
+            A hold cannot be negative. Use Delete frame to take frames away.
+          </span>
+        ) : (
+          <span className="sheet__result" aria-live="polite">
+            {run
+              ? `Held for ${run.len}; adding ${addCount} makes it ${runAfter}`
+              : `Adds ${addCount} blank ${addCount === 1 ? "frame" : "frames"}`}
+          </span>
+        )}
         <button
           type="button"
           className="button"
@@ -406,7 +440,9 @@ export const ExposureSheet = memo(function ExposureSheet() {
       </form>
 
       <p className="sheet__foot">
-        Column {planeLetter(activeIndex)} · {active.name}. Select a column to time that plane.
+        Column {planeLetter(activeIndex)} · {active.name}
+        {active.kind === "reference" ? " (guides: they do not export)" : ""}. Select a column to
+        time that plane.
       </p>
     </section>
   );

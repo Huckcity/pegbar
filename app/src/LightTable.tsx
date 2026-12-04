@@ -7,6 +7,7 @@
  */
 
 import { memo, useEffect, useRef } from "react";
+import { CaptionsOverlay } from "./CaptionsOverlay";
 import {
   activeScene,
   currentDrawing,
@@ -64,6 +65,11 @@ export const LightTable = memo(function LightTable() {
   const name = drawingName(film, drawingId);
   const length = film ? activeScene(film).length : 0;
   const blank = film !== null && drawingId === null;
+  // A reference plane is a guide under the drawing hand. Say so on the paper itself, so a sheet
+  // of construction lines is never mistaken for the film's art.
+  const referenceVisible =
+    film !== null &&
+    activeScene(film).planes.some((plane) => plane.kind === "reference" && plane.visible);
 
   return (
     <div className="table">
@@ -123,6 +129,12 @@ export const LightTable = memo(function LightTable() {
               Blank sheet. Put the pencil down and draw the first line.
             </p>
           ) : null}
+          {referenceVisible ? (
+            <p className="reference-badge" data-testid="reference-badge">
+              Reference guides · they do not export
+            </p>
+          ) : null}
+          <CaptionsOverlay />
         </div>
       </div>
       <p className="table__caption" data-testid="caption" id="table-caption">

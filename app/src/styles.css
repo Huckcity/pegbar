@@ -303,6 +303,11 @@ kbd {
   white-space: nowrap;
 }
 
+.sheet__result--error {
+  color: #8a2f1c;
+  white-space: normal;
+}
+
 .studio__film {
   font-family: var(--mono);
   font-size: 0.7rem;
@@ -713,6 +718,18 @@ input[type="color"] {
   opacity: 1;
 }
 
+.button--danger {
+  background: #7a2516;
+  border-color: #a43725;
+  color: #ffe9e3;
+  font-weight: 600;
+}
+
+.button--danger:hover:not(:disabled) {
+  background: #92301d;
+  border-color: #c14630;
+}
+
 .button--wide {
   width: 100%;
   justify-content: flex-start;
@@ -970,6 +987,25 @@ input[type="color"] {
   font-family: var(--mono);
   font-size: 0.7rem;
   text-align: center;
+}
+
+/* A reference plane's guides are visible on the paper but are not the film. The badge sits on
+   the sheet itself, out of the way of the pointer. */
+.reference-badge {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 2;
+  margin: 0;
+  padding: 0.1rem 0.4rem 0.12rem;
+  border: 1px solid #b7a684;
+  border-radius: 3px;
+  background: rgb(242 236 221 / 92%);
+  color: #4a3b26;
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.02em;
+  pointer-events: none;
 }
 
 /* ------------------------------------------------------------------ first run */
@@ -1277,6 +1313,22 @@ input[type="color"] {
   background: var(--grease);
   border-color: var(--grease);
   color: #fff;
+}
+
+/* A reference plane is guides, not art: say so in its column rather than letting its name read
+   like the picture's content. */
+.sheet__plane--reference {
+  flex-wrap: wrap;
+  white-space: normal;
+  row-gap: 0.08rem;
+}
+
+.sheet__plane-tag {
+  flex-basis: 100%;
+  color: #4b4132;
+  font-size: 0.52rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 
 .sheet__row:nth-child(even) td,
@@ -2221,8 +2273,6 @@ input[type="color"] {
   display: flex;
   flex-direction: column;
   gap: 0.18rem;
-  max-height: 18rem;
-  overflow-y: auto;
   padding-right: 0.15rem;
 }
 
@@ -2230,6 +2280,9 @@ input[type="color"] {
   display: flex;
   align-items: flex-end;
   gap: 0.35rem;
+  margin-top: 0.4rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--line-soft);
 }
 
 .brush-editor__save .field {
@@ -2512,17 +2565,43 @@ input[type="color"] {
   border-top: 1px solid var(--line-soft);
 }
 
-.publish-dialog__links input {
+.publish-dialog__links textarea {
+  display: block;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  resize: none;
   font-family: var(--mono);
   font-size: 0.72rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.publish-dialog__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  background: rgb(239 122 98 / 8%);
+}
+
+.publish-dialog__confirm p {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text);
 }
 
 .field__label-note {
+  min-width: 0;
   font-family: var(--mono);
   font-size: 0.64rem;
   color: var(--grease);
-  white-space: nowrap;
+  text-align: right;
+  white-space: normal;
 }
 
 @media (max-width: 520px) {

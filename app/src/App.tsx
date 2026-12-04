@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from "react";
 import { CameraLane } from "./CameraLane";
-import { CaptionsDownload, CaptionsOverlay, CaptionsToggle } from "./CaptionsOverlay";
+import { CaptionsDownload, CaptionsToggle } from "./CaptionsOverlay";
 import { ExportBar } from "./ExportBar";
 import { ExposureSheet } from "./ExposureSheet";
 import { FirstRun } from "./FirstRun";
@@ -302,7 +302,6 @@ export function App() {
           {state.firstRun && state.ready ? <FirstRun onShowKeys={() => setKeysOpen(true)} /> : null}
           <div className="stage__table">
             <LightTable />
-            <CaptionsOverlay />
             <CaptionsToggle />
           </div>
           <CameraLane />

@@ -48,8 +48,12 @@ export function captionCues(film: Film, fps: number): CaptionCue[] {
       const startMs = ((firstFrame + line.frame) * 1000) / rate;
       const next = lines[index + 1];
       const naturalEnd = next ? ((firstFrame + next.frame) * 1000) / rate : sceneEndMs;
-      const start = Math.round(startMs);
-      const end = Math.round(Math.min(naturalEnd, startMs + CAPTION_CAP_MS));
+      // A frame's time usually falls between milliseconds. Round the start down so the caption is
+      // on screen from the very frame it is written on (rounding up hid it on that frame); round
+      // the end down too, so a line ends exactly where the next one starts rather than overlapping
+      // it by a fraction of a millisecond.
+      const start = Math.floor(startMs);
+      const end = Math.floor(Math.min(naturalEnd, startMs + CAPTION_CAP_MS));
       // Two lines on one frame: the later one is the one that speaks.
       if (end > start) captions.push({ startMs: start, endMs: end, text: line.text });
     }

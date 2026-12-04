@@ -128,6 +128,22 @@ describe("the captions the studio writes", () => {
     expect(captionCues(picture, 24)).toEqual([{ startMs: 0, endMs: 2_000, text: "Second" }]);
   });
 
+  it("starts a caption on the frame it is written on when the frame's time falls between milliseconds", () => {
+    const picture = film([scene(1, 48, [cue(1, 1, "dialogue", "Off the grid")])]);
+    const cues = captionCues(picture, 24);
+    expect(cues).toEqual([{ startMs: 41, endMs: 2_000, text: "Off the grid" }]);
+    expect(captionAt(cues, frameTimeMs(picture, 1, 1, 24))).toBe("Off the grid");
+  });
+
+  it("hands the next line its frame rather than overlapping the one before", () => {
+    const picture = film([
+      scene(1, 48, [cue(1, 0, "dialogue", "First"), cue(2, 1, "dialogue", "Second")]),
+    ]);
+    const cues = captionCues(picture, 24);
+    expect(cues.map((line) => line.startMs)).toEqual([0, 41]);
+    expect(captionAt(cues, frameTimeMs(picture, 1, 1, 24))).toBe("Second");
+  });
+
   it("writes an empty file when there is no dialogue", () => {
     const picture = film([scene(1, 24, [cue(1, 0, "sfx", "a bell")])]);
     expect(buildCaptions(picture, 24)).toBe("WEBVTT\n");

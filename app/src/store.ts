@@ -869,15 +869,22 @@ export function holdFrames(count: number): void {
   });
 }
 
-/** Remove `count` frames from this one. */
+/** Remove `count` frames from this one, saying when camera keys went with them. */
 export function deleteFrames(count: number): void {
   guard(() => {
     const film = state.film;
     if (!film || count <= 0) return;
     const engine_ = requireEngine();
     const scene = activeScene(film);
+    const keysBefore = scene.camera.keys.length;
     engine_.removeFrames(scene.id, state.frame, count);
-    state.status = `Removed ${count} ${count === 1 ? "frame" : "frames"}`;
+    const keysAfter = activeScene(engine_.film()).camera.keys.length;
+    const lost = Math.max(0, keysBefore - keysAfter);
+    state.status =
+      `Removed ${count} ${count === 1 ? "frame" : "frames"}` +
+      (lost > 0
+        ? `; ${lost} camera ${lost === 1 ? "key" : "keys"} went with it`
+        : "");
     refreshFilm();
   });
 }
@@ -1797,6 +1804,27 @@ function exportOpts(
   };
 }
 
+/**
+ * The engine's sentence when an export taller than the tier allows would be refused, or null when
+ * it fits. The studio asks this before it serialises the film or starts a worker, so a free-tier
+ * person is told at the click rather than after the work.
+ */
+function tierRefusal(height: number): EngineError | null {
+  const entitlements = state.entitlements;
+  if (!entitlements || entitlements.maxExportHeight <= 0) return null;
+  if (height <= entitlements.maxExportHeight) return null;
+  const tier =
+    entitlements.tier === "free"
+      ? "Free"
+      : entitlements.tier === "pro"
+        ? "Pro"
+        : "Studio";
+  return new EngineError(
+    "licence",
+    `${tier} exports are limited to ${entitlements.maxExportHeight} lines; this one is ${height}`,
+  );
+}
+
 /** Choose the export size as a fraction of the field. */
 export function setExportScale(scale: number): void {
   state.exportScale = Math.min(Math.max(scale, 0.05), 2);
@@ -1935,6 +1963,12 @@ export async function exportFilm(format: ExportFormat): Promise<void> {
     emit();
     return;
   }
+  const height = Math.max(1, Math.round(film.field.h * state.exportScale));
+  const refusal = tierRefusal(height);
+  if (refusal) {
+    fail(refusal);
+    return;
+  }
   exportCancelled = false;
   state.exporting = true;
   state.exportProgress = null;
@@ -1979,6 +2013,9 @@ export async function exportFilmBytes(
   if (state.exporting) {
     throw new EngineError("busy", "An export is already running. Wait for it to finish.");
   }
+  const height = Math.max(1, Math.round(state.film.field.h * scale));
+  const refusal = tierRefusal(height);
+  if (refusal) throw refusal;
   exportCancelled = false;
   state.exporting = true;
   state.exportProgress = null;

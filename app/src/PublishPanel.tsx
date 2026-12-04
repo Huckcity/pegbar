@@ -29,6 +29,66 @@ function sentenceOf(error: unknown): string {
     : "The film could not be published. Try again in a moment.";
 }
 
+/**
+ * One published link, shown whole. A long URL is clipped inside a one-line text field, so the
+ * field is a read-only textarea that wraps it and grows to fit; the test ids the journeys read
+ * still sit on an element whose `value` is the link.
+ */
+function LinkField({
+  label,
+  note,
+  testId,
+  value,
+}: {
+  label: string;
+  note?: string;
+  testId: string;
+  value: string;
+}) {
+  const area = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const element = area.current;
+    if (!element) return;
+    let fittedWidth = -1;
+    const fit = () => {
+      element.style.height = "auto";
+      element.style.height = `${element.scrollHeight + 1}px`;
+    };
+    // A dialog that is closed has no width, so the first fit measures nothing. Watch the field's
+    // width: opening the dialog and resizing the window both change it, and each needs a new fit;
+    // the height change this causes is ignored so the observer cannot loop.
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? 0;
+      if (width === fittedWidth) return;
+      fittedWidth = width;
+      fit();
+    });
+    observer.observe(element);
+    fit();
+    return () => observer.disconnect();
+  }, [value]);
+
+  return (
+    <label className="field">
+      <span className="field__label">
+        {label}
+        {note ? <span className="field__label-note">{note}</span> : null}
+      </span>
+      <textarea
+        ref={area}
+        readOnly
+        rows={1}
+        data-testid={testId}
+        aria-label={label}
+        placeholder="Publishing makes one"
+        value={value}
+        onFocus={(event) => event.currentTarget.select()}
+      />
+    </label>
+  );
+}
+
 export function PublishPanel() {
   const film = useStoreSelector((s) => s.film);
   const fps = useStoreSelector((s) => s.fps);
@@ -42,6 +102,8 @@ export function PublishPanel() {
   const [failed, setFailed] = useState(false);
   const [status, setStatus] = useState("");
   const [record, setRecord] = useState<PublishRecord | null>(null);
+  // Unpublishing is two steps: the first press arms it and says what goes; the second does it.
+  const [confirmingUnpublish, setConfirmingUnpublish] = useState(false);
   // The byline the gallery shows. Remembered in this browser, like the manage links.
   const [author, setAuthor] = useState(() => {
     try {
@@ -77,8 +139,23 @@ export function PublishPanel() {
     if (!open || !film) return;
     const remembered = recallPublish(film);
     setRecord(remembered);
+    setConfirmingUnpublish(false);
     setStatus(remembered ? "Published earlier from this browser." : "");
     setFailed(false);
+  }, [open]);
+
+  // The byline follows the film until a person names themselves in this browser. What the field
+  // shows is what the gallery credits, so an untouched field must not read "Anonymous" while the
+  // film carries an author of its own.
+  useEffect(() => {
+    if (!open || !film) return;
+    let stored: string | null = null;
+    try {
+      stored = window.localStorage.getItem("pegbar.publish.author");
+    } catch {
+      /* a browser that refuses storage still publishes */
+    }
+    if (stored === null) setAuthor(film.meta.author);
   }, [open]);
 
   // Renaming the film moves the remembered record to its new name.
@@ -94,8 +171,9 @@ export function PublishPanel() {
     setStatus("Exporting the film…");
     try {
       const published = await publishFilm({
-        // The byline travels as the film's author, which is what the upload's meta carries.
-        film: author.trim() ? { ...film, meta: { ...film.meta, author: author.trim() } } : film,
+        // The byline travels as the film's author, which is what the upload's meta carries. What
+        // the field shows is what the gallery credits; an empty field reads as Anonymous.
+        film: { ...film, meta: { ...film.meta, author: author.trim() } },
         fps,
         title,
         scale: publishScale,
@@ -140,6 +218,7 @@ export function PublishPanel() {
       reportStatus("The film could not be unpublished");
     } finally {
       setBusy(false);
+      setConfirmingUnpublish(false);
     }
   };
 
@@ -248,48 +327,63 @@ export function PublishPanel() {
         </p>
 
         <div className="publish-dialog__links">
-          <label className="field">
-            <span className="field__label">Share link</span>
-            <input
-              type="text"
-              readOnly
-              data-testid="publish-url"
-              aria-label="Share link"
-              placeholder="Publishing makes one"
-              value={record?.url ?? ""}
-              onFocus={(event) => event.currentTarget.select()}
-            />
-          </label>
-          <label className="field">
-            <span className="field__label">
-              Manage link
-              <span className="field__label-note">keep this: it is the only key</span>
-            </span>
-            <input
-              type="text"
-              readOnly
-              data-testid="publish-manage-url"
-              aria-label="Manage link"
-              placeholder="Publishing makes one"
-              value={record?.manageUrl ?? ""}
-              onFocus={(event) => event.currentTarget.select()}
-            />
-          </label>
+          <LinkField label="Share link" testId="publish-url" value={record?.url ?? ""} />
+          <LinkField
+            label="Manage link"
+            note="keep this: it is the only key"
+            testId="publish-manage-url"
+            value={record?.manageUrl ?? ""}
+          />
           {record ? (
-            <div className="publish-dialog__row">
-              <a className="button" href={record.url} target="_blank" rel="noreferrer">
-                Open the player
-              </a>
-              <button
-                type="button"
-                className="button"
-                data-testid="publish-unpublish"
-                disabled={busy}
-                onClick={() => void unpublish()}
-              >
-                Unpublish
-              </button>
-            </div>
+            <>
+              <div className="publish-dialog__row">
+                <a className="button" href={record.url} target="_blank" rel="noreferrer">
+                  Open the player
+                </a>
+                {confirmingUnpublish ? null : (
+                  <button
+                    type="button"
+                    className="button"
+                    data-testid="publish-unpublish"
+                    disabled={busy}
+                    onClick={() => setConfirmingUnpublish(true)}
+                  >
+                    Unpublish
+                  </button>
+                )}
+              </div>
+              {confirmingUnpublish ? (
+                <div
+                  className="publish-dialog__confirm"
+                  role="group"
+                  aria-label="Confirm unpublishing"
+                >
+                  <p role="alert">
+                    Unpublishing takes the film off its link for good: the share link stops playing,
+                    and the poster and captions are deleted. This cannot be undone.
+                  </p>
+                  <div className="publish-dialog__row">
+                    <button
+                      type="button"
+                      className="button button--danger"
+                      data-testid="publish-unpublish-confirm"
+                      disabled={busy}
+                      onClick={() => void unpublish()}
+                    >
+                      Unpublish and delete the links
+                    </button>
+                    <button
+                      type="button"
+                      className="button"
+                      disabled={busy}
+                      onClick={() => setConfirmingUnpublish(false)}
+                    >
+                      Keep it published
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </>
           ) : null}
         </div>
       </dialog>
