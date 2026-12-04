@@ -460,6 +460,8 @@ impl Playback {
 
     /// Render the next `frames` samples into a fresh buffer. One allocation per chunk.
     pub fn next_chunk(&mut self, frames: usize) -> Result<AudioBuffer> {
+        let remaining = (self.timeline.total - self.position) as usize;
+        let frames = frames.min(remaining);
         let mut buffer = AudioBuffer::silent(self.timeline.rate, 2, frames as u64);
         let written = self.next_into(&mut buffer.data);
         buffer.data.truncate(written * 2);
