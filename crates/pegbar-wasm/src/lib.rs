@@ -137,6 +137,18 @@ impl WasmSession {
         self.inner.set_film(film).map_err(err)
     }
 
+    /// Rename the film. The title is saved with the project.
+    #[wasm_bindgen(js_name = setTitle)]
+    pub fn set_title(&mut self, title: String) -> Result<(), JsValue> {
+        self.inner.set_title(title).map_err(err)
+    }
+
+    /// Choose the scene the studio is working on. It is saved with the project.
+    #[wasm_bindgen(js_name = setActiveScene)]
+    pub fn set_active_scene(&mut self, scene_id: u32) -> Result<(), JsValue> {
+        self.inner.set_active_scene(scene(scene_id)).map_err(err)
+    }
+
     /// What is wrong with the film.
     #[wasm_bindgen(js_name = validate)]
     pub fn validate(&self) -> Result<JsValue, JsValue> {

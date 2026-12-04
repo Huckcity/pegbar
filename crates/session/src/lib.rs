@@ -296,6 +296,41 @@ impl Session {
         Ok(())
     }
 
+    /// Rename the film. The title is part of the document, so it is saved with the project and
+    /// undone in one step.
+    pub fn set_title(&mut self, title: String) -> Result<()> {
+        if self.film.meta.title == title {
+            return Ok(());
+        }
+        let before = self.film.meta.clone();
+        self.film.meta.title = title;
+        let op = Op::Meta {
+            before,
+            after: self.film.meta.clone(),
+        };
+        self.record(op);
+        Ok(())
+    }
+
+    /// Choose the scene the studio is working on. It is saved with the project, so a reopened
+    /// film opens on the scene it was left on.
+    pub fn set_active_scene(&mut self, scene: SceneId) -> Result<()> {
+        if self.film.scene(scene).is_none() {
+            return Err(PegbarError::NoSuchScene(scene));
+        }
+        if self.film.settings.active_scene == scene {
+            return Ok(());
+        }
+        let before = self.film.settings.clone();
+        self.film.settings.active_scene = scene;
+        let op = Op::Settings {
+            before,
+            after: self.film.settings.clone(),
+        };
+        self.record(op);
+        Ok(())
+    }
+
     /// Change a scene's length.
     pub fn set_scene_length(&mut self, scene: SceneId, length: u32) -> Result<()> {
         let op = self.sheet.set_scene_length(&mut self.film, scene, length)?;
@@ -1344,6 +1379,32 @@ mod tests {
         );
         assert_eq!(session.frame_at(0.5, true), 6);
         assert_eq!(session.play_range(), (0, 11));
+    }
+
+    #[test]
+    fn the_title_and_the_active_scene_are_document_state_and_undo_in_one_step() {
+        let mut session = session();
+        let second = session
+            .add_scene("Second".to_string(), 12, Some(SCENE))
+            .expect("scene");
+        session.set_title("Hill".to_string()).expect("title");
+        session.set_active_scene(second).expect("active scene");
+        assert_eq!(session.film().meta.title, "Hill");
+        assert_eq!(session.film().settings.active_scene, second);
+
+        // Setting the same values again records nothing.
+        let depth = session.undo_depth();
+        session.set_title("Hill".to_string()).expect("title again");
+        session.set_active_scene(second).expect("scene again");
+        assert_eq!(session.undo_depth(), depth);
+
+        // A scene that is not in the film is refused.
+        assert!(session.set_active_scene(SceneId(99)).is_err());
+
+        session.undo().expect("undo");
+        assert_eq!(session.film().settings.active_scene, SCENE);
+        session.undo().expect("undo");
+        assert_eq!(session.film().meta.title, "Untitled");
     }
 
     #[test]
