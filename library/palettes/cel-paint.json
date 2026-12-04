@@ -1,0 +1,18 @@
+{
+  "id": 2,
+  "name": "Cel paint",
+  "swatches": [
+    { "name": "Ink", "color": { "r": 27, "g": 24, "b": 21, "a": 255 } },
+    { "name": "Skin base", "color": { "r": 242, "g": 198, "b": 160, "a": 255 } },
+    { "name": "Skin shadow", "color": { "r": 217, "g": 154, "b": 120, "a": 255 } },
+    { "name": "Skin highlight", "color": { "r": 255, "g": 224, "b": 194, "a": 255 } },
+    { "name": "Hair", "color": { "r": 58, "g": 44, "b": 40, "a": 255 } },
+    { "name": "Shirt red", "color": { "r": 207, "g": 75, "b": 63, "a": 255 } },
+    { "name": "Shirt shadow", "color": { "r": 158, "g": 51, "b": 44, "a": 255 } },
+    { "name": "Trousers", "color": { "r": 57, "g": 90, "b": 122, "a": 255 } },
+    { "name": "Trousers shadow", "color": { "r": 39, "g": 65, "b": 91, "a": 255 } },
+    { "name": "Shoe", "color": { "r": 74, "g": 52, "b": 40, "a": 255 } },
+    { "name": "White", "color": { "r": 255, "g": 255, "b": 255, "a": 255 } },
+    { "name": "Sky", "color": { "r": 188, "g": 217, "b": 232, "a": 255 } }
+  ]
+}

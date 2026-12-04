@@ -12,19 +12,14 @@ impl Track {
         Track
     }
 
-    /// The transform from field pixels to output pixels for a plane at `depth`.
-    ///
-    /// The camera frames the whole field at zoom 1. Its translation is divided by the plane's
-    /// depth, so a distant plane shifts less across the frame; zoom and rotation apply to every
-    /// plane.
-    fn transform_at_depth(
+    /// The transform from field pixels to output pixels for a plane at `depth`, for an already
+    /// interpolated camera pose.
+    pub(crate) fn transform_at_depth_with_pose(
         film: &Film,
-        scene: &Scene,
-        frame: u32,
+        pose: CameraPose,
         depth: f32,
         out: Size,
     ) -> Transform {
-        let pose = scene.camera.pose_at(frame);
         let field = film.field;
         let fit = (out.w as f32 / field.w as f32).min(out.h as f32 / field.h as f32);
         let scale = fit * pose.zoom.max(0.01);
@@ -38,6 +33,22 @@ impl Track {
             .then(Transform::scale(scale, scale))
             .then(Transform::rotate(pose.rotation.to_radians()))
             .then(Transform::translate(out.w as f32 / 2.0, out.h as f32 / 2.0))
+    }
+
+    /// The transform from field pixels to output pixels for a plane at `depth`.
+    ///
+    /// The camera frames the whole field at zoom 1. Its translation is divided by the plane's
+    /// depth, so a distant plane shifts less across the frame; zoom and rotation apply to every
+    /// plane.
+    fn transform_at_depth(
+        film: &Film,
+        scene: &Scene,
+        frame: u32,
+        depth: f32,
+        out: Size,
+    ) -> Transform {
+        let pose = scene.camera.pose_at(frame);
+        Self::transform_at_depth_with_pose(film, pose, depth, out)
     }
 
     /// The transform for a plane of a scene on a frame.

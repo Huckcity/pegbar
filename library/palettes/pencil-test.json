@@ -1,0 +1,14 @@
+{
+  "id": 1,
+  "name": "Pencil test",
+  "swatches": [
+    { "name": "Paper", "color": { "r": 245, "g": 240, "b": 230, "a": 255 } },
+    { "name": "Non-photo blue", "color": { "r": 127, "g": 184, "b": 217, "a": 255 } },
+    { "name": "Blue grey", "color": { "r": 159, "g": 182, "b": 201, "a": 255 } },
+    { "name": "Graphite light", "color": { "r": 140, "g": 136, "b": 128, "a": 255 } },
+    { "name": "Graphite", "color": { "r": 74, "g": 71, "b": 66, "a": 255 } },
+    { "name": "Graphite dark", "color": { "r": 36, "g": 34, "b": 31, "a": 255 } },
+    { "name": "Construction red", "color": { "r": 194, "g": 106, "b": 90, "a": 255 } },
+    { "name": "Correction white", "color": { "r": 255, "g": 255, "b": 255, "a": 255 } }
+  ]
+}

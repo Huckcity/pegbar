@@ -55,8 +55,16 @@ See `docs/WORKSTREAMS.md`. Wave 1: `paper`, `camera`, `files`, `ink`, `studio`, 
 
 ## Open merges
 
-None yet; wave 1's worktrees are `~/unpane/streams/sjg7qk/worktrees/<name>` on branches
-`wave1/<name>`.
+- **Merged:** `paper` (tiled canvases, full brushes, real selection). Verified: 148 tests, the
+  application rebuilds, journey 1 and the feel check run on it.
+- **Main's CI is red until `files` merges.** Two reasons, both known: the formatting break from my
+  own onion-order edit (fixed in `e1e4911`), and `crates/files` failing
+  `cargo clippy --workspace --all-targets -- -D warnings` from the spine commit — `add_drawing`
+  takes 9 arguments, and four test helpers (`PLANE`, `stroked`, `alpha_at`, `render`) are dead.
+  The `files` workstream owns that crate and has the list; do not fix it on main, it is rewriting
+  those files.
+- Wave 1's other worktrees are `~/unpane/streams/sjg7qk/worktrees/<name>` on branches
+  `wave1/<name>`.
 
 ## Next three actions
 

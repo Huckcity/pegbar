@@ -1,0 +1,13 @@
+{
+  "id": 4,
+  "name": "Blueprint",
+  "swatches": [
+    { "name": "Blueprint paper", "color": { "r": 31, "g": 78, "b": 121, "a": 255 } },
+    { "name": "Grid white", "color": { "r": 207, "g": 227, "b": 242, "a": 255 } },
+    { "name": "Cyan line", "color": { "r": 121, "g": 200, "b": 232, "a": 255 } },
+    { "name": "White line", "color": { "r": 244, "g": 251, "b": 255, "a": 255 } },
+    { "name": "Construction", "color": { "r": 79, "g": 131, "b": 173, "a": 255 } },
+    { "name": "Revision red", "color": { "r": 224, "g": 102, "b": 85, "a": 255 } },
+    { "name": "Note yellow", "color": { "r": 242, "g": 211, "b": 119, "a": 255 } }
+  ]
+}
