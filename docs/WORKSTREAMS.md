@@ -5,7 +5,7 @@ not another subsystem, not the journey rig, not the docs except its own row here
 
 | Stream | Directory | Wave | Doing now | Unblocks | Status |
 |---|---|---|---|---|---|
-| paper | `crates/paper` | 1 | Spine: flat canvases, a round brush with pressure, eraser, undo patches. Next: tiles, tilt, stabiliser, smudge, grain, selection. | 1–8, 13, 14 | spine done |
+| paper | `crates/paper` | 1 | Tiles on demand, every brush field (pressure and tilt, elliptical tips, stabiliser, jitter, scatter, grain and texture, flow, smudge, multiply, screen), real selection with add/subtract, move, transform, commit and discard, per-tile stroke undo. Next: none in this ticket; image tips use a procedural stipple until a tip-image registry exists. | 1–8, 13, 14 | tiles, brush and selection done |
 | sheet | `crates/sheet` | 1 | Spine: exposures, holds, slips, planes, scenes, renumbering, validation, playback clock. Next: scene cuts in the interface, drawing numbering schemes, per-plane timing tools. | 1, 2, 6, 8, 23 | spine done |
 | files | `crates/files` | 1 | Spine: project container, GIF, PNG sequence, sprite sheet with atlas, WAV, PNG and project import, the free-tier mark. Next: APNG, WebP, MP4 and WebM through a host encoder, PSD and OpenRaster, video reference import. | 3, 5, 7, 14, 15, 16, 25 | spine done |
 | studio | `app/`, `desktop/` | 1 | Spine: light table, tools, film strip, save, open, export, undo. Next: the exposure sheet, panels, keyboard, autosave and crash recovery, onboarding, accessibility, the identity pass. | all | spine done |
