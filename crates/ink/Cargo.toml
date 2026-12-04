@@ -13,6 +13,7 @@ path = "src/lib.rs"
 
 [dependencies]
 pegbar-core.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
 pegbar-core = { workspace = true, features = ["testing"] }
