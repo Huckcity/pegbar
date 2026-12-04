@@ -42,8 +42,7 @@ full list, with what each one proves, is in `docs/SHOWCASE.md`:
 7. A pencil test made from scans of paper drawings.
 8. A twelve-panel storyboard that plays back as a silent animatic.
 
-The studio is at `https://pegbar-site.adam-p-gibbons.workers.dev/app/` until the product domain is
-registered.
+The studio is at `https://pegbar.app/app/`.
 
 ## Build it
 

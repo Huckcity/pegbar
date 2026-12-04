@@ -19,7 +19,7 @@ from the next actions. Do not re-plan from scratch.
   wear the site's identity, the site has eight pages for the jobs people search for
   (`site/src/jobs.mjs`), and the library has six finished films. `CHANGELOG.md` has the list.
 - **Phase:** wave 3 has landed and merged, and the cold-user fixes after it. The films Worker is
-  deployed at `https://pegbar-films.adam-p-gibbons.workers.dev` (share links, the player page,
+  deployed at `https://films.pegbar.app` (share links, the player page,
   the gallery, D1 and R2, 59 tests). The library has four new templates, six sample films and two
   packs. The studio starts from something (the library's brushes, palettes and papers; New film
   from a template; the brush editor; pack export and import) and shares (captions as WebVTT;
@@ -32,18 +32,55 @@ from the next actions. Do not re-plan from scratch.
 
 ## What is live
 
-- **Product page and studio:** `https://pegbar-site.adam-p-gibbons.workers.dev` (the studio at
-  `/app/`). Deploy with `scripts/deploy-site.sh`; without `PEGBAR_DOMAIN` it strips the
-  custom-domain routes and deploys to workers.dev.
-- **Licence Worker:** `https://pegbar-licence.adam-p-gibbons.workers.dev`, sandbox, with the
-  payer binding, refund and dispute revocation, claim-URL redaction and proxy hardening from the
-  security review deployed.
-- **The older `pegbar-app` Worker is superseded**; the estate register and Lookout point at
-  `pegbar-site`.
+Pegbar is on its own domain and Pro is on sale, since 4 Dec 2026.
+
+- **Product page and studio:** `https://pegbar.app` (the studio at `/app/`), with `www` and the
+  address the site had before (`pegbar-site.adam-p-gibbons.workers.dev`) redirecting to it.
+  Deploy with `scripts/deploy-site.sh`; `PEGBAR_DOMAIN= scripts/deploy-site.sh` puts a preview on
+  workers.dev instead.
+- **Gallery and share links:** `https://films.pegbar.app` (`scripts/deploy-films.sh`). The
+  workers.dev address still answers, so links shared before the domain keep playing.
+- **Licence Worker:** `https://licence.pegbar.app`, live (`LIVEMODE=true`), with the payer
+  binding, refund and dispute revocation, claim-URL redaction and proxy hardening from the
+  security review. Deploy from `publish/` with
+  `secrets run CLOUDFLARE_TOKEN -- env CLOUDFLARE_ACCOUNT_ID=<account> npx wrangler@4.45.0 deploy`.
+- **Stripe, live:** the ALGD "Signals" account `acct_1UMSZOI9ym0eRrS2`, because the shared ALGD
+  account is at its limit of 16 webhook endpoints. Pegbar Pro `prod_VkUXFXVeunNhIg`, £9 once
+  `price_1UizYsI9ym0eRrS2XXe6EUUY`, payment link `plink_1UizYsI9ym0eRrS2uMXw0Rii`
+  (`https://buy.stripe.com/5kQ5kD6kA6mw3nMcxI3Ru08`, returns to `/claim#session_id=…`), webhook
+  `we_1UizYsI9ym0eRrS2mPjFDMIX` at `/api/stripe`. The Worker's `STRIPE_SECRET_KEY` is the
+  organisation key, so `STRIPE_CONTEXT` names the account and `STRIPE_VERSION` an API version on
+  every request; Stripe refuses an organisation key without either. A key restricted to reading
+  Checkout Sessions on that account would be tighter and has to be made in the dashboard.
+- **Keys:** the production signing key is `PEGBAR_LICENCE_SIGNING_KEY` in the secrets store and
+  the Worker's `LICENCE_PRIVATE_KEY`; its public half is in `app/src/licence-key.ts` and
+  `publish/wrangler.jsonc`. Keys signed in the sandbox no longer unlock the studio. The webhook
+  secret is `PEGBAR_STRIPE_WEBHOOK_SECRET`.
+- **Proved without a charge:** the live link, price and webhook read back active, live, 900 GBP;
+  `/api/health` is all true; the claim page reads a real unpaid live Checkout Session and says it
+  has not been paid; a webhook event signed with the stored secret is accepted and a badly signed
+  one refused; a key signed with the production key unlocks Pro in the deployed studio and a
+  sandbox key does not. The paid path (a paid session mints a key and mails it) was proved in the
+  sandbox at £9 with the same code, and has not seen a real payment.
+- **Mail:** `support@` and `hello@pegbar.app` forward through Cloudflare Email Routing to the
+  estate's Gmail inbox, and a test message is shown as forwarded in Cloudflare's activity log.
+  The ALGD mailbox at Fastmail turns away forwards from a domain registered in the last day or
+  so ("451 pegbar.app is blacklisted - RLR633"; a four-day-old estate domain is accepted), so
+  the rules move to `adam@algd.store` once it accepts one (`Huckcity/ops#23`). Licence mail
+  is sent from `licence@pegbar.algd.store`, with replies going to the ALGD mailbox; for the
+  same first day a receiver that scores new domains may file it as junk, and the claim page
+  shows the key either way. `_dmarc.pegbar.app` is `p=reject`, since nothing sends from the
+  domain itself.
+- **Search:** `sc-domain:pegbar.app` is verified in Search Console and its sitemap (14 pages) is
+  read. Lookout watches the site, the licence Worker's health, the gallery and the Pro link.
+- **The sandbox** stays for testing: ALGD Tests price `price_1UivQpRCupACf0ZEa5dvvSal` and link
+  `https://buy.stripe.com/test_28E28t8e5cjqapcaqI9Zm1B`. Running the sandbox proof again means a
+  preview deploy of the licence Worker with the sandbox key and prices, not the live Worker.
 
 ## What the checks say, against the deployed build
 
-The deployed build is `v0.3.3`; these are the numbers the release was cut on, 4 Dec 2026.
+The deployed build is `v0.3.4`, which is `v0.3.3` moved to `pegbar.app` with live sales; the
+feel numbers are from `v0.3.3` and held again on the domain, 4 Dec 2026.
 
 - `PEGBAR_URL=<origin>/app/ node journeys/run.mjs`: 21 good, 0 rough, 0 failed.
 - `PEGBAR_URL=<origin>/app/ node journeys/feel.mjs`: every budget holds (cold start 1.0 s over
@@ -65,9 +102,10 @@ The deployed build is `v0.3.3`; these are the numbers the release was cut on, 4 
   times the light table's render natively: an uncached 1080p frame of any library film takes 2
   to 10 ms, playing or paused. `render_bench compare` checks frames against a saved reference
   set, which is how the compositor's rewrite was shown to give the same bytes.
-- `PEGBAR_URL=<origin>/app/ node journeys/licence-proof.mjs publish/.sandbox/pro.key`: the studio
-  starts free, the key unlocks Pro, a full-size GIF exports with no mark, and Pro survives a
-  reload.
+- `PEGBAR_URL=<origin>/app/ node journeys/licence-proof.mjs publish/.sandbox/pro-live.key`: the
+  studio starts free, the key unlocks Pro, a full-size GIF exports with no mark, and Pro survives
+  a reload. The proof key is the operator's own, minted with
+  `secrets run LICENCE_PRIVATE_KEY=PEGBAR_LICENCE_SIGNING_KEY -- node publish/tools/mint-proof-key.mjs --out publish/.sandbox/pro-live.key`.
 - **The films Worker.** `node --test publish/films/test/*.test.mjs`: 59 pass. The pieces publish
   to the deployed Worker, play the share link on a 380 px phone, and take the film down from the
   manage page. The gallery holds the library's six films, published by `node journeys/seed-gallery.mjs`,
@@ -102,8 +140,8 @@ The deployed build is `v0.3.3`; these are the numbers the release was cut on, 4 
   synthetic microphone. Every launch stays muted.
 - Fixtures: `journeys/fixtures/rotoscope.webm` (VP9, 24 frames at 12 fps) for the rotoscope, and
   `journeys/fixtures/bed.mp3` (sixty seconds, mono) for the short's sound track.
-- The 4K piece needs a licence: set `PEGBAR_LICENCE_KEY`, or keep the sandbox key at
-  `publish/.sandbox/pro.key` (gitignored). Without one the journey proves the free-tier refusal
+- The 4K piece needs a licence: set `PEGBAR_LICENCE_KEY` to the proof key in
+  `publish/.sandbox/pro-live.key` (gitignored). Without one the journey proves the free-tier refusal
   and reports the piece as rough.
 
 ## What the cold-user passes found
@@ -247,40 +285,18 @@ Four defects the passes did not find were found by the release proofs and are fi
 
 ## Next three actions
 
-1. Write the M4 showcase pieces (22, a film reviewed by someone else; 27, a film started on one
-   device and finished on another) and the M4 contracts, then dispatch the wave: accounts with a
-   one-time code by email (the licence Worker already sends mail through Cloudflare Email Service
-   from `pegbar.algd.store`), sessions, project files synced to R2, "my films", and review
-   comments pinned to a frame. Release `v0.4.0`.
-2. Keep the release train: deploy the films Worker and the site, run every journey and the feel
-   budgets against the deployed build, write the release notes, tag, attach the films.
-3. Once `pegbar.app` is bought (the one step below that is Adam's), move the site to it and do
-   the live Stripe flip in the same pass.
+Feature work is paused (Adam, 4 Dec 2026): the product is good enough to be found, and nobody
+has found it yet, so the next thing to learn is whether the pages get searched for.
+
+1. Watch, and build nothing: Dex's daily round reads Lookout and Search Console for
+   `pegbar.app`. Fix what breaks; answer `support@`.
+2. At the end of February 2027 (`Huckcity/ops#24`), read impressions, visits, films published
+   and sales. If the
+   landing pages are being found, build what those visitors ask for. If not, the site stays up
+   untouched until the domain renews on 4 Dec 2027, and the decision is made then.
+3. M4 "Accounts, sync and review" (pieces 22 and 27, release `v0.4.0`) waits for evidence that
+   people are making films here.
 
 ## Approvals Adam owes
 
-On the board as `Huckcity/ops#22`. Adam said on 4 Dec 2026 to use best judgement on the domain,
-live Stripe, the key policy, the terms and the owner; the decisions are above. One step is still
-his, because the permission check refused it to an agent:
-
-- **Buy `pegbar.app`** (available, 8.20 USD for the first year at Cloudflare Registrar):
-  `secrets run CLOUDFLARE_TOKEN=CLOUDFLARE_REGISTRAR_TOKEN -- node bin/factory.mjs buy pegbar.app --yes --max-price 10`
-  in a clone of `Huckcity/factory`, or the Cloudflare dashboard.
-
-Then an agent does the rest in one pass:
-
-1. Deploy the site with `PEGBAR_DOMAIN=pegbar.app scripts/deploy-site.sh`; route `support@` to
-   `adam@algd.store`; move the films Worker's `PUBLIC_ORIGIN`, `SITE_ORIGIN` and its hard-coded
-   CORS origin; add the Search Console property and sitemap; update the estate register and
-   Lookout.
-2. The live Stripe flip on ALGD shared (`acct_1UKO7rISCz7PyaP9`), per the `stripe-live` skill: a
-   Pegbar Pro product, a £9 one-off price and a payment link that returns to
-   `/claim#session_id={CHECKOUT_SESSION_ID}`; a live webhook endpoint at `/api/stripe`; a fresh
-   production signing key (`LICENCE_PRIVATE_KEY`, with its public half in
-   `app/src/licence-key.ts` and the engine, so sandbox keys stop unlocking production);
-   `LIVEMODE=true`, the live price and link in `publish/wrangler.jsonc`, and
-   `STRIPE_SECRET_KEY` set to the ALGD restricted key. That key reads Checkout Sessions only,
-   which is all the claim page and the webhook need; `/api/checkout` then cannot create a
-   session, and the shop front already sends buyers to the payment link instead.
-3. `proLink` in `site/src/config.mjs` becomes the live link; read the live link, price and
-   webhook back (`active`, `livemode: true`, 900 GBP) and check `/api/health`.
+None. Adam approved the domain and the launch on 4 Dec 2026.

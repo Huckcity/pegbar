@@ -1,8 +1,8 @@
 # Pegbar licence Worker
 
 Sells Pegbar Pro and Studio, mints the offline Ed25519 keys the engine verifies, and
-keeps subscriptions and refunds in step with Stripe. Deployed at
-`https://pegbar-licence.adam-p-gibbons.workers.dev` for the sandbox.
+keeps subscriptions and refunds in step with Stripe. Deployed live at
+`https://licence.pegbar.app`.
 
 ## Endpoints
 

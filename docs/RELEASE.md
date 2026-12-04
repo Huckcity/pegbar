@@ -60,9 +60,14 @@ in `publish/.sandbox/gallery-seeds.json` (gitignored) so they can be taken down 
 
 Then, by hand in a browser against the deployed URL:
 
-1. Buy Pro in the sandbox from the product page's button.
-2. Claim the licence key on the claim page.
-3. Paste it into the studio's licence panel and see Pro unlock (no mark on an export).
+1. Open the product page's Pro button and see Stripe's live checkout for £9; do not pay.
+2. Read the live link, price and webhook back from Stripe (`active`, `livemode: true`, 900 GBP)
+   and check `https://licence.pegbar.app/api/health`.
+3. Run `journeys/licence-proof.mjs` with the proof key (`publish/tools/mint-proof-key.mjs`) and
+   see Pro unlock (no mark on an export).
+
+A change to the payment path itself is proved in the sandbox first, on a preview deploy of the
+licence Worker with the sandbox key and prices, never with a live charge.
 
 Screenshots of each step go under `journeys/out/release/`.
 

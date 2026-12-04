@@ -3,6 +3,19 @@
 Each milestone is a tagged release. The pieces named here are made in that release's build by the
 journey rig and kept under `journeys/out/`; `docs/SHOWCASE.md` holds their current state.
 
+## v0.3.4 — On pegbar.app (4 Dec 2026)
+
+The same studio as `v0.3.3`, at its own address and on sale.
+
+- **Pegbar is at `pegbar.app`**, with the studio at `pegbar.app/app/`. The gallery and share
+  links are at `films.pegbar.app` and the licence service at `licence.pegbar.app`. The address
+  the site had before redirects, and films shared from the old address still play.
+- **Pro is on sale for £9, once.** The button on the prices page is a live Stripe payment link,
+  and the key that arrives is signed with a production key. Keys from the sandbox no longer
+  unlock the studio.
+- **`support@pegbar.app` is read.** Mail to it and to `hello@pegbar.app` is forwarded, and a
+  test message is shown as delivered onward.
+
 ## v0.3.3 — A painted film plays at speed (4 Dec 2026)
 
 No new pieces. This release goes through what was still weak in `v0.3.2` and fixes it.
