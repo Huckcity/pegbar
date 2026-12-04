@@ -1,5 +1,5 @@
 // The page shell: one head, one header, one footer. Company details live on the legal pages only.
-import { PRODUCT, PAGES } from './config.mjs';
+import { PRODUCT, PAGES, MAKES } from './config.mjs';
 
 export const esc = (s) =>
   String(s ?? '')
@@ -70,7 +70,12 @@ ${body}
       <a class="brand" href="/">${mark()}<span>${esc(PRODUCT.name)}</span></a>
       <p>A hand-drawn animation studio for the browser.</p>
     </div>
+    <nav class="foot__nav" aria-label="What you can make">
+      <p class="foot__head">What you can make</p>
+      ${MAKES.map((m) => `<a href="${m.path}"${m.path === path ? ' aria-current="page"' : ''}>${esc(m.nav)}</a>`).join('\n      ')}
+    </nav>
     <nav class="foot__nav" aria-label="Footer">
+      <p class="foot__head">Pegbar</p>
       <a href="/start/">Getting started</a>
       <a href="/manual/">Manual</a>
       <a href="/switch/">Moving from Harmony or Animate</a>
