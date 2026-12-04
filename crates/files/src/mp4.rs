@@ -1,10 +1,11 @@
 //! An ISO base media file (MP4) muxer for H.264 and VP9.
 //!
 //! The muxer takes encoded samples, one frame at a time, and writes a flat (non-fragmented) MP4:
-//! `ftyp`, one `mdat` holding the samples, and a `moov` with a video track and an optional AAC
-//! audio track. Both `avc1` with an `avcC` decoder configuration and `vp09` with `vpcC` are
-//! written, so a host encoder (WebCodecs in the browser, ffmpeg on the desktop) can hand over
-//! encoded frames and let this crate do the container.
+//! `ftyp`, one `mdat` holding the samples, and a `moov` with a video track and an optional audio
+//! track. Both `avc1` with an `avcC` decoder configuration and `vp09` with a `vpcC` are written,
+//! so a host encoder (WebCodecs in the browser, ffmpeg on the desktop) can hand over encoded
+//! frames and let this crate do the container. The audio track is AAC where the host has an AAC
+//! encoder and Opus where it does not, which on Linux is every browser.
 
 use pegbar_core::prelude::*;
 
@@ -14,14 +15,26 @@ struct Sample {
     keyframe: bool,
 }
 
-/// An AAC audio track supplied by the caller.
+/// Which codec the audio track carries.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AudioCodec {
+    /// AAC-LC in an MPEG-4 audio stream.
+    Aac,
+    /// Opus, which is what a browser without an AAC encoder can make.
+    Opus,
+}
+
+/// An audio track supplied by the caller.
 struct Audio {
+    /// The track's time scale: the audio's own rate for AAC, Opus's 48 kHz for Opus.
     sample_rate: u32,
     channels: u16,
-    asc: Vec<u8>,
+    /// The decoder configuration: an AudioSpecificConfig for AAC, an OpusHead for Opus.
+    config: Vec<u8>,
     samples: Vec<Vec<u8>>,
-    /// Samples per AAC frame, normally 1024.
+    /// Samples per packet: 1024 for AAC, the packet's length for Opus.
     delta: u32,
+    codec: AudioCodec,
 }
 
 /// Which codec the video track carries.
@@ -178,9 +191,57 @@ impl Mp4Muxer {
         self.audio = Some(Audio {
             sample_rate,
             channels,
-            asc,
+            config: asc,
             samples,
             delta,
+            codec: AudioCodec::Aac,
+        });
+        Ok(())
+    }
+
+    /// Add an Opus track. `head` is the OpusHead identification header, `packets` are the Opus
+    /// packets in order, and `packet_ms` is how long each one lasts. The track is written at
+    /// Opus's own 48 kHz whatever rate the audio was encoded at, and the header's input rate goes
+    /// into the `dOps` box, where a player looks for it.
+    pub fn set_opus_audio(
+        &mut self,
+        sample_rate: u32,
+        channels: u16,
+        head: Vec<u8>,
+        packets: Vec<Vec<u8>>,
+        packet_ms: u32,
+    ) -> Result<()> {
+        if sample_rate == 0 || sample_rate > 65_535 {
+            return Err(PegbarError::invalid(
+                "an MP4 audio track needs a sample rate",
+            ));
+        }
+        if channels == 0 || channels > 32 {
+            return Err(PegbarError::invalid("an MP4 audio track needs channels"));
+        }
+        if packet_ms == 0 {
+            return Err(PegbarError::invalid("an Opus packet cannot be empty"));
+        }
+        let specific = opus_specific(&head)?;
+        if specific.input_rate != 0 && specific.input_rate != sample_rate {
+            return Err(PegbarError::invalid(format!(
+                "the Opus header says {} Hz and the track says {sample_rate} Hz",
+                specific.input_rate
+            )));
+        }
+        let delta = u64::from(packet_ms) * OPUS_RATE / 1000;
+        if delta == 0 {
+            return Err(PegbarError::invalid(
+                "an Opus packet is shorter than one sample",
+            ));
+        }
+        self.audio = Some(Audio {
+            sample_rate: OPUS_RATE as u32,
+            channels,
+            config: head,
+            samples: packets,
+            delta: delta.min(u64::from(u32::MAX)) as u32,
+            codec: AudioCodec::Opus,
         });
         Ok(())
     }
@@ -589,7 +650,35 @@ fn descriptor(tag: u8, payload: &[u8]) -> Vec<u8> {
 }
 
 fn audio_entry(audio: &Audio) -> Result<Vec<u8>> {
-    let dsi = descriptor(0x05, &audio.asc);
+    let mut body = Vec::new();
+    body.extend_from_slice(&[0; 6]);
+    push_u16(&mut body, 1);
+    push_u16(&mut body, 0);
+    push_u16(&mut body, 0);
+    push_u32(&mut body, 0);
+    push_u16(&mut body, audio.channels);
+    push_u16(&mut body, 16);
+    push_u16(&mut body, 0);
+    push_u16(&mut body, 0);
+    push_u32(&mut body, audio.sample_rate << 16);
+    match audio.codec {
+        AudioCodec::Aac => body.extend_from_slice(&esds(&audio.config)?),
+        AudioCodec::Opus => {
+            body.extend_from_slice(&boxed(b"dOps", opus_specific(&audio.config)?.bytes)?);
+        }
+    }
+    boxed(
+        match audio.codec {
+            AudioCodec::Aac => b"mp4a",
+            AudioCodec::Opus => b"Opus",
+        },
+        body,
+    )
+}
+
+/// The `esds` box for an AudioSpecificConfig.
+fn esds(asc: &[u8]) -> Result<Vec<u8>> {
+    let dsi = descriptor(0x05, asc);
     let mut decoder = Vec::new();
     decoder.push(0x40); // MPEG-4 audio
     decoder.push(0x15); // audio stream
@@ -605,19 +694,125 @@ fn audio_entry(audio: &Audio) -> Result<Vec<u8>> {
     es.extend_from_slice(&decoder);
     es.extend_from_slice(&sl);
     let es = descriptor(0x03, &es);
-    let esds = full_box(b"esds", 0, 0, es)?;
+    full_box(b"esds", 0, 0, es)
+}
 
-    let mut body = Vec::new();
-    body.extend_from_slice(&[0; 6]);
-    push_u16(&mut body, 1);
-    push_u16(&mut body, 0);
-    push_u16(&mut body, 0);
-    push_u32(&mut body, 0);
-    push_u16(&mut body, audio.channels);
-    push_u16(&mut body, 16);
-    push_u16(&mut body, 0);
-    push_u16(&mut body, 0);
-    push_u32(&mut body, audio.sample_rate << 16);
-    body.extend_from_slice(&esds);
-    boxed(b"mp4a", body)
+/// Opus always decodes at this rate, so an Opus track's time scale is this whatever the audio
+/// was encoded at.
+const OPUS_RATE: u64 = 48_000;
+
+/// The fields of an OpusHead, and the `dOps` box that carries them.
+struct OpusSpecific {
+    input_rate: u32,
+    bytes: Vec<u8>,
+}
+
+/// Read an OpusHead identification header and write the `dOps` box: the same fields, big-endian,
+/// without the magic or the version.
+fn opus_specific(head: &[u8]) -> Result<OpusSpecific> {
+    if head.len() < 19 || &head[..8] != b"OpusHead" {
+        return Err(PegbarError::invalid(
+            "an Opus track needs an OpusHead identification header",
+        ));
+    }
+    let version = head[8];
+    if version != 1 {
+        return Err(PegbarError::invalid(format!(
+            "this build reads OpusHead version 1, not {version}"
+        )));
+    }
+    let channels = head[9];
+    let pre_skip = u16::from_le_bytes([head[10], head[11]]);
+    let input_rate = u32::from_le_bytes([head[12], head[13], head[14], head[15]]);
+    let gain = i16::from_le_bytes([head[16], head[17]]);
+    let family = head[18];
+    if family != 0 {
+        return Err(PegbarError::unsupported(
+            "this build writes Opus without a channel mapping table",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(11);
+    bytes.push(0); // Version
+    bytes.push(channels); // OutputChannelCount
+    bytes.extend_from_slice(&pre_skip.to_be_bytes());
+    bytes.extend_from_slice(&input_rate.to_be_bytes());
+    bytes.extend_from_slice(&gain.to_be_bytes());
+    bytes.push(0); // ChannelMappingFamily
+    Ok(OpusSpecific { input_rate, bytes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A muxer with one frame in it, ready for an audio track.
+    fn video() -> Mp4Muxer {
+        let mut mux = Mp4Muxer::vp9(48, 48, Fps::new(12, 1)).expect("muxer");
+        mux.add_frame(&[0x82, 0x49, 0x83], true).expect("frame");
+        mux
+    }
+
+    /// An OpusHead identification header for `rate` and `channels`.
+    fn opus_head(rate: u32, channels: u8) -> Vec<u8> {
+        let mut head = Vec::from(&b"OpusHead"[..]);
+        head.push(1); // version
+        head.push(channels);
+        head.extend_from_slice(&312u16.to_le_bytes()); // pre-skip
+        head.extend_from_slice(&rate.to_le_bytes());
+        head.extend_from_slice(&0i16.to_le_bytes()); // output gain
+        head.push(0); // channel mapping family
+        head
+    }
+
+    fn contains(bytes: &[u8], needle: &[u8]) -> bool {
+        bytes.windows(needle.len()).any(|window| window == needle)
+    }
+
+    #[test]
+    fn an_opus_track_is_written_with_its_dops_box() {
+        let mut mux = video();
+        mux.set_opus_audio(48_000, 2, opus_head(48_000, 2), vec![vec![0xfc]; 50], 20)
+            .expect("opus");
+        let bytes = mux.finish().expect("finish");
+        assert!(contains(&bytes, b"Opus"), "the sample entry is Opus");
+        assert!(
+            contains(&bytes, b"dOps"),
+            "the decoder configuration is dOps"
+        );
+        assert!(
+            !contains(&bytes, b"OpusHead"),
+            "the header itself is not copied into the file"
+        );
+    }
+
+    #[test]
+    fn an_aac_track_still_writes_mp4a_and_esds() {
+        let mut mux = video();
+        mux.set_aac_audio(48_000, 2, vec![0x12, 0x10], vec![vec![0x21]; 40], 1024)
+            .expect("aac");
+        let bytes = mux.finish().expect("finish");
+        assert!(contains(&bytes, b"mp4a"), "the sample entry is mp4a");
+        assert!(
+            contains(&bytes, b"esds"),
+            "the decoder configuration is esds"
+        );
+    }
+
+    #[test]
+    fn a_header_that_is_not_an_opus_head_is_refused() {
+        let mut mux = video();
+        let error = mux
+            .set_opus_audio(48_000, 2, vec![0; 19], vec![vec![0xfc]], 20)
+            .expect_err("a header that is not an OpusHead");
+        assert!(error.to_string().contains("OpusHead"), "{error}");
+    }
+
+    #[test]
+    fn an_opus_header_that_disagrees_with_the_track_is_refused() {
+        let mut mux = video();
+        let error = mux
+            .set_opus_audio(48_000, 2, opus_head(44_100, 2), vec![vec![0xfc]], 20)
+            .expect_err("a header at another rate");
+        assert!(error.to_string().contains("44100"), "{error}");
+    }
 }

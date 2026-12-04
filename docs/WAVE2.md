@@ -107,12 +107,13 @@ the journey imports through `importInto`.
 1. MP4 export: encode each rendered frame with WebCodecs `VideoEncoder` (H.264), collect the
    chunks, and hand them to `WasmMp4Muxer` with the `avcC` description from the first chunk's
    metadata. Audio goes through `AudioEncoder` (AAC) when the film has sound.
-   **Codecs:** the journey rig drives Playwright's bundled Chromium, which has no H.264 or AAC
-   encoder, and `WasmMp4Muxer` carries H.264 or VP9 video with AAC audio only. So MP4 export
-   needs both encoders: ask `VideoEncoder.isConfigSupported` for H.264 and `AudioEncoder`
-   for AAC, and when either is missing leave `mp4` out of the format list and say why next to it
-   (WebM carries the mix as well and works in those browsers). The MP4 journey launches the
-   installed Chrome (`channel: "chrome"`) so the H.264 path is the one proven.
+   **Codecs:** this machine's Chrome has no AAC encoder, and neither does Playwright's bundled
+   Chromium: `AudioEncoder.isConfigSupported` for `mp4a.40.2` is false in both, while H.264, VP9
+   and Opus are available. So the MP4's audio track is AAC where the browser has an AAC encoder
+   and Opus where it does not; `WasmMp4Muxer` carries both (`setAudio` for AAC, `setOpusAudio`
+   for Opus). Leave `mp4` out of the format list only when H.264 itself is missing, and say why
+   next to it. The MP4 journey launches the installed Chrome (`channel: "chrome"`) so the H.264
+   picture path is the one proven.
 2. WebM with alpha: encode the colour frames and the alpha frames as two VP9 streams and hand both
    to `WasmWebmMuxer.addFrameWithAlpha`.
 3. Video reference import: decode a video file in the browser to frames, add a reference plane

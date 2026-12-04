@@ -1172,6 +1172,25 @@ impl WasmMp4Muxer {
             .map_err(err)
     }
 
+    /// Add an Opus track, for a browser with no AAC encoder. `head` is the OpusHead
+    /// identification header, `packets` the Opus packets one after another, `packet_lengths` how
+    /// long each one is, and `packet_ms` how long each packet lasts.
+    #[wasm_bindgen(js_name = setOpusAudio)]
+    pub fn set_opus_audio(
+        &mut self,
+        sample_rate: u32,
+        channels: u16,
+        head: &[u8],
+        packets: &[u8],
+        packet_lengths: &[u32],
+        packet_ms: u32,
+    ) -> Result<(), JsValue> {
+        let frames = split_packets(packets, packet_lengths).map_err(|m| JsValue::from_str(&m))?;
+        self.inner
+            .set_opus_audio(sample_rate, channels, head.to_vec(), frames, packet_ms)
+            .map_err(err)
+    }
+
     /// The finished file.
     pub fn finish(self) -> Result<Vec<u8>, JsValue> {
         self.inner.finish().map_err(err)
