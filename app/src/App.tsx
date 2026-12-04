@@ -9,7 +9,6 @@ import { memo, useEffect, useState } from "react";
 import { CameraLane } from "./CameraLane";
 import {
   CaptionsDownload as CaptionsDownloadInner,
-  CaptionsOverlay as CaptionsOverlayInner,
   CaptionsToggle as CaptionsToggleInner,
 } from "./CaptionsOverlay";
 import { ExportBar } from "./ExportBar";
@@ -35,7 +34,6 @@ import { Tools } from "./Tools";
 // whether the panel needs to repaint.
 const LibraryPanel = memo(LibraryPanelInner, () => true);
 const PublishPanel = memo(PublishPanelInner);
-const CaptionsOverlay = memo(CaptionsOverlayInner);
 const CaptionsToggle = memo(CaptionsToggleInner);
 const CaptionsDownload = memo(CaptionsDownloadInner);
 const TemplatesDialog = memo(TemplatesDialogInner, (before, after) => before.open === after.open);
@@ -322,7 +320,6 @@ export function App() {
           {state.firstRun && state.ready ? <FirstRun onShowKeys={() => setKeysOpen(true)} /> : null}
           <div className="stage__table">
             <LightTable />
-            <CaptionsOverlay />
             <CaptionsToggle />
           </div>
           <CameraLane />

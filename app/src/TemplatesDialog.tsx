@@ -75,7 +75,9 @@ export function TemplatesDialog({ open, onClose }: { open: boolean; onClose: () 
 
       <p className="templates-dialog__note">
         A template opens as a new film on the light table. It replaces the film that is open now,
-        so save that one first if you want to keep it.
+        so save that one first if you want to keep it. The template&apos;s guides — a peg bar,
+        registration holes, arrows, a wordmark — sit on a reference plane: they show over the
+        paper while you draw but never export, so draw on the other planes.
       </p>
 
       {error ? (

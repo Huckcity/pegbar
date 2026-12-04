@@ -188,6 +188,15 @@ export function LibraryPanel({ onOpenTemplates }: { onOpenTemplates: () => void 
           </span>
         </header>
 
+        <button
+          type="button"
+          className="button button--wide"
+          data-testid="templates"
+          onClick={onOpenTemplates}
+        >
+          New film from a template
+        </button>
+
         <div role="group" aria-label="Brushes from the library and your own" data-testid="brush-library">
           <p className="library__label">Brushes</p>
           <div className="library__grid">
@@ -291,15 +300,6 @@ export function LibraryPanel({ onOpenTemplates }: { onOpenTemplates: () => void 
             })}
           </div>
         </div>
-
-        <button
-          type="button"
-          className="button button--wide"
-          data-testid="templates"
-          onClick={onOpenTemplates}
-        >
-          New film from a template
-        </button>
 
         <BrushEditor
           onSaved={(saved) => {
