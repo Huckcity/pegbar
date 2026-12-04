@@ -1,6 +1,6 @@
 # The Pegbar starter library
 
-What a film starts from: sixteen brushes, four paper stocks, six palettes, seven templates, two
+What a film starts from: sixteen brushes, four paper stocks, six palettes, seven templates, six
 finished sample films and two packs. Every asset here is original and **CC0-1.0**; the tools that
 build the generated assets are part of the Pegbar source.
 
@@ -10,11 +10,12 @@ brushes/*.json         Brush JSON, exactly the shape the engine reads
 papers/*.png           seamless 512x512 RGBA textures, generated
 palettes/*.json        Palette JSON, exactly the shape the engine reads
 templates/*.pegbar     real projects, saved by a WasmSession
-films/*.pegbar         two finished films, saved the same way
+films/*.pegbar         six finished films, saved the same way
 packs/*.zip            the starter and ink-and-paper packs, deterministic zips
 tools/make-papers.mjs  rebuilds papers/
 tools/make-templates.mjs  rebuilds templates/ through the engine
 tools/make-films.mjs   rebuilds films/ through the engine
+tools/film-sheets.mjs  renders a contact sheet of each film to out/films/ for looking at
 tools/build-packs.mjs  builds packs/ from the source files
 tools/check.mjs        loads every asset through the engine and fails on a bad one
 tools/check.test.mjs   unit and format tests that need no engine
@@ -23,6 +24,7 @@ tools/png.mjs          a dependency-free PNG writer for the paper generator
 tools/engine.mjs       loads app/static/wasm the way the application does
 tools/draw.mjs         stroke/line/ellipse helpers over the session API
 tools/filmkit.mjs      sessions, reference planes, holds and lettering shared by the builders
+tools/filmart.mjs      flat shapes, limbs, hatching and tapered lines for the sample films
 ```
 
 ## The manifest
@@ -170,10 +172,28 @@ carry the library palette they use and, where there is one, the `paperId` of the
 
 ### Films
 
-`films/*.pegbar` holds two finished films, not starting points: `paper-boat` (240 frames at 24 fps,
-10 s) and `kite` (192 frames at 24 fps, 8 s). Every plane carries its own drawings, there is no
-reference plane, and the camera is keyed. `node library/tools/make-films.mjs` rebuilds them through
-the engine. The manifest entry adds `durationMs` to the template fields.
+`films/*.pegbar` holds six finished films, not starting points. All are 1920x1080 at 24 fps:
+
+| Film | Frames | Length | What it shows |
+| --- | --- | --- | --- |
+| `paper-boat` | 240 | 10 s | a camera move following a boat across a sea |
+| `kite` | 192 | 8 s | a figure eight in the sky over moving grass |
+| `bouncing-ball` | 84 | 3.5 s | arcs, squash and stretch and a contact shadow, on twos, looping |
+| `walk-cycle` | 96 | 4 s | a twelve-drawing walk on twos over a scrolling street, looping |
+| `lighthouse` | 192 | 8 s | a turning beam on a screen plane over a night sea, looping |
+| `evening-hills` | 240 | 10 s | a multiplane move across eight depths of hills at dusk |
+
+Every plane carries its own drawings and there is no reference plane. Each of the four newer films
+paints its own full-frame background plane, because an export composites on white. `paper-boat`,
+`kite`, `lighthouse` and `evening-hills` key the camera; the two short loops hold it still.
+`node library/tools/make-films.mjs` rebuilds them through the engine, and
+`node library/tools/film-sheets.mjs` renders twelve frames of each to `library/out/films/`
+(gitignored) so a change can be looked at. The manifest entry adds `durationMs` to the template
+fields.
+
+A saved project reopens at most 256 million pixels of drawings, which is 123 full sheets at
+1920x1080; drawings past that are left out with a warning. `make-films.mjs` reopens every film it
+writes and stops if the engine reports one.
 
 ### Packs
 

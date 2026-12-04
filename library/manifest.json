@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "Pegbar starter library",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "licence": "CC0-1.0",
   "brushes": [
     {
@@ -336,6 +336,54 @@
       "height": 1080,
       "durationMs": 8000,
       "blurb": "A finished eight-second film: a kite works a figure eight above the hill while the grass moves in the foreground."
+    },
+    {
+      "id": "bouncing-ball",
+      "name": "Bouncing ball",
+      "licence": "CC0-1.0",
+      "path": "films/bouncing-ball.pegbar",
+      "frames": 84,
+      "fps": 24,
+      "width": 1920,
+      "height": 1080,
+      "durationMs": 3500,
+      "blurb": "A finished three-and-a-half-second loop: a striped ball bounces across a sunlit room on twos, squashing on each landing and stretching in flight while its shadow tightens beneath it."
+    },
+    {
+      "id": "walk-cycle",
+      "name": "Walk cycle",
+      "licence": "CC0-1.0",
+      "path": "films/walk-cycle.pegbar",
+      "frames": 96,
+      "fps": 24,
+      "width": 1920,
+      "height": 1080,
+      "durationMs": 4000,
+      "blurb": "A finished four-second loop: a walker in a red coat strides past park railings on twelve drawings while the trees slide by and leaves blow through."
+    },
+    {
+      "id": "lighthouse",
+      "name": "Lighthouse",
+      "licence": "CC0-1.0",
+      "path": "films/lighthouse.pegbar",
+      "frames": 192,
+      "fps": 24,
+      "width": 1920,
+      "height": 1080,
+      "durationMs": 8000,
+      "blurb": "A finished eight-second loop: a lighthouse beam turns over a night sea and flares as it crosses the camera, while the swell, the surf and the grass keep moving."
+    },
+    {
+      "id": "evening-hills",
+      "name": "Evening hills",
+      "licence": "CC0-1.0",
+      "path": "films/evening-hills.pegbar",
+      "frames": 240,
+      "fps": 24,
+      "width": 1920,
+      "height": 1080,
+      "durationMs": 10000,
+      "blurb": "A finished ten-second film: the camera drifts across a valley at dusk on the multiplane while geese cross the sky and smoke rises from a cabin."
     }
   ],
   "packs": [
