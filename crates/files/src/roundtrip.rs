@@ -529,15 +529,23 @@ fn the_mp4_muxer_writes_vp9_too() {
     let (film, store) = world();
     let expected = render_frames(&film, &store, 6);
     let mut source = FramesSource { frames: expected };
-    let (colour, _alpha, _) = crate::ffmpeg::encode_vp9(
+    let (colour, _alpha, _) = match crate::ffmpeg::encode_vp9(
         &mut source,
         6,
         48,
         48,
         Fps::new(12, 1),
         &VideoOpts::default(),
-    )
-    .expect("vp9 frames");
+    ) {
+        Ok(parts) => parts,
+        // A machine without a VP9 encoder cannot exercise the muxer; the engine says so plainly
+        // and this test has nothing to assert there.
+        Err(PegbarError::Unsupported(message)) => {
+            eprintln!("skipping the VP9 muxer test: {message}");
+            return;
+        }
+        Err(error) => panic!("vp9 frames: {error}"),
+    };
     let mut mux = crate::mp4::Mp4Muxer::vp9(48, 48, Fps::new(12, 1)).expect("muxer");
     for (data, keyframe) in colour {
         mux.add_frame(&data, keyframe).expect("sample");
