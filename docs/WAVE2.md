@@ -25,6 +25,30 @@ Release `v0.2.0`. Showcase pieces 9 to 16:
 Already in place from wave 1: the camera engine (keys, easing, tile caches, 136 MiB ceiling), the
 ink and paint set, every export format except audio muxing, video and PSD/OpenRaster import.
 
+## Landed since this file was written
+
+- **Piece 9 is made** (`journeys/pieces/pushin.mjs`, `good`): three planes at different depths, one
+  drawing each held for 720 frames, the camera keyed home and pushed in, and a thirty-second GIF.
+- **The boundary exposes the video muxers.** `WasmMp4Muxer` (H.264 from an `avcC` description, or
+  VP9) and `WasmWebmMuxer` (VP9 with an alpha plane) take encoded frames and audio packets and
+  return the finished file. The browser has no ffmpeg, so the studio encodes with WebCodecs and
+  the engine owns the container; that is pieces 10 and 16.
+- **A plane kind on `SheetOps::add_plane`**, with `addReferencePlane` on the boundary, so the
+  studio can add a reference plane to trace over; that is piece 14.
+- **The camera lane has zoom, rotation and a scrubbable playhead**; a pan needs the two centre
+  sliders the studio workstream is adding, which is what piece 12 waits for.
+- **The studio is adding** APNG, WebP, PSD and OpenRaster export, a 4K export size, PSD and
+  OpenRaster import, and a contrast audit; those are pieces 13 and 15.
+
+## Still to schedule for M2
+
+- **The sound interface**: waveform, tracks, recording, and mouth shapes on the exposure sheet's cue
+  column, once the sound workstream lands. Pieces 10 and 11.
+- **Video in the browser**: decode a video to frames and import them onto a reference plane
+  (piece 14), and WebCodecs encoding for MP4 and WebM (pieces 10 and 16).
+- **A session setter for the film title and the active scene**, so both are saved with the
+  project.
+
 ## Brief: sound
 
 **Target:** `crates/sound` only, plus `docs/PROPOSALS.md` for anything it needs from the contract.
