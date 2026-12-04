@@ -11,13 +11,17 @@
  *   PEGBAR_URL=https://<the deployed origin>/app/ node journeys/seed-gallery.mjs
  *
  * It is safe to run again: a film the gallery already lists, and whose key this file already
- * holds, is left alone. Each key is recorded with the library file it was published from. A key
+ * holds, is left alone. Each key is recorded with the library file it was published from, the
+ * poster frame, and a mark of what was published (the file's contents and how the studio lays a
+ * published film out). A film whose file has been redrawn, or whose look has changed, is taken
+ * down and published again, so the gallery never shows an older version of a library film. A key
  * recorded for a file that is no longer seeded (the journey rig's own bouncing ball was, before
  * the library had one) is used to take that film down first, so the gallery never shows the old
  * film beside the new one under the same title. Nothing here makes sound: the browser is muted
  * and the films are published without a take.
  */
 
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,6 +50,16 @@ const POSTER_FRAMES = {
   "library/films/bouncing-ball.pegbar": 40,
 };
 const posterFrame = (source) => POSTER_FRAMES[source] ?? 0;
+
+// How the studio lays a published film out. Change it when a release changes what a published
+// film looks like without the library file changing, and every film is published again.
+const LOOK = "on-paper";
+
+/** What a film published now would be made from: the library file's contents, and the look. */
+async function madeFrom(film) {
+  const digest = createHash("sha256").update(await readFile(film.file)).digest("hex");
+  return `${digest.slice(0, 16)}:${LOOK}`;
+}
 
 // Keys written before sources were recorded. Two of those films were the library's and are the
 // same files today; the third was the journey rig's ball, which is no longer seeded.
@@ -119,13 +133,22 @@ async function main() {
       await saveSeeds(seeds);
       console.log(`took down ${seed.title} (${seed.source ?? "source not recorded"}); it is no longer seeded`);
     }
-    // A film published from a different poster frame than the one wanted now is taken down too,
-    // and published again below.
-    for (const seed of seeds.filter((item) => (item.poster ?? 0) !== posterFrame(item.source))) {
+    // A film published from a different poster frame than the one wanted now, from a file that
+    // has since been redrawn, or with an older look, is taken down too and published again below.
+    const made = new Map();
+    for (const film of FILMS) made.set(film.source, await madeFrom(film));
+    for (const seed of [...seeds]) {
+      const reason =
+        (seed.poster ?? 0) !== posterFrame(seed.source)
+          ? `its poster moves to frame ${posterFrame(seed.source) + 1}`
+          : seed.made !== made.get(seed.source)
+            ? "the film has changed since it was published"
+            : null;
+      if (!reason) continue;
       await takeDown(browser, seed);
       seeds = seeds.filter((item) => item !== seed);
       await saveSeeds(seeds);
-      console.log(`took down ${seed.title}; its poster moves to frame ${posterFrame(seed.source) + 1}`);
+      console.log(`took down ${seed.title}; ${reason}`);
     }
 
     await harness.open();
@@ -198,7 +221,7 @@ async function main() {
       const listed = await (await fetch(`${origin}/gallery`)).text();
       if (!listed.includes(title)) throw new Error(`the gallery does not list ${title} at ${url}`);
 
-      seeds = [...seeds.filter((seed) => seed.source !== film.source), { title, url, manage, source: film.source, poster: posterFrame(film.source) }];
+      seeds = [...seeds.filter((seed) => seed.source !== film.source), { title, url, manage, source: film.source, poster: posterFrame(film.source), made: made.get(film.source) }];
       console.log(`published ${title} at ${url}`);
       // Keep each key as it is made: a later film failing must not lose this one's only key.
       await saveSeeds(seeds);
