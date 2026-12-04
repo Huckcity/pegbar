@@ -6,8 +6,8 @@ from the next actions. Do not re-plan from scratch.
 ## Now
 
 - **Milestone:** M3, "Publish and start from something", is released as `v0.3.0`; `v0.3.1`
-  "A clearer desk" reworked the studio, and `v0.3.2` "The line follows the pencil" is the build
-  that is live. M2 "Camera, sound and film" is `v0.2.0` and M1
+  "A clearer desk" reworked the studio, `v0.3.2` "The line follows the pencil" fixed the live
+  stroke, and `v0.3.3` "A painted film plays at speed" is the build that is live. M2 "Camera, sound and film" is `v0.2.0` and M1
   "First film" `v0.1.0`.
 - **`v0.3.1` is a polish release with no new pieces.** The studio is laid out around the paper:
   a one-row header with Export behind one button, four tabs on the left (Draw, Film, Sound,
@@ -43,17 +43,28 @@ from the next actions. Do not re-plan from scratch.
 
 ## What the checks say, against the deployed build
 
-The deployed build is `v0.3.2`; these are the numbers the release was cut on, 4 Dec 2026.
+The deployed build is `v0.3.3`; these are the numbers the release was cut on, 4 Dec 2026.
 
 - `PEGBAR_URL=<origin>/app/ node journeys/run.mjs`: 21 good, 0 rough, 0 failed.
-- `PEGBAR_URL=<origin>/app/ node journeys/feel.mjs`: every budget holds (cold start 896 ms over
-  the network, pointer 15 ms, a held pointer draws on 12 moves of 12 and the slowest takes 27 ms,
-  new sheet 75 ms against a budget of 80, undo 57 ms against 60, playback 43 frames in two
-  seconds, GIF export 1.5 s, download 952 KB). New sheet and undo are measured through the rig's
-  round trips and swing by 30 ms from run to run on a desktop that is not idle (undo itself is
-  3 ms in the page); they sit near their limits since the tabs stay mounted, so a failure there
-  is first rerun on a quiet machine. The two held-pointer budgets exist because a line that only
-  appeared on release passed every other check.
+- `PEGBAR_URL=<origin>/app/ node journeys/feel.mjs`: every budget holds (cold start 1.0 s over
+  the network, pointer 15 ms, a held pointer draws on 12 moves of 12 and the slowest takes 20 ms,
+  new sheet 9 ms against a budget of 80, undo 17 ms against 60, playback 45 frames in two
+  seconds, GIF export 1.7 s, download 966 KB). New sheet and undo are timed in the page, from
+  the click to the frame that shows it. The two held-pointer budgets exist because a line that
+  only appeared on release passed every other check. Two budgets hold a painted film: the
+  library's Evening hills, five planes under a camera move, shows 46 frames in two seconds
+  (budget 40) and its slowest frame step with the onion skin on takes 32 ms (budget 80). Before
+  `v0.3.3` that film showed about 12 frames and a step took about 850 ms, and no budget saw it,
+  because the budgets drew pencil on one plane.
+  The first run after the `v0.3.3` deploy, seconds after it, failed the three drawing budgets
+  (no pointer event reached the paper; cold start 2.1 s); the next four runs, three slow-network
+  probes and the 21 journeys all drew. It did not reproduce and its cause is not known, so a
+  feel run that fails the drawing budgets straight after a deploy is worth a screenshot before a
+  rerun.
+- `cargo run --release -p pegbar-session --example render_bench -- bench library/films/*.pegbar`
+  times the light table's render natively: an uncached 1080p frame of any library film takes 2
+  to 10 ms, playing or paused. `render_bench compare` checks frames against a saved reference
+  set, which is how the compositor's rewrite was shown to give the same bytes.
 - `PEGBAR_URL=<origin>/app/ node journeys/licence-proof.mjs publish/.sandbox/pro.key`: the studio
   starts free, the key unlocks Pro, a full-size GIF exports with no mark, and Pro survives a
   reload.
@@ -205,16 +216,22 @@ Four defects the passes did not find were found by the release proofs and are fi
   than an expiry or an online check would cost every paying customer.
 - **Owner:** Dex (with Bass Woodshed and DAW X-Ray), from the 07:00 owner round; the charter is
   in `bass-woodshed`, because this repository is public.
-- **Engine defects found while making the sample films, not fixed:**
-  - With a fractional camera transform some frames have a one-pixel fully transparent row or
-    column, which exports as a white line. Kite shows it around frames 34 to 36. The lighthouse
-    and evening-hills films hide it behind an opaque backdrop plane.
-  - Exports composite on white while the paper on screen is cream (`RenderOpts.paper`, below).
-  - `stroke()` in `library/tools/draw.mjs` cuts corners on sparse points, which is why Kite and
-    Paper boat look rougher than the four newer films; `filmart.mjs` has a dense variant.
-  - A film that holds more than 2 GiB of drawn tiles still reopens with drawings left out and
-    only a warning in the status line. The studio should refuse to lose them: warn before the
-    limit while drawing, and keep a film opened with warnings from being saved over its file.
+- **Known limits of the engine and the film tools:**
+  - A film holds up to 2 GiB of drawn tiles and reopens whole. The studio gives a notice at
+    three quarters of that, and a film that opens with anything left out says so until the
+    notice is dismissed (`app/src/room.ts`). Lifting the limit means reading drawings lazily.
+  - A rotated camera is sampled pixel by pixel and is not vectorised; no library film rotates,
+    so its speed is not measured. Multiply, screen and overlay planes take a slower path on
+    partly transparent pixels.
+  - The browser engine uses WebAssembly SIMD (`.cargo/config.toml`), so it needs Chrome 91,
+    Firefox 89 or Safari 16.4 and later.
+  - While a film plays the light table is rendered at the size it is shown, so the field guides
+    are drawn a little heavier than on a still frame.
+  - A gradient fill is 8-bit with no dither, so a slow gradient bands; the films add a chalk
+    tooth over theirs. `solid()` in `library/tools/filmart.mjs` leaves blobs at acute corners,
+    and `taper()` accepts its limits either way round.
+  - The sample films were judged from stills and contact sheets (`library/out/films/`), and the
+    camera films keep a second opaque backdrop from before the seam was fixed.
 - **Deferred contract:** a palette per plane (Ink's proposal 2), which piece 12 turned out not to
   need; the likely shape is still `Plane.palette: Option<PaletteId>` with `Film.palettes`, and it
   waits for a piece that recolours planes.
