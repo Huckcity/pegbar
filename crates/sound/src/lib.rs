@@ -1,27 +1,81 @@
 //! Sound: the loaded audio, the tracks and clips on the film, the cues on the exposure sheet, and
 //! the mix.
 //!
-//! The engine works on decoded audio. Decoding a compressed file is the host's job: Web Audio in
-//! the browser, ffmpeg in the command line. What lives here is everything that has to agree with
-//! the picture: where a clip sits in frames, how the mix is balanced, and which mouth shape a
-//! frame shows.
+//! The engine works on decoded audio. Decoding MP3 and Ogg Vorbis is [`decode_audio`]; WAV is read
+//! by `crates/files`. What lives here is everything that has to agree with the picture: where a
+//! clip sits in frames, how the mix is balanced, and which mouth shape a frame shows.
 //!
 //! A clip's `start_frame` is a global film frame, so a clip belongs to the scene whose frame
 //! range contains it.
+//!
+//! # Playback: a streaming sample grid, not repeated whole-scene mixes
+//!
+//! **Decision: a streaming renderer, not a chunked `mix_scene`.** A host asks
+//! [`Playback::next_chunk`] (or [`Playback::next_into`] into a buffer it reuses) ahead of the
+//! playhead and hands each chunk to Web Audio. `Playback` resolves the scene's clips once at
+//! construction and then renders consecutive chunks through the same placement renderer that
+//! `mix_scene` uses; calling `mix_scene` per chunk would re-resolve the scene and allocate the
+//! whole scene again each time. The scene is rendered on one sample grid: sample `n` sounds at
+//! `scene_start_frame / fps + n / rate`, and a clip that starts on frame `12` first sounds on the
+//! first sample at or after `12 / fps`. A chunk boundary therefore cannot move a clip, and
+//! rendering a scene as chunks is sample-for-sample identical to [`SoundEngine::mix_scene`].
+//! Each chunk after the first allocates nothing. Memory is one chunk plus the decoded sounds,
+//! not the whole film.
+//!
+//! # Levels
+//!
+//! The sum of the tracks passes through a memoryless soft limiter at [`LIMIT_THRESHOLD`]
+//! (0.9, about -0.9 dBFS): samples at or below it pass unchanged, louder samples are bent through
+//! `tanh` and approach 1.0 without crossing it. The limiter is the same in `mix_scene`, `mix_frame`
+//! and every playback chunk, so a mix never changes level because of where a chunk starts. Clips
+//! that all sit at unity and overlap at the same instant still peak below 1.0. [`Levels`] reports
+//! the peak and RMS of any mix; the contract's `SoundInfo` does not yet carry them (see
+//! `docs/PROPOSALS.md`).
+//!
+//! # Recording
+//!
+//! Nothing in this crate opens an input device. A host captures the microphone into an
+//! [`AudioBuffer`], and [`Recorder::start`] consumes a [`UserGesture`] that only the host's Record
+//! event handler can make. The finished [`Recording`] is loaded under a [`SoundId`] and placed on
+//! the [`SCRATCH_TRACK`] by [`Mixer::place_recording`] as one undoable step. The same
+//! [`Playback`] started at the recording's frame plays the film underneath the performance.
 
 #![warn(missing_docs)]
 
+mod import;
+mod lip;
+mod mix;
+mod record;
+
+#[cfg(test)]
+mod alloc_probe;
+#[cfg(test)]
+mod test_support;
+
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use pegbar_core::prelude::*;
+
+pub use import::{decode_audio, MAX_SAMPLES};
+pub use lip::LipSyncOptions;
+pub use mix::{Levels, Playback, LIMIT_THRESHOLD};
+pub use record::{CaptureOptions, Recorder, Recording, UserGesture, SCRATCH_TRACK};
 
 /// The mixer's default sample rate.
 pub const DEFAULT_RATE: u32 = 48_000;
 
+/// A loaded sound and the levels measured when it arrived.
+#[derive(Debug)]
+struct Loaded {
+    pcm: Arc<AudioBuffer>,
+    levels: Levels,
+}
+
 /// Mixes a film's sound.
 #[derive(Debug)]
 pub struct Mixer {
-    sounds: HashMap<SoundId, AudioBuffer>,
+    sounds: HashMap<SoundId, Loaded>,
     rate: u32,
     generation: u64,
 }
@@ -49,7 +103,11 @@ impl Mixer {
 
     /// Change the sample rate `mix_frame` uses.
     pub fn set_rate(&mut self, rate: u32) {
-        self.rate = rate.max(8_000);
+        let rate = rate.max(8_000);
+        if rate != self.rate {
+            self.rate = rate;
+            self.generation += 1;
+        }
     }
 
     /// Every loaded sound, in id order.
@@ -64,102 +122,187 @@ impl Mixer {
         self.generation
     }
 
-    /// The global frame range a scene covers.
-    fn window(film: &Film, scene: SceneId) -> Result<(u32, u32)> {
+    /// The measured peak and RMS of a loaded sound.
+    pub fn sound_levels(&self, id: SoundId) -> Option<Levels> {
+        self.sounds.get(&id).map(|loaded| loaded.levels)
+    }
+
+    /// Mix a whole scene and report the mix's peak and RMS as well as its samples.
+    pub fn mix_scene_levels(
+        &mut self,
+        film: &Film,
+        scene: SceneId,
+        sample_rate: u32,
+    ) -> Result<(AudioBuffer, Levels)> {
+        let mixed = mix::mix_scene(self, film, scene, sample_rate)?;
+        let levels = Levels::of(&mixed);
+        Ok((mixed, levels))
+    }
+
+    /// Render a scene as bounded chunks on a sample grid that does not drift.
+    ///
+    /// The playback owns shared references to the sounds it needs, so a host can keep it in a
+    /// session or a Web Audio worker without borrowing the mixer. Rebuild it after the film or a
+    /// sound changes.
+    pub fn playback(&self, film: &Film, scene: SceneId, sample_rate: u32) -> Result<Playback> {
+        Playback::new(self, film, scene, sample_rate)
+    }
+
+    /// Start a scratch take against the moving picture.
+    ///
+    /// The returned [`Playback`] is already on `start_frame`, and the returned [`Recorder`] will
+    /// place its capture on that same global frame, so a host can render the picture and capture
+    /// the performance from one call. No microphone is opened here: `start_frame` must be inside
+    /// `scene`, and the gesture is the host's Record press.
+    pub fn record_to_picture(
+        &self,
+        film: &Film,
+        scene: SceneId,
+        start_frame: u32,
+        capture: CaptureOptions,
+        gesture: UserGesture,
+    ) -> Result<(Playback, Recorder)> {
         let length = film.scene_len(scene);
         if film.scene(scene).is_none() {
             return Err(PegbarError::NoSuchScene(scene));
         }
-        Ok((film.scene_start(scene), length))
+        let scene_start = film.scene_start(scene);
+        if start_frame < scene_start || start_frame >= scene_start.saturating_add(length) {
+            return Err(PegbarError::FrameOutOfRange {
+                scene,
+                frame: start_frame.saturating_sub(scene_start),
+                len: length,
+            });
+        }
+        let mut playback = self.playback(film, scene, capture.sample_rate)?;
+        playback.seek_frame(start_frame - scene_start)?;
+        let recorder = Recorder::start(
+            gesture,
+            capture.sample_rate,
+            capture.channels,
+            start_frame,
+            capture.max_seconds,
+        )?;
+        Ok((playback, recorder))
     }
 
-    /// One stereo sample of the mix at a film time.
-    fn sample_at(&self, film: &Film, placements: &[ClipPlacement], time_s: f64) -> (f32, f32) {
-        let fps = film.fps.as_f64();
-        let mut left = 0.0f32;
-        let mut right = 0.0f32;
-        for placement in placements {
-            let Some(source) = self.sounds.get(&placement.sound) else {
-                continue;
-            };
-            let clip_start_s = f64::from(placement.start_frame) / fps;
-            let rel = time_s - clip_start_s;
-            let len = f64::from(placement.len_s);
-            if rel < 0.0 || rel >= len || len <= 0.0 {
-                continue;
+    /// Decode an MP3 or Ogg Vorbis file and load it under `id`.
+    ///
+    /// WAV stays with `crates/files`, which owns the WAV reader. This is the one-call path for
+    /// the compressed formats a person drops on a sound track.
+    pub fn import(&mut self, id: SoundId, bytes: &[u8]) -> Result<SoundInfo> {
+        let pcm = decode_audio(bytes)?;
+        self.load(id, pcm)
+    }
+
+    /// Turn a line of dialogue into viseme cues with explicit pacing and placement options.
+    pub fn lip_sync_with(
+        &mut self,
+        film: &mut Film,
+        scene: SceneId,
+        start_frame: u32,
+        text: &str,
+        options: &LipSyncOptions,
+    ) -> Result<Op> {
+        let index = film
+            .scenes
+            .iter()
+            .position(|found| found.id == scene)
+            .ok_or(PegbarError::NoSuchScene(scene))?;
+        let length = film.scenes[index].length;
+        let before = film.scenes[index].cues.clone();
+        // A line owns the sheet up to the next dialogue cue. Clearing that run and writing it
+        // again keeps a re-run on one line from disturbing the mouth shapes of the next.
+        let end_of_run = before
+            .iter()
+            .filter(|cue| cue.kind == CueKind::Dialogue && cue.frame > start_frame)
+            .map(|cue| cue.frame)
+            .min()
+            .unwrap_or(length);
+        let next_id = film.next_cue_id();
+        let fresh = lip::cues_for(length, start_frame, text, next_id, options)?;
+        let mut cues: Vec<Cue> = before
+            .iter()
+            .filter(|cue| {
+                let replaces_viseme = options.replace
+                    && cue.kind == CueKind::Viseme
+                    && cue.frame >= start_frame
+                    && cue.frame < end_of_run;
+                let replaces_line = options.dialogue_cue
+                    && cue.kind == CueKind::Dialogue
+                    && cue.frame == start_frame;
+                !replaces_viseme && !replaces_line
+            })
+            .cloned()
+            .collect();
+        cues.extend(fresh);
+        cues.sort_by_key(|cue| cue.frame);
+        film.scenes[index].cues = cues.clone();
+        Ok(Op::Cues {
+            scene,
+            before,
+            after: cues,
+        })
+    }
+
+    /// Load a finished capture and place it on the scratch track, as one undoable step.
+    ///
+    /// The scratch track is reused when it already exists. The clip keeps the capture's full
+    /// length, even when it runs past the end of the scene it starts in, so lengthening the scene
+    /// later does not lose the performance.
+    pub fn place_recording(
+        &mut self,
+        film: &mut Film,
+        sound_id: SoundId,
+        recording: Recording,
+    ) -> Result<(TrackId, ClipId, Op)> {
+        let start_frame = recording.start_frame();
+        if film.locate(start_frame).is_none() {
+            return Err(PegbarError::invalid(format!(
+                "recording starts on frame {start_frame}, which is outside the film"
+            )));
+        }
+        let seconds = recording.pcm().seconds() as f32;
+        let pcm = recording.into_pcm();
+        self.load(sound_id, pcm)?;
+
+        let mut ops = Vec::new();
+        let track = match film
+            .sound
+            .tracks
+            .iter()
+            .find(|track| track.name == SCRATCH_TRACK)
+        {
+            Some(found) => found.id,
+            None => {
+                let (track, op) = self.add_track(film, SCRATCH_TRACK.to_string())?;
+                ops.push(op);
+                track
             }
-            let fade = if placement.fade_in_s > 0.0 && rel < f64::from(placement.fade_in_s) {
-                (rel / f64::from(placement.fade_in_s)) as f32
-            } else if placement.fade_out_s > 0.0 && rel > len - f64::from(placement.fade_out_s) {
-                ((len - rel) / f64::from(placement.fade_out_s)) as f32
-            } else {
-                1.0
-            };
-            let (l, r) = read(source, f64::from(placement.offset_s) + rel);
-            let gain = placement.gain * placement.track_gain * fade;
-            let pan = placement.track_pan.clamp(-1.0, 1.0);
-            let angle = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
-            // Equal-power pan, scaled so a centred clip keeps its level.
-            left += l * gain * angle.cos() * std::f32::consts::SQRT_2;
-            right += r * gain * angle.sin() * std::f32::consts::SQRT_2;
-        }
-        (left, right)
+        };
+        let clip = film.next_clip_id();
+        let op = self.add_clip(
+            film,
+            track,
+            SoundClip {
+                id: clip,
+                sound: sound_id,
+                start_frame,
+                offset_s: 0.0,
+                len_s: seconds,
+                gain: 1.0,
+                fade_in_s: 0.0,
+                fade_out_s: 0.0,
+            },
+        )?;
+        ops.push(op);
+        let op = match ops.len() {
+            0 => return Err(PegbarError::internal("a recording made no change")),
+            1 => ops.pop().expect("one op"),
+            _ => Op::Compound(ops),
+        };
+        Ok((track, clip, op))
     }
-}
-
-/// Read one stereo sample from a buffer at a time in seconds, interpolating between frames.
-fn read(source: &AudioBuffer, time_s: f64) -> (f32, f32) {
-    let frames = source.frames();
-    if frames == 0 || time_s < 0.0 || source.sample_rate == 0 {
-        return (0.0, 0.0);
-    }
-    let position = time_s * f64::from(source.sample_rate);
-    let index = position.floor() as u64;
-    if index >= frames {
-        return (0.0, 0.0);
-    }
-    let fraction = (position - index as f64) as f32;
-    let next = (index + 1).min(frames - 1);
-    let at = |frame: u64, channel: usize| -> f32 {
-        let i = (frame * u64::from(source.channels) + channel as u64) as usize;
-        source.data.get(i).copied().unwrap_or(0.0)
-    };
-    let lerp = |a: f32, b: f32| a + (b - a) * fraction;
-    let left = lerp(at(index, 0), at(next, 0));
-    let right = if source.channels > 1 {
-        lerp(at(index, 1), at(next, 1))
-    } else {
-        left
-    };
-    (left, right)
-}
-
-/// Split a word into the sounds a mouth makes for it, longest digraph first.
-fn sounds_of(word: &str) -> Vec<String> {
-    const DIGRAPHS: [&str; 14] = [
-        "th", "oo", "ee", "ou", "ow", "oa", "aw", "ar", "or", "ae", "ea", "ie", "ah", "oh",
-    ];
-    let lower = word.to_ascii_lowercase();
-    let chars: Vec<char> = lower.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if !chars[i].is_ascii_alphabetic() {
-            i += 1;
-            continue;
-        }
-        if i + 1 < chars.len() {
-            let pair: String = chars[i..i + 2].iter().collect();
-            if DIGRAPHS.contains(&pair.as_str()) {
-                out.push(pair);
-                i += 2;
-                continue;
-            }
-        }
-        out.push(chars[i].to_string());
-        i += 1;
-    }
-    out
 }
 
 impl SoundEngine for Mixer {
@@ -176,7 +319,14 @@ impl SoundEngine for Mixer {
             frames: pcm.frames(),
             seconds: pcm.seconds(),
         };
-        self.sounds.insert(id, pcm);
+        let levels = Levels::of(&pcm);
+        self.sounds.insert(
+            id,
+            Loaded {
+                pcm: Arc::new(pcm),
+                levels,
+            },
+        );
         self.generation += 1;
         Ok(info)
     }
@@ -188,49 +338,51 @@ impl SoundEngine for Mixer {
     }
 
     fn info(&self, id: SoundId) -> Option<SoundInfo> {
-        self.sounds.get(&id).map(|pcm| SoundInfo {
+        self.sounds.get(&id).map(|loaded| SoundInfo {
             id,
-            sample_rate: pcm.sample_rate,
-            channels: pcm.channels,
-            frames: pcm.frames(),
-            seconds: pcm.seconds(),
+            sample_rate: loaded.pcm.sample_rate,
+            channels: loaded.pcm.channels,
+            frames: loaded.pcm.frames(),
+            seconds: loaded.pcm.seconds(),
         })
     }
 
     fn pcm(&self, id: SoundId) -> Option<&AudioBuffer> {
-        self.sounds.get(&id)
+        self.sounds.get(&id).map(|loaded| loaded.pcm.as_ref())
     }
 
     fn peaks(&self, id: SoundId, buckets: usize) -> Vec<f32> {
         if buckets == 0 {
             return Vec::new();
         }
-        let Some(source) = self.sounds.get(&id) else {
+        let Some(loaded) = self.sounds.get(&id) else {
             return vec![0.0; buckets];
         };
-        let frames = source.frames() as usize;
+        let source = &loaded.pcm;
+        let frames = source.frames();
         if frames == 0 {
             return vec![0.0; buckets];
         }
-        let per = frames.div_ceil(buckets).max(1);
+        let channels = usize::from(source.channels);
         (0..buckets)
             .map(|bucket| {
-                let start = bucket * per;
-                if start >= frames {
+                let start = frames.saturating_mul(bucket as u64) / buckets as u64;
+                let end = frames.saturating_mul(bucket as u64 + 1) / buckets as u64;
+                if start >= end {
                     return 0.0;
                 }
-                let end = (start + per).min(frames);
-                let from = start * source.channels as usize;
-                let to = end * source.channels as usize;
+                let from = start as usize * channels;
+                let to = end as usize * channels;
                 source.data[from..to]
                     .iter()
                     .fold(0.0f32, |peak, sample| peak.max(sample.abs()))
+                    .min(1.0)
             })
             .collect()
     }
 
     fn placements(&self, film: &Film, scene: SceneId) -> Vec<ClipPlacement> {
-        let Ok((start, length)) = Self::window(film, scene) else {
+        let Ok((start, length)) = mix::scene_window(film, scene) else {
             return Vec::new();
         };
         let mut out = Vec::new();
@@ -239,7 +391,7 @@ impl SoundEngine for Mixer {
                 continue;
             }
             for clip in &track.clips {
-                if clip.start_frame < start || clip.start_frame >= start + length {
+                if clip.start_frame < start || clip.start_frame >= start.saturating_add(length) {
                     continue;
                 }
                 out.push(ClipPlacement {
@@ -265,53 +417,18 @@ impl SoundEngine for Mixer {
         frame: u32,
         out: &mut [f32],
     ) -> Result<()> {
-        let (start, length) = Self::window(film, scene)?;
-        if frame >= length {
-            return Err(PegbarError::FrameOutOfRange {
-                scene,
-                frame,
-                len: length,
-            });
-        }
-        let placements = self.placements(film, scene);
-        let frame_seconds = film.fps.frame_seconds();
-        let base = f64::from(start + frame) * frame_seconds;
-        for (i, sample) in out.chunks_exact_mut(2).enumerate() {
-            let time = base + i as f64 / f64::from(self.rate);
-            let (left, right) = self.sample_at(film, &placements, time);
-            sample[0] = left;
-            sample[1] = right;
-        }
-        Ok(())
+        mix::mix_frame(self, film, scene, frame, out)
     }
 
     fn mix_scene(&mut self, film: &Film, scene: SceneId, sample_rate: u32) -> Result<AudioBuffer> {
-        let (start, length) = Self::window(film, scene)?;
-        if sample_rate == 0 {
-            return Err(PegbarError::invalid("a mix needs a sample rate"));
-        }
-        let placements = self.placements(film, scene);
-        let frame_seconds = film.fps.frame_seconds();
-        let frames = (f64::from(length) * frame_seconds * f64::from(sample_rate)).round() as u64;
-        let mut data = vec![0.0f32; frames as usize * 2];
-        let base = f64::from(start) * frame_seconds;
-        for (i, sample) in data.chunks_exact_mut(2).enumerate() {
-            let time = base + i as f64 / f64::from(sample_rate);
-            let (left, right) = self.sample_at(film, &placements, time);
-            sample[0] = left;
-            sample[1] = right;
-        }
-        Ok(AudioBuffer {
-            sample_rate,
-            channels: 2,
-            data,
-        })
+        mix::mix_scene(self, film, scene, sample_rate)
     }
 
     fn add_track(&mut self, film: &mut Film, name: String) -> Result<(TrackId, Op)> {
         let before = film.sound.clone();
         let id = film.next_track_id();
         film.sound.tracks.push(SoundTrack::new(id, name));
+        self.generation += 1;
         Ok((
             id,
             Op::Sound {
@@ -324,10 +441,11 @@ impl SoundEngine for Mixer {
     fn remove_track(&mut self, film: &mut Film, track: TrackId) -> Result<Op> {
         let before = film.sound.clone();
         let count = film.sound.tracks.len();
-        film.sound.tracks.retain(|t| t.id != track);
+        film.sound.tracks.retain(|found| found.id != track);
         if film.sound.tracks.len() == count {
             return Err(PegbarError::invalid(format!("no sound track {track}")));
         }
+        self.generation += 1;
         Ok(Op::Sound {
             before,
             after: film.sound.clone(),
@@ -348,20 +466,29 @@ impl SoundEngine for Mixer {
             .sound
             .tracks
             .iter_mut()
-            .find(|t| t.id == track)
+            .find(|found| found.id == track)
             .ok_or_else(|| PegbarError::invalid(format!("no sound track {track}")))?;
         if let Some(name) = name {
             target.name = name;
         }
         if let Some(gain) = gain {
-            target.gain = gain.clamp(0.0, 2.0);
+            target.gain = if gain.is_finite() {
+                gain.clamp(0.0, 2.0)
+            } else {
+                1.0
+            };
         }
         if let Some(pan) = pan {
-            target.pan = pan.clamp(-1.0, 1.0);
+            target.pan = if pan.is_finite() {
+                pan.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
         }
         if let Some(muted) = muted {
             target.muted = muted;
         }
+        self.generation += 1;
         Ok(Op::Sound {
             before,
             after: film.sound.clone(),
@@ -374,10 +501,11 @@ impl SoundEngine for Mixer {
             .sound
             .tracks
             .iter_mut()
-            .find(|t| t.id == track)
+            .find(|found| found.id == track)
             .ok_or_else(|| PegbarError::invalid(format!("no sound track {track}")))?;
         target.clips.push(clip);
-        target.clips.sort_by_key(|c| c.start_frame);
+        target.clips.sort_by_key(|found| found.start_frame);
+        self.generation += 1;
         Ok(Op::Sound {
             before,
             after: film.sound.clone(),
@@ -390,15 +518,16 @@ impl SoundEngine for Mixer {
             .sound
             .tracks
             .iter_mut()
-            .find(|t| t.id == track)
+            .find(|found| found.id == track)
             .ok_or_else(|| PegbarError::invalid(format!("no sound track {track}")))?;
         let count = target.clips.len();
-        target.clips.retain(|c| c.id != clip);
+        target.clips.retain(|found| found.id != clip);
         if target.clips.len() == count {
             return Err(PegbarError::invalid(format!(
                 "no clip {clip} on that track"
             )));
         }
+        self.generation += 1;
         Ok(Op::Sound {
             before,
             after: film.sound.clone(),
@@ -411,15 +540,16 @@ impl SoundEngine for Mixer {
             .sound
             .tracks
             .iter_mut()
-            .find(|t| t.id == track)
+            .find(|found| found.id == track)
             .ok_or_else(|| PegbarError::invalid(format!("no sound track {track}")))?;
         let slot = target
             .clips
             .iter_mut()
-            .find(|c| c.id == clip.id)
+            .find(|found| found.id == clip.id)
             .ok_or_else(|| PegbarError::invalid(format!("no clip {} on that track", clip.id)))?;
         *slot = clip;
-        target.clips.sort_by_key(|c| c.start_frame);
+        target.clips.sort_by_key(|found| found.start_frame);
+        self.generation += 1;
         Ok(Op::Sound {
             before,
             after: film.sound.clone(),
@@ -430,11 +560,18 @@ impl SoundEngine for Mixer {
         let index = film
             .scenes
             .iter()
-            .position(|s| s.id == scene)
+            .position(|found| found.id == scene)
             .ok_or(PegbarError::NoSuchScene(scene))?;
+        if cue.frame >= film.scenes[index].length {
+            return Err(PegbarError::FrameOutOfRange {
+                scene,
+                frame: cue.frame,
+                len: film.scenes[index].length,
+            });
+        }
         let before = film.scenes[index].cues.clone();
         film.scenes[index].cues.push(cue);
-        film.scenes[index].cues.sort_by_key(|c| c.frame);
+        film.scenes[index].cues.sort_by_key(|found| found.frame);
         Ok(Op::Cues {
             scene,
             before,
@@ -446,11 +583,11 @@ impl SoundEngine for Mixer {
         let index = film
             .scenes
             .iter()
-            .position(|s| s.id == scene)
+            .position(|found| found.id == scene)
             .ok_or(PegbarError::NoSuchScene(scene))?;
         let before = film.scenes[index].cues.clone();
         let count = before.len();
-        film.scenes[index].cues.retain(|c| c.id != cue);
+        film.scenes[index].cues.retain(|found| found.id != cue);
         if film.scenes[index].cues.len() == count {
             return Err(PegbarError::invalid(format!("no cue {cue} in that scene")));
         }
@@ -462,17 +599,18 @@ impl SoundEngine for Mixer {
     }
 
     fn viseme_at(&self, film: &Film, scene: SceneId, frame: u32) -> Viseme {
-        let Some(s) = film.scene(scene) else {
+        let Some(found) = film.scene(scene) else {
             return Viseme::Rest;
         };
-        if frame >= s.length {
+        if frame >= found.length {
             return Viseme::Rest;
         }
-        s.cues
+        found
+            .cues
             .iter()
-            .filter(|c| c.kind == CueKind::Viseme && c.frame <= frame)
-            .max_by_key(|c| c.frame)
-            .and_then(|c| c.viseme)
+            .filter(|cue| cue.kind == CueKind::Viseme && cue.frame <= frame)
+            .max_by_key(|cue| cue.frame)
+            .and_then(|cue| cue.viseme)
             .unwrap_or(Viseme::Rest)
     }
 
@@ -484,44 +622,13 @@ impl SoundEngine for Mixer {
         text: &str,
         frames_per_syllable: f32,
     ) -> Result<Op> {
-        let index = film
-            .scenes
-            .iter()
-            .position(|s| s.id == scene)
-            .ok_or(PegbarError::NoSuchScene(scene))?;
-        let length = film.scenes[index].length;
-        let step = frames_per_syllable.round().max(1.0) as u32;
-        let before = film.scenes[index].cues.clone();
-        let mut cues = before.clone();
-        let mut next_id = film.next_cue_id();
-        let mut frame = start_frame;
-        for word in text.split_whitespace() {
-            for sound in sounds_of(word) {
-                let Some(viseme) = Viseme::for_sound(&sound) else {
-                    continue;
-                };
-                if frame >= length {
-                    break;
-                }
-                cues.push(Cue {
-                    id: next_id,
-                    frame,
-                    kind: CueKind::Viseme,
-                    text: sound,
-                    viseme: Some(viseme),
-                });
-                next_id = CueId(next_id.0 + 1);
-                frame += step;
-            }
-            frame += 1;
-        }
-        cues.sort_by_key(|c| c.frame);
-        film.scenes[index].cues = cues.clone();
-        Ok(Op::Cues {
+        self.lip_sync_with(
+            film,
             scene,
-            before,
-            after: cues,
-        })
+            start_frame,
+            text,
+            &LipSyncOptions::paced(frames_per_syllable),
+        )
     }
 
     fn invalidate(&mut self) {
@@ -537,54 +644,26 @@ pub fn mixer() -> Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const SCENE: SceneId = SceneId(1);
-
-    fn film() -> Film {
-        Film::new("t", Fps::new(24, 1), Field::new(64, 64, 96.0), 48)
-    }
-
-    /// One second of a 440 Hz sine at `rate`, mono.
-    fn sine(id: SoundId, rate: u32) -> (SoundId, AudioBuffer) {
-        let frames = rate as usize;
-        let data = (0..frames)
-            .map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin() * 0.5)
-            .collect();
-        (
-            id,
-            AudioBuffer {
-                sample_rate: rate,
-                channels: 1,
-                data,
-            },
-        )
-    }
-
-    fn clip(id: ClipId, sound: SoundId, start_frame: u32) -> SoundClip {
-        SoundClip {
-            id,
-            sound,
-            start_frame,
-            offset_s: 0.0,
-            len_s: 0.5,
-            gain: 1.0,
-            fade_in_s: 0.0,
-            fade_out_s: 0.0,
-        }
-    }
+    use test_support::{clip, constant, film_with, round_trip, SCENE};
 
     #[test]
     fn loading_reports_the_buffer_and_unloading_forgets_it() {
         let mut mixer = Mixer::default();
-        let (id, pcm) = sine(SoundId(1), 8_000);
-        let info = mixer.load(id, pcm).expect("load");
+        let pcm = constant(SoundId(1), 8_000, 1, 0.5, 8_000);
+        let info = mixer.load(SoundId(1), pcm.clone()).expect("load");
         assert_eq!(info.frames, 8_000);
         assert!((info.seconds - 1.0).abs() < 1e-6);
-        assert!(mixer.info(id).is_some());
-        assert!(mixer.pcm(id).is_some());
-        mixer.unload(id);
-        assert!(mixer.info(id).is_none());
+        assert!(mixer.info(SoundId(1)).is_some());
+        assert_eq!(mixer.pcm(SoundId(1)), Some(&pcm));
+        assert_eq!(
+            mixer.sound_levels(SoundId(1)).map(|levels| levels.peak),
+            Some(0.5)
+        );
+        assert_eq!(mixer.generation(), 1);
+        mixer.unload(SoundId(1));
+        assert!(mixer.info(SoundId(1)).is_none());
         assert_eq!(mixer.sound_ids(), Vec::<SoundId>::new());
+        assert_eq!(mixer.generation(), 2);
     }
 
     #[test]
@@ -596,118 +675,451 @@ mod tests {
             data: vec![0.0],
         };
         assert!(mixer.load(SoundId(1), bad).is_err());
+        let bad = AudioBuffer {
+            sample_rate: 48_000,
+            channels: 0,
+            data: vec![0.0],
+        };
+        assert!(mixer.load(SoundId(1), bad).is_err());
     }
 
     #[test]
-    fn peaks_follow_the_signal() {
+    fn peaks_follow_the_signal_and_cover_every_bucket() {
         let mut mixer = Mixer::default();
-        let (id, pcm) = sine(SoundId(1), 8_000);
-        mixer.load(id, pcm).expect("load");
-        let peaks = mixer.peaks(id, 8);
+        mixer
+            .load(SoundId(1), constant(SoundId(1), 8_000, 1, 0.5, 8_000))
+            .expect("load");
+        let peaks = mixer.peaks(SoundId(1), 8);
         assert_eq!(peaks.len(), 8);
-        assert!(peaks.iter().all(|p| (*p - 0.5).abs() < 0.01), "{peaks:?}");
-        assert!(mixer.peaks(SoundId(9), 4).iter().all(|p| *p == 0.0));
-        assert!(mixer.peaks(id, 0).is_empty());
+        assert!(
+            peaks.iter().all(|peak| (*peak - 0.5).abs() < 1e-6),
+            "{peaks:?}"
+        );
+        assert!(mixer.peaks(SoundId(9), 4).iter().all(|peak| *peak == 0.0));
+        assert!(mixer.peaks(SoundId(1), 0).is_empty());
+
+        // More buckets than frames still fills the buckets it can and never exceeds unity.
+        let short = AudioBuffer {
+            sample_rate: 48_000,
+            channels: 1,
+            data: vec![2.0, -2.0],
+        };
+        mixer.load(SoundId(2), short).expect("load");
+        let peaks = mixer.peaks(SoundId(2), 4);
+        assert_eq!(peaks.len(), 4);
+        assert!(peaks.iter().all(|peak| *peak <= 1.0));
     }
 
     #[test]
-    fn a_clip_sounds_from_its_start_frame() {
-        let mut film = film();
+    fn placements_only_include_the_scene_a_clip_starts_in() {
+        let mut film = film_with(24, 24);
+        film.scenes
+            .push(Scene::new(SceneId(2), "Two".to_string(), 24, film.field));
         let mut mixer = Mixer::default();
-        let (sound, pcm) = sine(SoundId(1), 48_000);
-        mixer.load(sound, pcm).expect("load");
+        mixer
+            .load(SoundId(1), constant(SoundId(1), 8_000, 1, 0.5, 8_000))
+            .expect("load");
         let (track, _) = mixer
             .add_track(&mut film, "Voice".to_string())
             .expect("track");
         mixer
-            .add_clip(&mut film, track, clip(ClipId(1), sound, 24))
+            .add_clip(&mut film, track, clip(ClipId(1), SoundId(1), 30, 0.5))
             .expect("clip");
-
-        // The scene is two seconds; the clip starts one second in and plays for half a second.
-        let mix = mixer.mix_scene(&film, SCENE, 48_000).expect("mix");
-        let half = mix.data.len() / 2;
-        let first = mix.data[..half].iter().fold(0.0f32, |m, s| m.max(s.abs()));
-        let second = mix.data[half..].iter().fold(0.0f32, |m, s| m.max(s.abs()));
-        assert!(first < 0.01, "silence before the clip: {first}");
-        assert!(second > 0.4, "the clip sounds after it: {second}");
-        let mut frame = vec![0.0f32; 2 * 2_000];
-        mixer
-            .mix_frame(&film, SCENE, 24, &mut frame)
-            .expect("frame");
-        let peak = frame.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-        assert!(peak > 0.4, "the clip is audible on its frame: {peak}");
-        assert!(mixer.mix_frame(&film, SCENE, 99, &mut [0.0; 4]).is_err());
-    }
-
-    #[test]
-    fn pan_moves_the_signal_between_channels() {
-        let mut film = film();
-        let mut mixer = Mixer::default();
-        let (sound, pcm) = sine(SoundId(1), 48_000);
-        mixer.load(sound, pcm).expect("load");
-        let (track, _) = mixer
-            .add_track(&mut film, "Voice".to_string())
-            .expect("track");
-        mixer
-            .add_clip(&mut film, track, clip(ClipId(1), sound, 0))
-            .expect("clip");
-        mixer
-            .set_track(&mut film, track, None, None, Some(-1.0), None)
-            .expect("pan left");
-        let mut out = vec![0.0f32; 2 * 4_000];
-        mixer.mix_frame(&film, SCENE, 0, &mut out).expect("frame");
-        let left: f32 = out.iter().step_by(2).map(|s| s.abs()).fold(0.0, f32::max);
-        let right: f32 = out
-            .iter()
-            .skip(1)
-            .step_by(2)
-            .map(|s| s.abs())
-            .fold(0.0, f32::max);
-        assert!(left > 0.3, "left channel carries it: {left}");
-        assert!(right < 0.05, "right channel is quiet: {right}");
-    }
-
-    #[test]
-    fn a_muted_track_is_silent_and_a_fade_shapes_the_clip() {
-        let mut film = film();
-        let mut mixer = Mixer::default();
-        let (sound, pcm) = sine(SoundId(1), 48_000);
-        mixer.load(sound, pcm).expect("load");
-        let (track, _) = mixer
-            .add_track(&mut film, "Voice".to_string())
-            .expect("track");
-        mixer
-            .add_clip(
-                &mut film,
-                track,
-                SoundClip {
-                    fade_in_s: 0.2,
-                    ..clip(ClipId(1), sound, 0)
-                },
-            )
-            .expect("clip");
-        let mut out = vec![0.0f32; 2 * 2_000];
-        mixer.mix_frame(&film, SCENE, 0, &mut out).expect("frame");
-        let first = out[0].abs();
-        let later = out[1_800].abs().max(out[1_801].abs());
-        assert!(later > first, "the fade in rises: {first} then {later}");
-
+        assert!(mixer.placements(&film, SCENE).is_empty());
+        assert_eq!(mixer.placements(&film, SceneId(2)).len(), 1);
+        assert!(mixer.placements(&film, SceneId(9)).is_empty());
         mixer
             .set_track(&mut film, track, None, None, None, Some(true))
             .expect("mute");
-        let mut out = vec![0.0f32; 2 * 2_000];
-        mixer.mix_frame(&film, SCENE, 0, &mut out).expect("frame");
-        assert!(out.iter().all(|s| s.abs() < 1e-6), "muted");
+        assert!(mixer.placements(&film, SceneId(2)).is_empty());
     }
 
     #[test]
-    fn track_and_clip_edits_are_undoable() {
-        let mut film = film();
+    fn add_track_undoes() {
+        let mut film = film_with(24, 24);
         let mut mixer = Mixer::default();
-        let (track, op) = mixer
+        let (_track, op) = mixer
             .add_track(&mut film, "Voice".to_string())
             .expect("track");
+        round_trip(&mut film, &mut mixer, &op);
+    }
+
+    #[test]
+    fn remove_track_undoes() {
+        let mut film = film_with(24, 24);
+        let mut mixer = Mixer::default();
+        let (track, _) = mixer
+            .add_track(&mut film, "Voice".to_string())
+            .expect("track");
+        mixer
+            .add_clip(&mut film, track, clip(ClipId(1), SoundId(1), 4, 0.5))
+            .expect("clip");
+        let op = mixer.remove_track(&mut film, track).expect("remove");
+        round_trip(&mut film, &mut mixer, &op);
+    }
+
+    #[test]
+    fn set_track_undoes() {
+        let mut film = film_with(24, 24);
+        let mut mixer = Mixer::default();
+        let (track, _) = mixer
+            .add_track(&mut film, "Voice".to_string())
+            .expect("track");
+        let op = mixer
+            .set_track(
+                &mut film,
+                track,
+                Some("Dialogue".to_string()),
+                Some(0.4),
+                Some(-0.5),
+                Some(true),
+            )
+            .expect("set");
+        round_trip(&mut film, &mut mixer, &op);
+    }
+
+    #[test]
+    fn add_clip_undoes() {
+        let mut film = film_with(24, 24);
+        let mut mixer = Mixer::default();
+        let (track, _) = mixer
+            .add_track(&mut film, "Voice".to_string())
+            .expect("track");
+        mixer
+            .load(SoundId(1), constant(SoundId(1), 48_000, 1, 0.5, 48_000))
+            .expect("load");
+        let op = mixer
+            .add_clip(&mut film, track, clip(ClipId(1), SoundId(1), 4, 0.5))
+            .expect("clip");
+        round_trip(&mut film, &mut mixer, &op);
+    }
+
+    #[test]
+    fn remove_clip_undoes() {
+        let mut film = film_with(24, 24);
+        let mut mixer = Mixer::default();
+        let (track, _) = mixer
+            .add_track(&mut film, "Voice".to_string())
+            .expect("track");
+        mixer
+            .add_clip(&mut film, track, clip(ClipId(1), SoundId(1), 4, 0.5))
+            .expect("clip");
+        let op = mixer
+            .remove_clip(&mut film, track, ClipId(1))
+            .expect("remove");
+        round_trip(&mut film, &mut mixer, &op);
+    }
+
+    #[test]
+    fn set_clip_undoes() {
+        let mut film = film_with(24, 24);
+        let mut mixer = Mixer::default();
+        let (track, _) = mixer
+            .add_track(&mut film, "Voice".to_string())
+            .expect("track");
+        mixer
+            .add_clip(&mut film, track, clip(ClipId(1), SoundId(1), 4, 0.5))
+            .expect("clip");
+        let op = mixer
+            .set_clip(
+                &mut film,
+                track,
+                SoundClip {
+                    gain: 0.3,
+                    fade_out_s: 0.1,
+                    ..clip(ClipId(1), SoundId(1), 8, 0.75)
+                },
+            )
+            .expect("set");
+        round_trip(&mut film, &mut mixer, &op);
+    }
+
+    #[test]
+    fn add_cue_undoes() {
+        let mut film = film_with(24, 24);
+        let mut mixer = Mixer::default();
+        let op = mixer
+            .add_cue(
+                &mut film,
+                SCENE,
+                Cue {
+                    id: CueId(1),
+                    frame: 6,
+                    kind: CueKind::Dialogue,
+                    text: "Hello".to_string(),
+                    viseme: None,
+                },
+            )
+            .expect("add");
+        round_trip(&mut film, &mut mixer, &op);
+    }
+
+    #[test]
+    fn remove_cue_undoes() {
+        let mut film = film_with(24, 24);
+        let mut mixer = Mixer::default();
+        mixer
+            .add_cue(
+                &mut film,
+                SCENE,
+                Cue {
+                    id: CueId(1),
+                    frame: 6,
+                    kind: CueKind::Dialogue,
+                    text: "Hello".to_string(),
+                    viseme: None,
+                },
+            )
+            .expect("add");
+        let op = mixer
+            .remove_cue(&mut film, SCENE, CueId(1))
+            .expect("remove");
+        round_trip(&mut film, &mut mixer, &op);
+    }
+
+    #[test]
+    fn lip_sync_undoes_and_replaces_earlier_mouth_shapes() {
+        let mut film = film_with(48, 24);
+        let mut mixer = Mixer::default();
+        let old = Cue {
+            id: CueId(1),
+            frame: 20,
+            kind: CueKind::Viseme,
+            text: "old".to_string(),
+            viseme: Some(Viseme::Ah),
+        };
+        mixer.add_cue(&mut film, SCENE, old).expect("old cue");
+        let op = mixer
+            .lip_sync(&mut film, SCENE, 4, "boom", 2.0)
+            .expect("lip sync");
+        assert_eq!(mixer.viseme_at(&film, SCENE, 20), Viseme::Rest);
+        assert!(film.scenes[0]
+            .cues
+            .iter()
+            .all(|cue| cue.frame != 20 || cue.kind != CueKind::Viseme || cue.text != "old"));
+        round_trip(&mut film, &mut mixer, &op);
+    }
+
+    #[test]
+    fn lip_sync_answers_for_every_frame_of_the_line() {
+        let mut film = film_with(48, 24);
+        let mut mixer = Mixer::default();
+        mixer
+            .lip_sync(&mut film, SCENE, 0, "boom", 2.0)
+            .expect("lip sync");
+        assert_eq!(mixer.viseme_at(&film, SCENE, 0), Viseme::Closed);
+        assert_eq!(mixer.viseme_at(&film, SCENE, 1), Viseme::Closed);
+        assert_eq!(mixer.viseme_at(&film, SCENE, 2), Viseme::Oo);
+        assert_eq!(mixer.viseme_at(&film, SCENE, 4), Viseme::Closed);
+        assert_eq!(mixer.viseme_at(&film, SCENE, 6), Viseme::Rest);
+        assert_eq!(mixer.viseme_at(&film, SCENE, 47), Viseme::Rest);
+        assert_eq!(mixer.viseme_at(&film, SCENE, 48), Viseme::Rest);
+        assert_eq!(mixer.viseme_at(&film, SceneId(9), 0), Viseme::Rest);
+
+        let dialogue: Vec<&Cue> = film.scenes[0]
+            .cues
+            .iter()
+            .filter(|cue| cue.kind == CueKind::Dialogue)
+            .collect();
+        assert_eq!(dialogue.len(), 1);
+        assert_eq!(dialogue[0].text, "boom");
+        assert_eq!(dialogue[0].frame, 0);
+    }
+
+    #[test]
+    fn a_recording_starts_on_the_same_frame_as_the_picture() {
+        let mut film = film_with(24, 24);
+        film.scenes
+            .push(Scene::new(SceneId(2), "Two".to_string(), 24, film.field));
+        let mixer = Mixer::default();
+        let (playback, recorder) = mixer
+            .record_to_picture(
+                &film,
+                SCENE,
+                12,
+                CaptureOptions::new(48_000, 1, 10.0),
+                UserGesture::granted_by_user_event(),
+            )
+            .expect("overdub");
+        assert_eq!(playback.frame(), 12);
+        assert_eq!(playback.position(), 24_000);
+        assert_eq!(recorder.start_frame(), 12);
+
+        // Global frame 30 belongs to scene 2 and starts 6 frames into it.
+        let (playback, recorder) = mixer
+            .record_to_picture(
+                &film,
+                SceneId(2),
+                30,
+                CaptureOptions::new(48_000, 1, 10.0),
+                UserGesture::granted_by_user_event(),
+            )
+            .expect("overdub on the second scene");
+        assert_eq!(playback.frame(), 6);
+        assert_eq!(recorder.start_frame(), 30);
+
+        assert!(mixer
+            .record_to_picture(
+                &film,
+                SCENE,
+                48,
+                CaptureOptions::new(48_000, 1, 10.0),
+                UserGesture::granted_by_user_event(),
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn a_cue_outside_the_scene_is_refused() {
+        let mut film = film_with(24, 24);
+        let mut mixer = Mixer::default();
+        let cue = Cue {
+            id: CueId(1),
+            frame: 24,
+            kind: CueKind::Sfx,
+            text: "door".to_string(),
+            viseme: None,
+        };
+        assert!(mixer.add_cue(&mut film, SCENE, cue).is_err());
+        assert!(film.scenes[0].cues.is_empty());
+    }
+
+    #[test]
+    fn lip_sync_leaves_the_next_lines_mouth_shapes_alone() {
+        let mut film = film_with(48, 24);
+        let mut mixer = Mixer::default();
+        mixer
+            .add_cue(
+                &mut film,
+                SCENE,
+                Cue {
+                    id: CueId(1),
+                    frame: 20,
+                    kind: CueKind::Dialogue,
+                    text: "next line".to_string(),
+                    viseme: None,
+                },
+            )
+            .expect("dialogue");
+        mixer
+            .add_cue(
+                &mut film,
+                SCENE,
+                Cue {
+                    id: CueId(2),
+                    frame: 25,
+                    kind: CueKind::Viseme,
+                    text: "ah".to_string(),
+                    viseme: Some(Viseme::Ah),
+                },
+            )
+            .expect("viseme");
+        mixer
+            .lip_sync(&mut film, SCENE, 0, "boom", 2.0)
+            .expect("lip sync");
+        assert_eq!(mixer.viseme_at(&film, SCENE, 25), Viseme::Ah);
+        assert_eq!(
+            film.scenes[0]
+                .cues
+                .iter()
+                .filter(|cue| cue.kind == CueKind::Dialogue)
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_scratch_recording_round_trips_through_a_clip() {
+        let mut film = film_with(24, 24);
+        let mut mixer = Mixer::default();
+        let mut recorder =
+            Recorder::start(UserGesture::granted_by_user_event(), 48_000, 1, 0, 10.0)
+                .expect("start");
+        let mut captured = Vec::with_capacity(48_000);
+        for frame in 0..48_000 {
+            let value = (2.0 * std::f32::consts::PI * 100.0 * frame as f32 / 48_000.0).sin() * 0.9;
+            captured.push(value);
+        }
+        recorder
+            .push_interleaved(&captured)
+            .expect("capture one second");
+        let recording = recorder.finish().expect("finish");
+        let (_, clip, op) = mixer
+            .place_recording(&mut film, SoundId(1), recording)
+            .expect("place");
+        assert_eq!(clip, ClipId(1));
         assert_eq!(film.sound.tracks.len(), 1);
+        assert_eq!(film.sound.tracks[0].name, SCRATCH_TRACK);
+
+        let mixed = mixer.mix_scene(&film, SCENE, 48_000).expect("mix");
+        assert_eq!(mixed.frames(), 48_000);
+        let levels = Levels::of(&mixed);
+        assert!(levels.peak <= 1.0, "no clipping: {}", levels.peak);
+        assert!((levels.peak - 0.9).abs() < 1e-4, "peak {}", levels.peak);
+        for (heard, source) in mixed.data.chunks_exact(2).zip(&captured) {
+            assert!(
+                (heard[0] - source).abs() < 1e-6,
+                "{heard:?} against {source}"
+            );
+            assert!(
+                (heard[1] - source).abs() < 1e-6,
+                "{heard:?} against {source}"
+            );
+        }
+        round_trip(&mut film, &mut mixer, &op);
+    }
+
+    #[test]
+    fn the_scratch_track_is_reused_and_the_recording_is_one_undo_step() {
+        let mut film = film_with(48, 24);
+        let mut mixer = Mixer::default();
+        let mut ops = Vec::new();
+        for (at, id) in [(0u32, 1u64), (24, 2)] {
+            let mut recorder =
+                Recorder::start(UserGesture::granted_by_user_event(), 48_000, 1, at, 10.0)
+                    .expect("start");
+            recorder
+                .push_interleaved(&vec![0.25f32; 24_000])
+                .expect("push");
+            let recording = recorder.finish().expect("finish");
+            let (_, _, op) = mixer
+                .place_recording(&mut film, SoundId(id), recording)
+                .expect("place");
+            ops.push(op);
+        }
+        assert_eq!(film.sound.tracks.len(), 1);
+        assert_eq!(film.sound.tracks[0].clips.len(), 2);
+        assert_eq!(ops[0].label(), "Change sound");
+        assert!(matches!(ops[1], Op::Sound { .. }));
+    }
+
+    #[test]
+    fn a_recording_outside_the_film_is_refused() {
+        let mut film = film_with(24, 24);
+        let mut mixer = Mixer::default();
+        let mut recorder =
+            Recorder::start(UserGesture::granted_by_user_event(), 48_000, 1, 24, 10.0)
+                .expect("start");
+        recorder.push_interleaved(&vec![0.1f32; 100]).expect("push");
+        let recording = recorder.finish().expect("finish");
+        assert!(mixer
+            .place_recording(&mut film, SoundId(1), recording)
+            .is_err());
+        assert!(film.sound.tracks.is_empty());
+    }
+
+    #[test]
+    fn invalidate_and_edits_change_the_generation() {
+        let mut film = film_with(24, 24);
+        let mut mixer = Mixer::default();
+        let before = mixer.generation();
+        mixer.invalidate();
+        assert_eq!(mixer.generation(), before + 1);
+        let (_, op) = mixer
+            .add_track(&mut film, "Voice".to_string())
+            .expect("track");
+        let after = mixer.generation();
+        assert!(after > before + 1);
         let mut rasters = pegbar_core::testing::FlatStore::new();
         let mut comp = pegbar_core::testing::NoCompositor;
         let mut events = EventBus::new();
@@ -721,98 +1133,6 @@ mod tests {
             };
             op.revert(&mut cx).expect("revert");
         }
-        assert!(film.sound.tracks.is_empty());
-        assert!(mixer.remove_track(&mut film, track).is_err());
-    }
-
-    #[test]
-    fn lip_sync_writes_mouth_shapes_and_viseme_at_reads_them() {
-        let mut film = film();
-        let mut mixer = Mixer::default();
-        let op = mixer
-            .lip_sync(&mut film, SCENE, 0, "boom", 2.0)
-            .expect("lip sync");
-        let cues: Vec<&Cue> = film.scenes[0]
-            .cues
-            .iter()
-            .filter(|c| c.kind == CueKind::Viseme)
-            .collect();
-        assert_eq!(cues.len(), 3, "b, oo, m: {cues:?}");
-        assert_eq!(cues[0].viseme, Some(Viseme::Closed));
-        assert_eq!(cues[1].viseme, Some(Viseme::Oo));
-        assert_eq!(cues[2].viseme, Some(Viseme::Closed));
-        assert_eq!(mixer.viseme_at(&film, SCENE, 0), Viseme::Closed);
-        assert_eq!(mixer.viseme_at(&film, SCENE, 2), Viseme::Oo);
-        assert_eq!(mixer.viseme_at(&film, SCENE, 99), Viseme::Rest);
-        assert!(matches!(op, Op::Cues { .. }));
-    }
-
-    #[test]
-    fn lip_sync_stops_at_the_end_of_the_scene() {
-        let mut film = film();
-        let mut mixer = Mixer::default();
-        mixer
-            .lip_sync(&mut film, SCENE, 40, "a very long line of dialogue", 3.0)
-            .expect("lip sync");
-        assert!(film.scenes[0].cues.iter().all(|c| c.frame < 48));
-    }
-
-    #[test]
-    fn cues_can_be_added_and_removed() {
-        let mut film = film();
-        let mut mixer = Mixer::default();
-        let cue = Cue {
-            id: CueId(1),
-            frame: 6,
-            kind: CueKind::Dialogue,
-            text: "Hello".to_string(),
-            viseme: None,
-        };
-        mixer.add_cue(&mut film, SCENE, cue.clone()).expect("add");
-        assert_eq!(film.scenes[0].cues.len(), 1);
-        mixer
-            .remove_cue(&mut film, SCENE, CueId(1))
-            .expect("remove");
-        assert!(film.scenes[0].cues.is_empty());
-        assert!(mixer.remove_cue(&mut film, SCENE, CueId(1)).is_err());
-        assert!(mixer.add_cue(&mut film, SceneId(9), cue.clone()).is_err());
-    }
-
-    #[test]
-    fn sounds_of_splits_digraphs() {
-        assert_eq!(sounds_of("the"), vec!["th", "e"]);
-        assert_eq!(sounds_of("Boom!"), vec!["b", "oo", "m"]);
-        assert_eq!(sounds_of("a-b"), vec!["a", "b"]);
-    }
-
-    #[test]
-    fn placements_only_include_the_scene_a_clip_starts_in() {
-        let mut film = film();
-        film.scenes
-            .push(Scene::new(SceneId(2), "Two".to_string(), 24, film.field));
-        let mut mixer = Mixer::default();
-        let (sound, pcm) = sine(SoundId(1), 8_000);
-        mixer.load(sound, pcm).expect("load");
-        let (track, _) = mixer
-            .add_track(&mut film, "Voice".to_string())
-            .expect("track");
-        mixer
-            .add_clip(&mut film, track, clip(ClipId(1), sound, 60))
-            .expect("clip");
-        assert!(mixer.placements(&film, SCENE).is_empty());
-        assert_eq!(mixer.placements(&film, SceneId(2)).len(), 1);
-        assert!(mixer.placements(&film, SceneId(9)).is_empty());
-    }
-
-    #[test]
-    fn a_stereo_source_keeps_its_channels() {
-        let source = AudioBuffer {
-            sample_rate: 8_000,
-            channels: 2,
-            data: vec![0.5, -0.5, 0.5, -0.5],
-        };
-        assert_eq!(read(&source, 0.0), (0.5, -0.5));
-        assert_eq!(read(&source, 1.0), (0.0, 0.0), "past the end");
-        assert_eq!(read(&source, -1.0), (0.0, 0.0), "before the start");
+        assert_eq!(mixer.generation(), after + 1);
     }
 }

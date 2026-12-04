@@ -169,6 +169,149 @@ The studio's `importFile` workaround in `app/src/store.ts` (`setSceneLength` the
 growing the scene, those calls are no-ops, and keeping them adds extra history steps that break
 the single undo.
 
+## sound
+
+### 1. Peak and RMS in `SoundInfo` — proposed
+
+The engine measures both a loaded sound and a scene mix (after the limiter). The result type is
+`crates/sound::Levels`, and `Mixer::sound_levels` and `Mixer::mix_scene_levels` are implemented
+and tested. The contract has nowhere to put the numbers, so `SoundInfo` should carry them, and
+the trait should expose the mix measurement. `crates/sound` will re-export the core `SoundLevels`
+as `Levels` and delete its own copy when this lands.
+
+```rust
+// crates/pegbar-core/src/traits.rs
+/// Peak and RMS of a block of audio.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundLevels {
+    /// Largest absolute sample. A limited mix is at most 1.0.
+    pub peak: f32,
+    /// Root mean square across every channel.
+    pub rms: f32,
+}
+
+pub struct SoundInfo {
+    // Every existing field is unchanged.
+    /// Peak absolute sample of the sound, 0 to 1.
+    #[serde(default)]
+    pub peak: f32,
+    /// RMS of the sound, 0 to 1.
+    #[serde(default)]
+    pub rms: f32,
+}
+
+pub trait SoundEngine: Send {
+    // Every existing method is unchanged.
+    /// Mix a whole scene and report the peak and RMS of the result, after the limiter.
+    fn mix_scene_levels(
+        &mut self,
+        film: &Film,
+        scene: SceneId,
+        sample_rate: u32,
+    ) -> Result<(AudioBuffer, SoundLevels)>;
+}
+```
+
+**Why:** the M2 brief asks for the mix's peak and RMS in `SoundInfo`, and mixer caches want the
+loaded sound's level for the waveform and meters. Adding fields to `SoundInfo` means every
+`SoundInfo` constructor in `crates/files`, `crates/session` and the test doubles must fill the
+two new fields; the engine computes them in `load` and `info`. `mix_scene_levels` is already an
+inherent method on `sound::Mixer`, so applying this is a move, not new DSP.
+
+### 2. `files` imports MP3 and Ogg through the sound decoder — proposed
+
+`crates/sound::decode_audio` reads MP3 and Ogg Vorbis with Symphonia, refuses WAV with a pointer
+to `crates/files`, and refuses non-audio with a clear error; it has tests for both decoders and
+for rejection. `crates/files` still sniffs only RIFF/WAVE and always calls `wav::read`, so an MP3
+dropped on the film is reported as unknown. Add the sound crate as a dependency and route the
+two compressed formats through it.
+
+```toml
+# crates/files/Cargo.toml
+[dependencies]
+pegbar-sound = { path = "../sound" }
+```
+
+```rust
+// crates/files/src/import.rs, at the top of `sniff`
+let mp3 = bytes.starts_with(b"ID3")
+    || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0);
+// An Ogg page carrying a Vorbis identification header. Ogg also carries Theora video, which
+// stays on the existing video path.
+let ogg_vorbis =
+    bytes.starts_with(b"OggS") && bytes.windows(7).any(|window| window == b"\x01vorbis");
+
+// ...then insert one branch after the WAV branch:
+} else if ogg_vorbis || mp3 {
+    ImportKind::Audio
+} else if bytes.get(4..8) == Some(b"ftyp")
+    // ...the existing video markers, including plain Ogg Theora
+```
+
+```rust
+// crates/files/src/import.rs, in `import_audio`
+let pcm = if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
+    wav::read(bytes)?
+} else {
+    sound::decode_audio(bytes)?
+};
+```
+
+**Why:** piece 25 (work brought in from another product) and the ordinary "drop an MP3 on the
+sound track" path go through `Files::import_into`. WAV stays `files`' own reader, as the sound
+brief requires; only the compressed formats come from `crates/sound`.
+
+### 3. Session and wasm exposure for playback and recording — proposed
+
+`crates/sound::Playback` is owned (it holds shared `Arc` buffers, not a borrow of `Mixer`), so a
+session can keep one between calls. The studio needs these entry points; `Session` is the only
+object `crates/pegbar-wasm` exposes.
+
+```rust
+impl Session {
+    /// (Re)build the chunked playback for a scene. Call after an edit or a seek.
+    pub fn start_playback(&mut self, scene: SceneId, sample_rate: u32) -> Result<()>;
+    /// The next bounded chunk, or `None` at the end of the scene. Allocates one chunk.
+    pub fn playback_chunk(&mut self, frames: usize) -> Result<Option<AudioBuffer>>;
+    /// The mix's peak and RMS for the export meter.
+    pub fn mix_scene_levels(
+        &mut self,
+        scene: SceneId,
+        sample_rate: u32,
+    ) -> Result<(AudioBuffer, sound::Levels)>;
+    /// Lip-sync with the pacing and replacement options the studio sets.
+    pub fn lip_sync_with(
+        &mut self,
+        scene: SceneId,
+        start_frame: u32,
+        text: &str,
+        options: &sound::LipSyncOptions,
+    ) -> Result<()>;
+    /// Recording: the first call consumes the gesture from the Record press, seeks the picture to
+    /// `start_frame`, and keeps both the playback and the capture. No microphone is opened by the
+    /// engine; the browser pushes captured blocks through `push_recording`.
+    pub fn start_recording(
+        &mut self,
+        scene: SceneId,
+        start_frame: u32,
+        capture: sound::CaptureOptions,
+        gesture: sound::UserGesture,
+    ) -> Result<()>;
+    pub fn push_recording(&mut self, samples: &[f32]) -> Result<usize>;
+    /// Load the capture, put it on the scratch track, and record the single undo op.
+    pub fn finish_recording(&mut self) -> Result<(TrackId, ClipId)>;
+}
+```
+
+**Why:** the browser renders chunks ahead of the playhead and hands them to Web Audio; each
+`playback_chunk` call is one allocation and no per-frame allocation. Recording arrives in
+callbacks separated from the Record press, so the `Recorder` must live in the session between
+them, and the finished take must be one undo step. `start_recording` delegates to
+`sound::Mixer::record_to_picture`, which returns a `Playback` already on the take's first frame and
+a `Recorder` that will place the capture on that same frame; that is the "film playing underneath"
+the brief asks for.
+
 ## sheet
 
 ### 1. Numbering and retired numbers in the film — proposed
@@ -331,6 +474,10 @@ The orchestrator applies proposals; this is where each one stands and why.
   wasm passthroughs would leave the operations just as unreachable. Apply all three in one pass
   together with the passthroughs, when the exposure sheet gains a numbering choice, run timing and
   a scene cut.
+- **sound 1, 2, 3 — proposed with working machinery behind them.** The engine already measures
+  levels, decodes MP3 and Ogg, and owns a lifetime-free `Playback`; the proposals add the fields
+  and entry points the contract and the host need. Sound 1 changes a frozen struct, so it waits
+  for the orchestrator; sound 2 and 3 are ordinary wiring in `files` and `session`.
 
 **One consequence of a cut, for whoever builds the sheet interface:** `insert_cut` gives the new
 scene's planes new ids, so the film's active plane still names the old scene's plane. Switching to
