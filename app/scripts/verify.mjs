@@ -1,0 +1,425 @@
+#!/usr/bin/env node
+/**
+ * Verify the studio in a real browser, and save the screenshots the milestone needs.
+ *
+ * What this proves, in order:
+ *   - a first-run card appears on a fresh studio, and the keys get a person drawing;
+ *   - every keyboard shortcut changes what it says it changes;
+ *   - a stroke survives a forced reload through the engine journal;
+ *   - a stroke survives a second forced reload after the thirty-second full save, with the
+ *     journal empty, so the project file itself is doing the work;
+ *   - the layout has no horizontal overflow at 1280x900 and at 380x800;
+ *   - every panel is photographed at both sizes.
+ *
+ * Run after `npm run build`: `npm run verify`.
+ */
+
+import assert from "node:assert/strict";
+import { mkdir, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { extname, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(new URL("../../journeys/package.json", import.meta.url));
+const { chromium } = require("playwright");
+
+const here = fileURLToPath(new URL(".", import.meta.url));
+const root = resolve(here, "..");
+const dist = join(root, "dist");
+const shots = join(root, "docs", "shots");
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".png": "image/png",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+};
+
+function serve() {
+  const server = createServer(async (request, response) => {
+    try {
+      const path = decodeURIComponent(new URL(request.url ?? "/", "http://local").pathname);
+      const target = normalize(join(dist, path === "/" ? "index.html" : path));
+      if (!target.startsWith(dist)) throw new Error("outside the build");
+      let body;
+      try {
+        body = await readFile(target);
+      } catch {
+        body = await readFile(join(dist, "index.html"));
+      }
+      response.writeHead(200, {
+        "content-type": MIME[extname(target)] ?? "application/octet-stream",
+        "cache-control": "no-store",
+      });
+      response.end(body);
+    } catch (error) {
+      response.writeHead(404);
+      response.end(String(error));
+    }
+  });
+  return new Promise((done) => {
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      done({ server, url: `http://127.0.0.1:${address.port}/` });
+    });
+  });
+}
+
+function watch(page, errors) {
+  page.on("pageerror", (error) => errors.push(String(error)));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+}
+
+async function state(page) {
+  return page.evaluate(() => window.__pegbar?.state());
+}
+
+async function waitReady(page) {
+  await page.waitForFunction(() => window.__pegbar?.state().ready === true, null, {
+    timeout: 30_000,
+  });
+}
+
+async function waitSaved(page) {
+  await page.waitForFunction(
+    () => {
+      const current = window.__pegbar?.state();
+      return current?.ready === true && current.autosave === "saved";
+    },
+    null,
+    { timeout: 20_000 },
+  );
+}
+
+/** Set a range the way the browser does: value plus an input event, through the real element. */
+async function setRange(page, testId, value) {
+  await page.getByTestId(testId).evaluate((element, next) => {
+    element.value = String(next);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  }, value);
+}
+
+/** Draw a horizontal line across the light table at a fraction of its height. */
+async function drawLine(page, fromX, toX, y) {
+  const box = await page.locator('[data-testid="light-table"]').boundingBox();
+  assert(box, "the light table has a box");
+  await page.mouse.move(box.x + box.width * fromX, box.y + box.height * y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * toX, box.y + box.height * y, { steps: 16 });
+  await page.mouse.up();
+}
+
+/** True when the screen has the green pencil ink near the middle of a horizontal line. */
+async function hasInk(page, y) {
+  return page.evaluate((fraction) => {
+    const canvas = document.querySelector('[data-testid="light-table"]');
+    if (!(canvas instanceof HTMLCanvasElement)) return false;
+    const context = canvas.getContext("2d");
+    if (!context) return false;
+    const x = Math.floor(canvas.width / 2);
+    const cy = Math.floor(canvas.height * fraction);
+    const data = context.getImageData(x - 10, cy - 10, 21, 21).data;
+    for (let i = 0; i + 3 < data.length; i += 4) {
+      const r = data[i] ?? 0;
+      const g = data[i + 1] ?? 0;
+      const b = data[i + 2] ?? 0;
+      if (g > r + 20 && g > b + 10) return true;
+    }
+    return false;
+  }, y);
+}
+
+async function noHorizontalOverflow(page, label) {
+  const result = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    width: window.innerWidth,
+  }));
+  assert(
+    result.scroll <= result.width + 1,
+    `${label}: the page is ${result.scroll}px wide in a ${result.width}px window`,
+  );
+}
+
+/** Buttons and fields that a screen reader would announce as nothing. */
+async function unnamedControls(page) {
+  return page.evaluate(() => {
+    const unnamed = [];
+    for (const element of document.querySelectorAll("button, input, select, textarea")) {
+      if (!(element instanceof HTMLElement)) continue;
+      if (element.hidden || element.offsetParent === null) continue;
+      const name =
+        element.getAttribute("aria-label") ??
+        element.getAttribute("aria-labelledby") ??
+        element.textContent?.trim() ??
+        "";
+      if (name.length === 0) {
+        unnamed.push(`${element.tagName.toLowerCase()}:${element.getAttribute("data-testid") ?? ""}`);
+      }
+    }
+    return unnamed;
+  });
+}
+
+async function screenshotPanels(page, prefix) {
+  const panels = [
+    [".tools", `${prefix}-tools`],
+    [".sheet", `${prefix}-exposure-sheet`],
+    [".stage", `${prefix}-light-table`],
+    [".camera", `${prefix}-camera-lane`],
+    [".scenes", `${prefix}-scene-list`],
+    [".strip-wrap", `${prefix}-film-strip`],
+  ];
+  for (const [selector, name] of panels) {
+    await page.locator(selector).screenshot({ path: join(shots, `${name}.png`) });
+  }
+  await page.getByRole("heading", { name: "Licence" }).scrollIntoViewIfNeeded();
+  await page.locator(".panel").last().screenshot({ path: join(shots, `${prefix}-licence.png`) });
+}
+
+async function firstRunAndKeys(browser, url, errors) {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    deviceScaleFactor: 1,
+  });
+  const page = await context.newPage();
+  watch(page, errors);
+  try {
+    await page.goto(url);
+    await waitReady(page);
+    await waitSaved(page);
+    let current = await state(page);
+    assert.equal(current.firstRun, true, "a fresh studio shows the first-run card");
+    await page.screenshot({ path: join(shots, "1280-first-run.png") });
+    await page.locator(".first-run").screenshot({ path: join(shots, "1280-panel-first-run.png") });
+    await page.setViewportSize({ width: 380, height: 800 });
+    await page.waitForTimeout(250);
+    await noHorizontalOverflow(page, "380 first run");
+    await page.screenshot({ path: join(shots, "380-first-run.png") });
+    await page.locator(".first-run").screenshot({ path: join(shots, "380-panel-first-run.png") });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.waitForTimeout(250);
+
+    await page.getByRole("button", { name: "Start drawing" }).click();
+    current = await state(page);
+    assert.equal(current.firstRun, false, "the first-run card can be dismissed");
+
+    const broken = [];
+    const press = async (key, check, label) => {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(80);
+      const after = await state(page);
+      if (!check(after)) broken.push(label);
+    };
+    await press("p", (s) => s.tool === "pencil", "P selects the pencil");
+    await press("e", (s) => s.tool === "eraser", "E selects the eraser");
+    await press("f", (s) => s.tool === "fill", "F selects the fill");
+    await press("p", (s) => s.tool === "pencil", "P returns to the pencil");
+    await press("1", (s) => s.channel === "pencil", "1 selects the pencil channel");
+    await press("2", (s) => s.channel === "ink", "2 selects the ink channel");
+    await press("3", (s) => s.channel === "paint", "3 selects the paint channel");
+    await press("1", (s) => s.channel === "pencil", "1 returns to the pencil channel");
+    const onionBefore = (await state(page)).onion;
+    await press("l", (s) => s.onion !== onionBefore, "L toggles the light table");
+    await page.keyboard.press("l");
+    await page.keyboard.press("n");
+    await page.waitForTimeout(180);
+    assert.equal((await state(page)).film.drawings.length, 1, "N makes a sheet");
+    await page.keyboard.press("h");
+    await page.waitForTimeout(180);
+    assert.equal((await state(page)).film.scenes[0].length, 3, "H holds the sheet");
+    await page.keyboard.press("ArrowLeft");
+    assert.equal((await state(page)).frame, 0, "the left arrow steps back");
+    await page.keyboard.press("ArrowRight");
+    assert.equal((await state(page)).frame, 1, "the right arrow steps forward");
+    await page.keyboard.press(",");
+    assert.equal((await state(page)).frame, 0, "comma steps to the previous drawing");
+    await page.keyboard.press(".");
+    assert.equal((await state(page)).frame, 1, "period steps to the next drawing");
+    await page.keyboard.press("Control+z");
+    await page.waitForTimeout(150);
+    assert.equal((await state(page)).film.scenes[0].length, 2, "Control+Z undoes the hold");
+    await page.keyboard.press("Control+Shift+z");
+    await page.waitForTimeout(150);
+    assert.equal((await state(page)).film.scenes[0].length, 3, "Control+Shift+Z redoes it");
+    await page.keyboard.press("d");
+    await page.waitForTimeout(180);
+    assert.equal((await state(page)).film.drawings.length, 2, "D duplicates the drawing");
+    await page.keyboard.press(" ");
+    assert.equal((await state(page)).playing, true, "Space plays");
+    await page.keyboard.press(" ");
+    assert.equal((await state(page)).playing, false, "Space stops");
+    assert.deepEqual(broken, [], `shortcuts that did not work: ${broken.join(", ")}`);
+
+    await page.getByRole("button", { name: /Keyboard/ }).click();
+    await page.waitForTimeout(120);
+    assert.equal(await page.locator("dialog[open]").count(), 1, "the keys dialog opens");
+    await page.screenshot({ path: join(shots, "1280-keyboard.png") });
+    await page.setViewportSize({ width: 380, height: 800 });
+    await page.waitForTimeout(250);
+    await noHorizontalOverflow(page, "380 keyboard");
+    await page.screenshot({ path: join(shots, "380-keyboard.png") });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.waitForTimeout(200);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(120);
+    assert.equal(await page.locator("dialog[open]").count(), 0, "Escape closes the keys dialog");
+  } finally {
+    await context.close();
+  }
+}
+
+async function recoveryAndShots(browser, url, errors) {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    deviceScaleFactor: 1,
+  });
+  const page = await context.newPage();
+  watch(page, errors);
+  try {
+    await page.goto(url);
+    await waitReady(page);
+    await waitSaved(page);
+
+    await setRange(page, "brush-size", 22);
+    await page.getByTestId("colour").fill("#3f9d77");
+    await page.getByRole("button", { name: "Start drawing" }).click();
+    await drawLine(page, 0.3, 0.7, 0.5);
+    await waitSaved(page);
+    const before = await state(page);
+    assert.equal(before.film.drawings.length, 1, "the stroke made a drawing");
+    assert(before.journalEntries > 0, "the stroke is in the journal");
+    assert.equal(await hasInk(page, 0.5), true, "the stroke is on screen before the reload");
+
+    // -------------------------------------------------------------- forced reload
+    await page.reload();
+    await waitReady(page);
+    await page.waitForTimeout(450);
+    let after = await state(page);
+    assert(after.recovered > 0, "the journal was replayed after the forced reload");
+    assert.equal(after.film.drawings.length, 1, "the drawing survived the reload");
+    assert.equal(await hasInk(page, 0.5), true, "the stroke is back on screen after the reload");
+    assert.match(after.status, /recovered/i, "the status says the session was recovered");
+
+    // -------------------------------------------------------------- thirty-second save
+    await setRange(page, "brush-size", 22);
+    await page.getByTestId("colour").fill("#3f9d77");
+    await drawLine(page, 0.3, 0.7, 0.7);
+    await waitSaved(page);
+    const beforeFull = await state(page);
+    assert(beforeFull.journalEntries > 0, "the second stroke is journalled");
+    await page.waitForFunction(
+      () => {
+        const current = window.__pegbar?.state();
+        return current?.ready === true && current.journalEntries === 0 && current.autosave === "saved";
+      },
+      null,
+      { timeout: 40_000 },
+    );
+    const full = await state(page);
+    assert.equal(full.journalEntries, 0, "the full save checkpointed the journal");
+    await page.reload();
+    await waitReady(page);
+    await page.waitForTimeout(450);
+    after = await state(page);
+    assert.equal(after.recovered, 0, "the second reload did not need the journal");
+    assert.equal(after.film.drawings.length, 1, "the drawing survived the full save");
+    assert.equal(await hasInk(page, 0.5), true, "the first stroke is in the project file");
+    assert.equal(await hasInk(page, 0.7), true, "the second stroke is in the project file");
+
+    // Something real for the panels: a hold, a cue, a background plane, a camera key, a scene.
+    await page.getByTestId("hold-apply").click();
+    await page.getByLabel("Cue kind").selectOption("dialogue");
+    await page.getByLabel("Cue text").fill("“We go on the bell.”");
+    await page.getByRole("button", { name: "Add cue" }).click();
+    await page.getByTestId("add-plane").click();
+    await page.getByTestId("add-scene").click();
+    await page.getByTestId("scene-0").click();
+    await page.getByTestId("camera-key").click();
+    await waitSaved(page);
+
+    const unnamed = await unnamedControls(page);
+    assert.deepEqual(unnamed, [], `unnamed controls: ${unnamed.join(", ")}`);
+    const sheetText = await page.locator(".sheet").innerText();
+    assert.match(sheetText, /We go on the bell/, "the dialogue cue is written in the sheet");
+    const sheetColumns = await page.locator(".sheet__plane").count();
+    assert(sheetColumns >= 2, "the new plane has a column in the exposure sheet");
+    const activePlane = (await state(page)).plane;
+    const firstPlane = (await state(page)).film.scenes[0].planes[0].id;
+    assert.notEqual(activePlane, firstPlane, "add-plane made the new plane active for drawing");
+
+    // -------------------------------------------------------------- 1280 screenshots
+    await noHorizontalOverflow(page, "1280");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: join(shots, "1280-full.png") });
+    await screenshotPanels(page, "1280");
+
+    // -------------------------------------------------------------- 380 screenshots
+    await page.setViewportSize({ width: 380, height: 800 });
+    await page.waitForTimeout(350);
+    await noHorizontalOverflow(page, "380");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: join(shots, "380-full.png") });
+    await screenshotPanels(page, "380");
+
+    // -------------------------------------------------------------- states that say what to do
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.waitForTimeout(250);
+    await page.getByLabel("Cue text").fill("");
+    await page.getByRole("button", { name: "Add cue" }).click();
+    await page.waitForSelector('[data-testid="error"]');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: join(shots, "1280-error.png") });
+    await page.setViewportSize({ width: 380, height: 800 });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: join(shots, "380-error.png") });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.getByTestId("new-sheet").click();
+    await page.waitForTimeout(200);
+
+    await page.getByLabel("Licence key").fill("not-a-key");
+    await page.getByRole("button", { name: "Apply key" }).click();
+    await page.getByRole("heading", { name: "Licence" }).scrollIntoViewIfNeeded();
+    await page.locator(".panel").last().screenshot({ path: join(shots, "1280-licence-error.png") });
+
+    assert.deepEqual(errors, [], `page errors: ${errors.join(" | ")}`);
+    console.log("verified: recovery, full save, shortcuts, panels, 1280 and 380 layouts");
+    for (const line of [
+      "journal recovery after a forced reload",
+      "full-save recovery after thirty seconds",
+      "every keyboard shortcut",
+      "no horizontal overflow at 1280 and 380",
+      "screenshots in app/docs/shots",
+    ]) {
+      console.log(`  ok  ${line}`);
+    }
+  } finally {
+    await context.close();
+  }
+}
+
+async function main() {
+  await mkdir(shots, { recursive: true });
+  const { server, url } = await serve();
+  const browser = await chromium.launch({ headless: true, args: ["--mute-audio"] });
+  const errors = [];
+  try {
+    await firstRunAndKeys(browser, url, errors);
+    await recoveryAndShots(browser, url, errors);
+  } finally {
+    await browser.close();
+    await new Promise((done) => server.close(done));
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

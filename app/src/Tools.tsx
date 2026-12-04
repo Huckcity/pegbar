@@ -1,58 +1,55 @@
 /**
- * The tools beside the light table: what is in hand, and what to do with the sheet.
+ * The tools rail: what is in hand, the sheet actions, the film's files and the panels that make
+ * the studio a studio.
  */
 
 import { useRef } from "react";
-import type { Channel, Color } from "./model";
+import { BrushPanel } from "./BrushPanel";
+import { LicencePanel } from "./LicencePanel";
+import { LightTablePanel } from "./LightTablePanel";
+import { PalettePanel } from "./PalettePanel";
+import { capFor } from "./shortcuts";
 import {
-  deleteFrames,
   duplicateSheet,
   exportFilm,
-  holdFrames,
   importFile,
   newSheet,
   openProject,
   redo,
   saveProject,
-  setBrushSize,
-  setChannel,
-  setColor,
   setExportScale,
+  setExportFormat,
+  setExportTransparent,
+  setChannel,
   setTool,
-  toggleOnion,
   togglePlay,
   undo,
   useStore,
   type Tool,
 } from "./store";
 
-const TOOLS: { id: Tool; label: string }[] = [
-  { id: "pencil", label: "Pencil" },
-  { id: "eraser", label: "Eraser" },
-  { id: "fill", label: "Fill" },
+const TOOLS: { id: Tool; label: string; action: "pencil" | "eraser" | "fill" }[] = [
+  { id: "pencil", label: "Pencil", action: "pencil" },
+  { id: "eraser", label: "Eraser", action: "eraser" },
+  { id: "fill", label: "Fill", action: "fill" },
 ];
 
-const CHANNELS: { id: Channel; label: string }[] = [
-  { id: "pencil", label: "Pencil" },
-  { id: "ink", label: "Ink" },
-  { id: "paint", label: "Paint" },
-];
-
-function hex(color: Color): string {
-  const part = (value: number) => value.toString(16).padStart(2, "0");
-  return `#${part(color.r)}${part(color.g)}${part(color.b)}`;
+async function bytesOf(file: File): Promise<Uint8Array> {
+  return new Uint8Array(await file.arrayBuffer());
 }
 
 export function Tools() {
   const state = useStore();
   const open = useRef<HTMLInputElement>(null);
-  const brush = state.tool === "eraser" ? state.eraser : state.brush;
+  const sequence = useRef<HTMLInputElement>(null);
 
   return (
     <aside className="tools" aria-label="Tools">
-      <section className="tools__group">
-        <h2>In hand</h2>
-        <div className="tools__row" role="radiogroup" aria-label="Tool">
+      <section className="panel" aria-labelledby="hand-title">
+        <header className="panel__head">
+          <h2 id="hand-title">In hand</h2>
+        </header>
+        <div className="tools__row tools__row--stack" role="radiogroup" aria-label="Tool">
           {TOOLS.map((tool) => (
             <button
               key={tool.id}
@@ -63,70 +60,49 @@ export function Tools() {
               className={state.tool === tool.id ? "button button--on" : "button"}
               onClick={() => setTool(tool.id)}
             >
-              {tool.label}
+              {tool.label} <kbd>{capFor(tool.action)}</kbd>
             </button>
           ))}
         </div>
-        <label className="tools__field">
-          <span>Size</span>
-          <input
-            type="range"
-            min={1}
-            max={120}
-            value={brush.size}
-            data-testid="brush-size"
-            onChange={(event) => setBrushSize(Number(event.target.value))}
-          />
-          <output>{Math.round(brush.size)}</output>
-        </label>
-        <label className="tools__field">
-          <span>Colour</span>
-          <input
-            type="color"
-            value={hex(state.color)}
-            data-testid="colour"
-            onChange={(event) => {
-              const text = event.target.value;
-              setColor({
-                r: parseInt(text.slice(1, 3), 16),
-                g: parseInt(text.slice(3, 5), 16),
-                b: parseInt(text.slice(5, 7), 16),
-                a: 255,
-              });
-            }}
-          />
-        </label>
-        <div className="tools__row" role="radiogroup" aria-label="Channel">
-          {CHANNELS.map((channel) => (
-            <button
-              key={channel.id}
-              type="button"
-              role="radio"
-              aria-checked={state.channel === channel.id}
-              data-testid={`channel-${channel.id}`}
-              className={state.channel === channel.id ? "button button--on" : "button"}
-              onClick={() => setChannel(channel.id)}
-            >
-              {channel.label}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className={state.onion ? "button button--on" : "button"}
-          data-testid="onion"
-          aria-pressed={state.onion}
-          onClick={toggleOnion}
-        >
-          Light table
-        </button>
       </section>
 
-      <section className="tools__group">
-        <h2>Sheet</h2>
+      <BrushPanel />
+
+      <section className="panel" aria-labelledby="channel-title">
+        <header className="panel__head">
+          <h2 id="channel-title">Channel</h2>
+          <span className="panel__hint">1 · 2 · 3</span>
+        </header>
+        <div className="tools__row" role="radiogroup" aria-label="Channel">
+          {(["pencil", "ink", "paint"] as const).map((channel, index) => (
+            <button
+              key={channel}
+              type="button"
+              role="radio"
+              aria-checked={state.channel === channel}
+              data-testid={`channel-${channel}`}
+              className={state.channel === channel ? "button button--on" : "button"}
+              onClick={() => setChannel(channel)}
+            >
+              {channel[0]!.toUpperCase() + channel.slice(1)} <kbd>{index + 1}</kbd>
+            </button>
+          ))}
+        </div>
+        <p className="panel__note">
+          Pencil is the drawing, ink the cleaned line, paint the colour underneath.
+        </p>
+      </section>
+
+      <PalettePanel />
+      <LightTablePanel />
+
+      <section className="panel" aria-labelledby="sheet-actions-title">
+        <header className="panel__head">
+          <h2 id="sheet-actions-title">Sheet</h2>
+        </header>
         <div className="tools__row">
           <button type="button" className="button" data-testid="new-sheet" onClick={newSheet}>
-            New sheet
+            New sheet <kbd>{capFor("newSheet")}</kbd>
           </button>
           <button
             type="button"
@@ -134,28 +110,7 @@ export function Tools() {
             data-testid="duplicate-sheet"
             onClick={duplicateSheet}
           >
-            Duplicate
-          </button>
-        </div>
-        <div className="tools__row">
-          <button type="button" className="button" data-testid="hold-1" onClick={() => holdFrames(1)}>
-            Hold 1
-          </button>
-          <button
-            type="button"
-            className="button"
-            data-testid="hold-2"
-            onClick={() => holdFrames(2)}
-          >
-            Hold 2
-          </button>
-          <button
-            type="button"
-            className="button"
-            data-testid="delete-frame"
-            onClick={() => deleteFrames(1)}
-          >
-            Delete
+            Duplicate <kbd>{capFor("duplicateSheet")}</kbd>
           </button>
         </div>
         <div className="tools__row">
@@ -166,7 +121,7 @@ export function Tools() {
             aria-pressed={state.playing}
             onClick={togglePlay}
           >
-            {state.playing ? "Stop" : "Play"}
+            {state.playing ? "Stop" : "Play"} <kbd>{capFor("play")}</kbd>
           </button>
           <button
             type="button"
@@ -176,7 +131,7 @@ export function Tools() {
             title={state.undoLabel ?? "Nothing to undo"}
             onClick={undo}
           >
-            Undo
+            Undo <kbd>{capFor("undo")}</kbd>
           </button>
           <button
             type="button"
@@ -186,18 +141,25 @@ export function Tools() {
             title={state.redoLabel ?? "Nothing to redo"}
             onClick={redo}
           >
-            Redo
+            Redo <kbd>{capFor("redo")}</kbd>
           </button>
         </div>
       </section>
 
-      <section className="tools__group">
-        <h2>Film</h2>
+      <section className="panel" aria-labelledby="film-title">
+        <header className="panel__head">
+          <h2 id="film-title">Film</h2>
+        </header>
         <div className="tools__row">
-          <button type="button" className="button" data-testid="save" onClick={saveProject}>
-            Save
+          <button type="button" className="button" data-testid="save" onClick={() => void saveProject()}>
+            Save .pegbar
           </button>
-          <button type="button" className="button" data-testid="open" onClick={() => open.current?.click()}>
+          <button
+            type="button"
+            className="button"
+            data-testid="open"
+            onClick={() => open.current?.click()}
+          >
             Open
           </button>
           <input
@@ -214,8 +176,14 @@ export function Tools() {
             }}
           />
         </div>
+
         <div className="tools__row">
-          <button type="button" className="button" data-testid="export-gif" onClick={() => exportFilm("gif")}>
+          <button
+            type="button"
+            className="button"
+            data-testid="export-gif"
+            onClick={() => exportFilm("gif")}
+          >
             Export GIF
           </button>
           <button
@@ -226,9 +194,18 @@ export function Tools() {
           >
             Sprite sheet
           </button>
+          <button
+            type="button"
+            className="button"
+            data-testid="export-png-sequence"
+            onClick={() => exportFilm("pngSequence")}
+          >
+            PNG sequence
+          </button>
         </div>
-        <label className="tools__field">
-          <span>Size</span>
+
+        <label className="inline-field">
+          <span>Export size</span>
           <select
             data-testid="export-size"
             value={String(state.exportScale)}
@@ -239,6 +216,40 @@ export function Tools() {
             <option value="0.25">Quarter</option>
           </select>
         </label>
+
+        <div className="tools__row">
+          <label className="inline-field">
+            <span>Format</span>
+            <select
+              data-testid="export-format"
+              value={state.exportFormat}
+              onChange={(event) => setExportFormat(event.target.value as typeof state.exportFormat)}
+            >
+              <option value="gif">GIF</option>
+              <option value="pngSequence">PNG sequence</option>
+              <option value="spriteSheet">Sprite sheet</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            className="button"
+            data-testid="export"
+            onClick={() => exportFilm(state.exportFormat)}
+          >
+            Export
+          </button>
+        </div>
+
+        <label className="check">
+          <input
+            type="checkbox"
+            data-testid="export-transparent"
+            checked={state.exportTransparent}
+            onChange={(event) => setExportTransparent(event.target.checked)}
+          />
+          <span>Transparent background</span>
+        </label>
+
         <div className="tools__row">
           <button
             type="button"
@@ -251,22 +262,36 @@ export function Tools() {
               input.onchange = async () => {
                 const file = input.files?.[0];
                 if (!file) return;
-                importFile(new Uint8Array(await file.arrayBuffer()), "image", file.name);
+                importFile(await bytesOf(file), "image", file.name);
               };
               input.click();
             }}
           >
             Import PNG
           </button>
+          <button type="button" className="button" onClick={() => sequence.current?.click()}>
+            Import sequence
+          </button>
+          <input
+            ref={sequence}
+            type="file"
+            accept=".zip,application/zip,application/x-zip-compressed"
+            data-testid="import-sequence"
+            hidden
+            onChange={async (event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              importFile(await bytesOf(file), "pngSequence", file.name);
+              event.target.value = "";
+            }}
+          />
         </div>
-        {state.entitlements ? (
-          <p className="tools__tier" data-testid="tier">
-            {state.entitlements.tier === "free"
-              ? `Free: exports up to ${state.entitlements.maxExportHeight} lines, with a mark`
-              : `${state.entitlements.tier}: exports up to ${state.entitlements.maxExportHeight} lines`}
-          </p>
-        ) : null}
+        <p className="panel__note">
+          A PNG sequence is a .zip of frames; each frame becomes a drawing held for two frames.
+        </p>
       </section>
+
+      <LicencePanel />
     </aside>
   );
 }
