@@ -2364,3 +2364,170 @@ input[type="color"] {
     grid-template-columns: 1fr;
   }
 }
+
+/* ------------------------------------------------------------------ captions and sharing */
+
+/* The row under the export bar: the captions download and Publish, beside the film export. */
+.studio__share {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.65rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--line-soft);
+  min-width: 0;
+}
+
+.studio__share .button {
+  min-height: 1.7rem;
+  padding: 0.16rem 0.5rem;
+  font-size: 0.75rem;
+}
+
+/* The light table and its captions share one box, so the overlay can sit over the paper. */
+.stage__table {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.captions-toggle {
+  color: var(--dim);
+  font-size: 0.72rem;
+}
+
+.captions-toggle input {
+  accent-color: var(--accent);
+}
+
+/* Over the lower part of the paper: above the caption line and the switch under it. */
+.captions-overlay {
+  position: absolute;
+  left: 50%;
+  bottom: 2.85rem;
+  transform: translateX(-50%);
+  max-width: min(82%, 44rem);
+  width: max-content;
+  margin: 0;
+  padding: 0.16rem 0.55rem 0.2rem;
+  border-radius: 3px;
+  background: rgb(23 20 16 / 84%);
+  color: var(--paper);
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  line-height: 1.35;
+  text-align: center;
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+
+.captions-overlay:empty {
+  display: none;
+}
+
+/* The publish panel: a modal over the desk, wide enough for two links kept on one line each. */
+.publish-dialog {
+  width: min(38rem, calc(100vw - 2rem));
+  max-height: min(90vh, 48rem);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--ink-2);
+  color: var(--text);
+  padding: 0.85rem 1rem 1rem;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 55%);
+}
+
+.publish-dialog::backdrop {
+  background: rgb(10 8 6 / 62%);
+}
+
+.publish-dialog__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.5rem;
+  margin-bottom: 0.6rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.publish-dialog__head h2 {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 600;
+}
+
+.publish-dialog__note {
+  margin: 0 0 0.6rem;
+  color: var(--dim);
+  font-size: 0.78rem;
+  max-width: 34rem;
+}
+
+.publish-dialog__size {
+  margin: 0 0 0.6rem;
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+}
+
+.publish-dialog__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.8rem;
+  margin: 0.55rem 0;
+}
+
+.publish-dialog__row .check {
+  font-size: 0.78rem;
+}
+
+.publish-dialog__status {
+  min-height: 1.3em;
+  margin: 0.2rem 0 0;
+  font-size: 0.82rem;
+  color: var(--text);
+}
+
+.publish-dialog__status[data-failed="true"] {
+  color: var(--danger);
+}
+
+.publish-dialog__links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-top: 0.7rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.publish-dialog__links input {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+}
+
+.field__label-note {
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  color: var(--grease);
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .publish-dialog__row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .captions-overlay {
+    font-size: 0.78rem;
+  }
+}
