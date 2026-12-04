@@ -5,12 +5,16 @@ from the next actions. Do not re-plan from scratch.
 
 ## Now
 
-- **Milestone:** M1, "First film", 4 Dec 2026.
-- **Phase:** wave 1 has landed and M1 is deployed and proven. Merged: `paper`, `camera`, `library`,
-  `site`, `ink`, `files`, `studio`, `publish`. Nothing is in flight except the release cold-user
-  pass.
-- **Showcase:** all eight M1 pieces are `good` in the real product, made against the deployed
-  build: 1 ball, 2 walk, 3 sticker, 4 title, 5 sprites, 6 hill, 7 scans, 8 animatic.
+- **Milestone:** M2, "Camera, sound and film", in progress. M1 "First film" is released as
+  `v0.1.0`.
+- **Phase:** wave 2 has landed and merged: `sound` (bounded playback, recording behind a user
+  gesture, MP3 and Ogg import, levels, lip-sync) and `sheet` (slip, merge, split, move, scene cuts,
+  sheet validation, drawing numbering). Studio's pass A is merged: APNG, animated WebP, layered
+  PSD and OpenRaster in the export select, a Double (4K) size, PSD and ORA import, the two camera
+  centre sliders, and a contrast audit that measures 34 colour pairs at both sizes. Studio's pass
+  B, the sound interface, is in flight; pass C, video, follows it.
+- **Showcase:** pieces 1 to 9, 12 and 13 are `good` in the real product. Pieces 10, 11, 14 and 16
+  wait on the interface passes that expose sound and video; 15 is being proven now.
 
 ## What is live
 
@@ -36,6 +40,24 @@ from the next actions. Do not re-plan from scratch.
   `cargo test --workspace` are green, and CI is green on `main`.
 - `node library/tools/check.mjs --strict`: 16 brushes, 4 papers, 6 palettes, 3 templates.
 
+## What the checks say, against the current build
+
+The deployed build is `v0.1.0`; everything since is proven locally until M2 is cut.
+
+- `node journeys/run.mjs`: 9 good, 0 rough, 0 failed, of 9, after the engine work of wave 2 and the
+  boundary additions, so nothing in the released eight regressed.
+- Pieces 12, 13 and 15 pass on their own: the cut-out pan moves the background 412 px across the
+  frame; the boil exports 24 PNG frames at 3840×2160 with a Pro key and its loop seam is within
+  1.6× the median step; the PSD round trip is in `journeys/pieces/psd.mjs`.
+- The rig now launches a browser per piece: `browser: "chrome"` for a piece that needs H.264 or
+  AAC, which Playwright's bundled Chromium lacks, and `mic: true` for a piece that records, which
+  gets a synthetic microphone. Every launch stays muted.
+- Fixtures: `journeys/fixtures/rotoscope.webm` (VP9, 24 frames at 12 fps) for the rotoscope, and
+  `journeys/fixtures/bed.mp3` (sixty seconds, mono) for the short's sound track.
+- The 4K piece needs a licence: set `PEGBAR_LICENCE_KEY`, or keep the sandbox key at
+  `publish/.sandbox/pro.key` (gitignored). Without one the journey proves the free-tier refusal
+  and reports the piece as rough.
+
 ## What the cold-user passes found
 
 The first pass, against the pre-release build, made a thirty-second title card and found what no
@@ -58,26 +80,26 @@ Two defects the passes did not find were found by the release proofs and are fix
 - **Released:** `v0.1.0`, "First film", at
   `https://github.com/Huckcity/pegbar/releases/tag/v0.1.0`, repository public, with the eight
   pieces' films attached as assets. Cut on the build proven above.
-- **Deferred contract:** a palette per plane (Ink's proposal 2), for the milestone that needs
-  piece 12; the likely shape is `Plane.palette: Option<PaletteId>` with `Film.palettes`.
+- **Deferred contract:** a palette per plane (Ink's proposal 2), which piece 12 turned out not to
+  need; the likely shape is still `Plane.palette: Option<PaletteId>` with `Film.palettes`, and it
+  waits for a piece that recolours planes.
 - **M2 items:** paper stock in exports (`RenderOpts.paper` is not composited), dirty-tile stroke
-  invalidation, a session setter for the active scene and for the film title, a contact-sheet PDF,
-  PSD reading beyond 8-bit RGB, an APNG and WebP importer, a browser WebCodecs encoder shim. From
-  the release cold-user pass: a text or lettering tool (a title had to be drawn stroke by stroke),
-  inserting a drawing before the current one, video export in the interface (the engine writes MP4
-  and WebM), and a "New film" control. Contrast was designed with the token palette but not
-  machine-audited. See `docs/WAVE2.md`.
+  invalidation, a contact-sheet PDF, PSD reading beyond 8-bit RGB, an APNG and WebP importer, a
+  browser WebCodecs encoder shim. From the release cold-user pass: a text or lettering tool (a
+  title had to be drawn stroke by stroke), inserting a drawing before the current one, and a "New
+  film" control. See `docs/WAVE2.md`.
 - **Known residual risk:** a refunded or disputed perpetual Pro key keeps verifying offline. The
   Worker revokes in D1 and stops re-issuing; whether Pro keys carry a finite expiry or an online
   check is Adam's decision.
 
 ## Next three actions
 
-1. Start wave 2 (`sound`, `sheet`) from `docs/WAVE2.md`; the worktrees
-   `~/unpane/streams/sjg7qk/worktrees/{sound,sheet}` are ready on `wave2/*`.
-2. When Adam answers the approvals below, buy the domain, create the live Stripe objects and
+1. When Studio's pass B lands, review and merge it, then write pieces 10 and 11 and brief pass C
+   (video: MP4, WebM with alpha, the video reference import) from `docs/WAVE2.md`.
+2. Prove pieces 14 and 16 against pass C, then cut M2: deploy, run every journey against the
+   deployed build, write the release notes, tag `v0.2.0` and attach the films.
+3. When Adam answers the approvals below, buy the domain, create the live Stripe objects and
    switch the licence Worker to live mode.
-3. A contrast audit of the studio, and a text tool for titles.
 
 ## Approvals Adam owes
 

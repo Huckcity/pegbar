@@ -21,10 +21,10 @@ the released build and worth showing).
 | 9 | A thirty-second title sequence with a camera push-in over three planes | M2 | `pushin` | good |
 | 10 | A sixty-second short film with a sound track, exported as 1080p MP4 | M2 | `short` | not started |
 | 11 | A character saying one line, with the mouth shapes on the exposure sheet | M2 | `lipsync` | not started |
-| 12 | A paper cut-out scene: a background painted once and held, a camera pan across it | M2 | `cutout` | not started |
-| 13 | A looping hand-drawn pattern that boils, exported at 4K | M2 | `boil` | not started |
+| 12 | A paper cut-out scene: a background painted once and held, a camera pan across it | M2 | `cutout` | good |
+| 13 | A looping hand-drawn pattern that boils, exported at 4K | M2 | `boil` | good |
 | 14 | A rotoscope: a video of a hand traced over twenty-four frames | M2 | `roto` | not started |
-| 15 | A film exported as a layered PSD that opens with its planes intact | M2 | `psd` | not started |
+| 15 | A film exported as a layered PSD that opens with its planes intact | M2 | `psd` | good |
 | 16 | A 1080p WebM with alpha for a game cutscene | M2 | `webm` | not started |
 | 17 | A fifteen-second animated logo made from a template, in my own colours | M3 | `logo` | not started |
 | 18 | A birthday card made from a template and published as a link that plays on a phone | M3 | `card` | not started |

@@ -215,6 +215,15 @@ export class Harness {
     await this.page.getByTestId("import-sequence").setInputFiles(path);
   }
 
+  /** Import a file through the Import image control, which opens the browser's file chooser. */
+  async importImage(path) {
+    const [chooser] = await Promise.all([
+      this.page.waitForEvent("filechooser"),
+      this.page.getByRole("button", { name: "Import image" }).click(),
+    ]);
+    await chooser.setFiles(path);
+  }
+
   /** Open a project file through the real file input. */
   async openProject(path) {
     await this.page.getByTestId("open-input").setInputFiles(path);
