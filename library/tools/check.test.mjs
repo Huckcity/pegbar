@@ -13,6 +13,8 @@ import test from "node:test";
 import { inflateSync } from "node:zlib";
 import { encodePng } from "./png.mjs";
 import { libraryDir } from "./engine.mjs";
+import { buildPacks } from "./build-packs.mjs";
+import { readZip } from "./zip.mjs";
 
 const BRUSH_FIELDS = [
   "id",
@@ -118,12 +120,37 @@ test("the manifest lists unique, licensed files that exist", async () => {
   assert.ok(manifest.brushes.length >= 15);
   assert.ok(manifest.papers.length >= 4);
   assert.ok(manifest.palettes.length >= 5);
-  assert.ok(manifest.templates.length >= 3);
+  assert.equal(manifest.templates.length, 7, "seven templates");
+  assert.equal(manifest.films.length, 2, "two sample films");
+  assert.equal(manifest.packs.length, 2, "two packs");
+  const fields = {
+    brushes: ["id", "name", "path", "licence", "blurb"],
+    papers: ["id", "name", "path", "licence", "paperId", "width", "height", "tileable", "blurb"],
+    palettes: ["id", "name", "path", "licence", "paletteId", "blurb"],
+    templates: ["id", "name", "path", "licence", "frames", "fps", "width", "height", "blurb"],
+    films: [
+      "id",
+      "name",
+      "path",
+      "licence",
+      "frames",
+      "fps",
+      "width",
+      "height",
+      "durationMs",
+      "blurb",
+    ],
+    packs: ["id", "name", "path", "version", "licence", "blurb", "price"],
+  };
   const ids = new Set();
-  for (const section of ["brushes", "papers", "palettes", "templates"]) {
+  for (const [section, required] of Object.entries(fields)) {
     for (const entry of manifest[section]) {
       assert.equal(entry.licence, "CC0-1.0", `${section}/${entry.id} licence`);
+      for (const field of required) {
+        assert.ok(field in entry, `${section}/${entry.id} has ${field}`);
+      }
       assert.ok(entry.id && entry.name && entry.path, `${section} entry fields`);
+      assert.ok(entry.blurb.length >= 8, `${section}/${entry.id} blurb`);
       const key = `${section}:${entry.id}`;
       assert.ok(!ids.has(key), `duplicate ${key}`);
       ids.add(key);
@@ -235,5 +262,85 @@ test("every template is a saved project with matching metadata", async () => {
     assert.ok(bytes.length > 20000, `${entry.id} has content`);
     assert.ok(entry.frames > 0 && entry.fps > 0, `${entry.id} timing`);
     assert.ok(entry.width > 0 && entry.height > 0, `${entry.id} field`);
+  }
+});
+
+test("every sample film is a saved project with matching metadata", async () => {
+  const manifest = await readJson("manifest.json");
+  for (const entry of manifest.films) {
+    const bytes = await readFile(join(libraryDir, entry.path));
+    assert.equal(bytes.subarray(0, 2).toString("ascii"), "PK", `${entry.id} is a zip`);
+    assert.ok(bytes.length > 20000, `${entry.id} has content`);
+    assert.ok(entry.frames > 0 && entry.fps > 0, `${entry.id} timing`);
+    assert.ok(entry.width > 0 && entry.height > 0, `${entry.id} field`);
+    assert.equal(entry.durationMs, Math.round((entry.frames / entry.fps) * 1000));
+  }
+});
+
+test("the packs are deterministic and the zips on disk are current", async () => {
+  const manifest = await readJson("manifest.json");
+  const first = await buildPacks(manifest);
+  const second = await buildPacks(manifest);
+  assert.equal(first.length, manifest.packs.length);
+  for (const [index, built] of first.entries()) {
+    const entry = manifest.packs.find((pack) => pack.id === built.id);
+    assert.ok(entry, `pack ${built.id} is in the manifest`);
+    assert.deepEqual(second[index].bytes, built.bytes, `${built.id} builds the same twice`);
+    const disk = await readFile(join(libraryDir, entry.path));
+    assert.deepEqual(Buffer.from(built.bytes), disk, `${built.id}.zip on disk is current`);
+  }
+});
+
+test("every pack follows the frozen format and its files are loadable assets", async () => {
+  const manifest = await readJson("manifest.json");
+  const expected = {
+    brushes: { extension: ".json" },
+    palettes: { extension: ".json" },
+    papers: { extension: ".png" },
+    templates: { extension: ".pegbar" },
+  };
+  for (const entry of manifest.packs) {
+    const bytes = await readFile(join(libraryDir, entry.path));
+    const files = readZip(bytes);
+    assert.ok(files.has("pack.json"), `${entry.id} has pack.json`);
+    const pack = JSON.parse(files.get("pack.json").toString("utf8"));
+    assert.equal(pack.format, 1, `${entry.id} format`);
+    for (const field of ["id", "name", "version", "licence", "blurb", "price"]) {
+      assert.deepEqual(pack[field], entry[field], `${entry.id} ${field}`);
+    }
+    const referenced = new Set(["pack.json"]);
+    const numericBrushIds = new Set();
+    for (const [kind, meta] of Object.entries(expected)) {
+      assert.ok(Array.isArray(pack[kind]) && pack[kind].length > 0, `${entry.id} has ${kind}`);
+      for (const path of pack[kind]) {
+        assert.ok(path.startsWith(`${kind}/`), `${entry.id} ${path} is under ${kind}/`);
+        assert.ok(path.endsWith(meta.extension), `${entry.id} ${path} extension`);
+        assert.ok(!referenced.has(path), `${entry.id} ${path} is listed once`);
+        referenced.add(path);
+        const data = files.get(path);
+        assert.ok(data, `${entry.id} ${path} is in the zip`);
+        if (kind === "brushes") {
+          const brush = JSON.parse(data.toString("utf8"));
+          for (const field of BRUSH_FIELDS) assert.ok(field in brush, `${entry.id} ${path} ${field}`);
+          assert.ok(!numericBrushIds.has(brush.id), `${entry.id} brush id ${brush.id} is unique`);
+          numericBrushIds.add(brush.id);
+          assert.ok(SHAPES.has(brush.shape), `${entry.id} ${path} shape`);
+          assert.ok(MODES.has(brush.mode), `${entry.id} ${path} mode`);
+        } else if (kind === "palettes") {
+          const palette = JSON.parse(data.toString("utf8"));
+          assert.ok(Array.isArray(palette.swatches) && palette.swatches.length > 0);
+        } else if (kind === "papers") {
+          const decoded = decodePng(data);
+          assert.equal(decoded.width, 512, `${entry.id} ${path} width`);
+          assert.equal(decoded.height, 512, `${entry.id} ${path} height`);
+        } else {
+          assert.equal(data.subarray(0, 2).toString("ascii"), "PK", `${entry.id} ${path} is a project`);
+          assert.ok(data.length > 20000, `${entry.id} ${path} has content`);
+        }
+      }
+    }
+    for (const path of files.keys()) {
+      assert.ok(referenced.has(path), `${entry.id} has no unlisted file ${path}`);
+    }
   }
 });

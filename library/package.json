@@ -1,12 +1,14 @@
 {
   "name": "pegbar-library",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
-  "description": "The starter brushes, papers, palettes and templates Pegbar opens with.",
+  "description": "The starter brushes, papers, palettes, templates, films and packs Pegbar opens with.",
   "scripts": {
     "papers": "node tools/make-papers.mjs",
     "templates": "node tools/make-templates.mjs",
+    "films": "node tools/make-films.mjs",
+    "packs": "node tools/build-packs.mjs",
     "check": "node tools/check.mjs",
     "check:strict": "node tools/check.mjs --strict",
     "test": "node --test tools/check.test.mjs"

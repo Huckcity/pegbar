@@ -482,3 +482,37 @@ The orchestrator applies proposals; this is where each one stands and why.
 **One consequence of a cut, for whoever builds the sheet interface:** `insert_cut` gives the new
 scene's planes new ids, so the film's active plane still names the old scene's plane. Switching to
 the new scene has to re-pick an active plane, and undoing the cut has to restore the previous one.
+
+## library
+
+### 1. Mount `films/`, and the shape of a `films` entry — needed for M3 pieces 17–19 — blocks C1
+
+The studio can only open the two sample films if they are served beside the manifest. §4's copy
+list is `library/{manifest.json,brushes,palettes,papers,templates,packs}`; `films/` is missing, so
+`./library/films/paper-boat.pegbar` never reaches `app/dist/library/`.
+
+**Proposed change to §4:** add `films` to the copied directories.
+
+The `films` entries the library writes have this shape (the template entry plus a duration), and
+C1's picker can rely on it:
+
+```json
+{
+  "id": "paper-boat",
+  "name": "Paper boat",
+  "licence": "CC0-1.0",
+  "path": "films/paper-boat.pegbar",
+  "frames": 240,
+  "fps": 24,
+  "width": 1920,
+  "height": 1080,
+  "durationMs": 10000,
+  "blurb": "A finished ten-second film."
+}
+```
+
+The two files are finished `.pegbar` projects with their own drawings, no reference plane and no
+prompts to draw; `check.mjs` opens, validates, renders the first and last frame and re-saves both.
+Until the mount changes, C1 can list them and fetch a film's bytes from `./library/films/<file>`
+only when the files are copied by its own build step; the library's manifest and files are ready
+either way.

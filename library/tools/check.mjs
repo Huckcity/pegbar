@@ -13,11 +13,11 @@
  */
 
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve, sep } from "node:path";
 import { loadEngine, libraryDir } from "./engine.mjs";
 import { encodePng } from "./png.mjs";
 import { color, fillAll, stroke, targetFor } from "./draw.mjs";
+import { readZip, safeZipPath } from "./zip.mjs";
 
 const STRICT = process.argv.includes("--strict");
 const WIDTH = 640;
@@ -45,13 +45,15 @@ function requireFields(entry, fields, where) {
 function safePath(where) {
   const full = resolve(libraryDir, where);
   if (full !== libraryDir && !full.startsWith(`${libraryDir}${sep}`)) {
-    throw new Error(`path escapes the library: ${where}`);
+    fail(`path escapes the library: ${where}`);
+    return null;
   }
   return full;
 }
 
 async function readAsset(entry, kind) {
   const path = safePath(entry.path);
+  if (!path) return null;
   let info;
   try {
     info = await stat(path);
@@ -544,6 +546,40 @@ function countVisible(pixels) {
   return count;
 }
 
+function rendered(session, scene, frame, width, height, reference) {
+  return countVisible(
+    session.renderFrame(scene, frame, {
+      width,
+      height,
+      background: { r: 255, g: 255, b: 255, a: 255 },
+      paper: false,
+      onion: null,
+      channels: { pencil: true, ink: true, paint: true },
+      reference,
+      guides: false,
+      pegbar: false,
+      onlyPlane: null,
+    }),
+  );
+}
+
+function renderedPlane(session, scene, frame, width, height, plane, reference) {
+  return countVisible(
+    session.renderFrame(scene, frame, {
+      width,
+      height,
+      background: { r: 255, g: 255, b: 255, a: 255 },
+      paper: false,
+      onion: null,
+      channels: { pencil: true, ink: true, paint: true },
+      reference,
+      guides: false,
+      pegbar: false,
+      onlyPlane: plane,
+    }),
+  );
+}
+
 async function checkTemplates(manifest, papers, palettes) {
   note(`\nTemplates (${manifest.templates.length})`);
   const paperIds = new Set(papers.map((paper) => paper.paperId));
@@ -552,10 +588,13 @@ async function checkTemplates(manifest, papers, palettes) {
   for (const entry of manifest.templates) {
     requireFields(
       entry,
-      ["id", "name", "licence", "path", "frames", "fps", "width", "height"],
+      ["id", "name", "licence", "path", "frames", "fps", "width", "height", "blurb"],
       `template ${entry.id}`,
     );
     if (entry.licence !== "CC0-1.0") fail(`template ${entry.id}: licence is ${entry.licence}`);
+    if (typeof entry.blurb !== "string" || entry.blurb.trim().length < 8) {
+      fail(`template ${entry.id}: blurb is missing or too short`);
+    }
     const asset = await readAsset(entry, "template");
     if (!asset) continue;
     try {
@@ -566,6 +605,9 @@ async function checkTemplates(manifest, papers, palettes) {
         fail(`template ${entry.id}: ${issues.map((issue) => issue.message).join("; ")}`);
         session.free();
         continue;
+      }
+      if (film.meta.title !== entry.name) {
+        fail(`template ${entry.id}: manifest name "${entry.name}" and film title "${film.meta.title}" differ`);
       }
       const frames = film.scenes.reduce((sum, scene) => sum + scene.length, 0);
       if (frames !== entry.frames) {
@@ -595,39 +637,104 @@ async function checkTemplates(manifest, papers, palettes) {
             fail(`template ${entry.id}: plane ${plane.name} has no exposures`);
           }
         }
+        for (const key of scene.camera.keys) {
+          if (key.frame < 0 || key.frame >= scene.length) {
+            fail(`template ${entry.id}: camera key at ${key.frame} is outside scene "${scene.name}"`);
+          }
+        }
       }
       const scene = film.scenes[0].id;
-      const firstVisible = countVisible(
-        session.renderFrame(scene, 0, {
-          width: film.field.w,
-          height: film.field.h,
-          background: { r: 255, g: 255, b: 255, a: 255 },
-          paper: false,
-          onion: null,
-          channels: { pencil: true, ink: true, paint: true },
-          reference: true,
-          guides: false,
-          pegbar: false,
-          onlyPlane: null,
-        }),
-      );
+      const firstVisible = rendered(session, scene, 0, film.field.w, film.field.h, true);
+      const firstArt = rendered(session, scene, 0, film.field.w, film.field.h, false);
       const lastFrame = film.scenes[0].length - 1;
-      const lastVisible = countVisible(
-        session.renderFrame(scene, lastFrame, {
-          width: film.field.w,
-          height: film.field.h,
-          background: { r: 255, g: 255, b: 255, a: 255 },
-          paper: false,
-          onion: null,
-          channels: { pencil: true, ink: true, paint: true },
-          reference: true,
-          guides: false,
-          pegbar: false,
-          onlyPlane: null,
-        }),
-      );
+      const lastVisible = rendered(session, scene, lastFrame, film.field.w, film.field.h, true);
+      const lastArt = rendered(session, scene, lastFrame, film.field.w, film.field.h, false);
       if (firstVisible === 0 || lastVisible === 0) {
         fail(`template ${entry.id}: a frame rendered empty`);
+      }
+      if (firstArt === 0 && firstVisible === 0) {
+        fail(`template ${entry.id}: the first frame has no art and no guide`);
+      }
+      if (lastArt === 0 && lastVisible === 0) {
+        fail(`template ${entry.id}: the last frame has no art and no guide`);
+      }
+
+      // A reference plane must draw in the light table and never in an export.
+      const guidePlanes = [];
+      for (const guideScene of film.scenes) {
+        for (const plane of guideScene.planes) {
+          if (plane.kind === "reference") guidePlanes.push({ guideScene, plane });
+        }
+      }
+      for (const { guideScene, plane } of guidePlanes) {
+        const shown = renderedPlane(session, guideScene.id, 0, film.field.w, film.field.h, plane.id, true);
+        const exported = renderedPlane(session, guideScene.id, 0, film.field.w, film.field.h, plane.id, false);
+        if (shown === 0) fail(`template ${entry.id}: reference plane "${plane.name}" draws nothing`);
+        if (exported !== 0) {
+          fail(`template ${entry.id}: reference plane "${plane.name}" leaks into an export`);
+        }
+      }
+
+      // The M3 starting points are blank sheets plus construction, with their timing keyed.
+      const m3 = new Set([
+        "logo-sting",
+        "birthday-card",
+        "comic-four-panel",
+        "explainer-two-minute",
+      ]);
+      if (m3.has(entry.id)) {
+        if (guidePlanes.length === 0) {
+          fail(`template ${entry.id}: an M3 template needs a reference plane for its construction`);
+        }
+        if (firstArt !== 0) {
+          fail(`template ${entry.id}: the drawing planes are not blank (${firstArt} art pixels)`);
+        }
+      }
+      if (entry.id === "birthday-card" && film.scenes.length !== 2) {
+        fail(`template ${entry.id}: the card needs a cover and an inside scene`);
+      }
+      if (entry.id === "comic-four-panel") {
+        const art = film.scenes[0].planes.find((plane) => plane.kind !== "reference");
+        if (!art) {
+          fail(`template ${entry.id}: the comic has no drawing plane`);
+        } else {
+          if (art.exposures.some((run) => run.len !== 2)) {
+            fail(`template ${entry.id}: the sheets are not on twos`);
+          }
+          const sheetIds = new Set(art.exposures.map((run) => run.drawing));
+          if (sheetIds.size !== 2) {
+            fail(`template ${entry.id}: expected two alternating sheets, found ${sheetIds.size}`);
+          }
+          if (art.exposures.some((run, index) => run.drawing !== art.exposures[index % 2].drawing)) {
+            fail(`template ${entry.id}: the two sheets do not alternate`);
+          }
+        }
+        const wanted = ["480,270", "1440,270", "480,810", "1440,810"];
+        const keys = film.scenes[0].camera.keys.filter((key) => key.zoom === 2.0);
+        for (const at of wanted) {
+          const [x, y] = at.split(",").map(Number);
+          if (!keys.some((key) => key.x === x && key.y === y)) {
+            fail(`template ${entry.id}: no zoom-2.0 camera key on quadrant ${at}`);
+          }
+        }
+      }
+      if (entry.id === "explainer-two-minute") {
+        const dialogue = film.scenes.flatMap((item) => item.cues).filter((cue) => cue.kind === "dialogue");
+        if (dialogue.length < 8 || dialogue.length > 10) {
+          fail(`template ${entry.id}: expected 8 to 10 dialogue cues, found ${dialogue.length}`);
+        }
+        for (const cue of dialogue) {
+          if (typeof cue.text !== "string" || cue.text.trim().length < 8) {
+            fail(`template ${entry.id}: dialogue cue ${cue.id} has no caption text`);
+          }
+          if (cue.frame < 0 || cue.frame >= entry.frames) {
+            fail(`template ${entry.id}: dialogue cue ${cue.id} is outside the film`);
+          }
+        }
+        const lastCue = Math.max(...dialogue.map((cue) => cue.frame), 0);
+        if (lastCue < entry.frames - 600) {
+          fail(`template ${entry.id}: the dialogue does not reach the last third of the film`);
+        }
       }
       const reopened = WasmSession.fromProject(session.save());
       if (reopened.film().drawings.length !== film.drawings.length) {
@@ -637,12 +744,407 @@ async function checkTemplates(manifest, papers, palettes) {
       note(
         `  ${entry.id.padEnd(22)} ${film.drawings.length} drawings, ${frames} frames, ` +
           `${film.fps.num}/${film.fps.den} fps, ${film.scenes.length} scene(s), ` +
-          `palette "${film.palette.name}", ${firstVisible} px visible`,
+          `palette "${film.palette.name}", ${firstVisible} px visible ` +
+          `(${firstArt} art, ${firstVisible - firstArt} guide)`,
       );
       loaded += 1;
       session.free();
     } catch (error) {
       fail(`template ${entry.id}: ${error.message ?? error}`);
+    }
+  }
+  return loaded;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Films
+
+async function checkFilms(manifest, papers, palettes) {
+  note(`\nFilms (${manifest.films.length})`);
+  const paperIds = new Set(papers.map((paper) => paper.paperId));
+  const paletteIds = new Set(palettes.map((palette) => palette.paletteId));
+  let loaded = 0;
+  for (const entry of manifest.films) {
+    requireFields(
+      entry,
+      [
+        "id",
+        "name",
+        "licence",
+        "path",
+        "frames",
+        "fps",
+        "width",
+        "height",
+        "durationMs",
+        "blurb",
+      ],
+      `film ${entry.id}`,
+    );
+    if (entry.licence !== "CC0-1.0") fail(`film ${entry.id}: licence is ${entry.licence}`);
+    if (typeof entry.blurb !== "string" || entry.blurb.trim().length < 8) {
+      fail(`film ${entry.id}: blurb is missing or too short`);
+    }
+    if (!Number.isInteger(entry.durationMs) || entry.durationMs <= 0) {
+      fail(`film ${entry.id}: durationMs is not a positive integer`);
+    }
+    const asset = await readAsset(entry, "film");
+    if (!asset) continue;
+    try {
+      const session = WasmSession.fromProject(asset.bytes);
+      const film = session.film();
+      const issues = session.validate().filter((issue) => issue.severity === "error");
+      if (issues.length > 0) {
+        fail(`film ${entry.id}: ${issues.map((issue) => issue.message).join("; ")}`);
+        session.free();
+        continue;
+      }
+      if (film.meta.title !== entry.name) {
+        fail(`film ${entry.id}: manifest name "${entry.name}" and film title "${film.meta.title}" differ`);
+      }
+      const frames = film.scenes.reduce((sum, scene) => sum + scene.length, 0);
+      if (frames !== entry.frames) {
+        fail(`film ${entry.id}: manifest says ${entry.frames} frames, film has ${frames}`);
+      }
+      const fps = film.fps.num / film.fps.den;
+      if (Math.abs(fps - entry.fps) > 1e-6) {
+        fail(`film ${entry.id}: manifest says ${entry.fps} fps, film is ${fps}`);
+      }
+      if (film.field.w !== entry.width || film.field.h !== entry.height) {
+        fail(
+          `film ${entry.id}: manifest says ${entry.width}x${entry.height}, film is ${film.field.w}x${film.field.h}`,
+        );
+      }
+      const expectedDuration = Math.round((frames / fps) * 1000);
+      if (entry.durationMs !== expectedDuration) {
+        fail(
+          `film ${entry.id}: manifest says ${entry.durationMs} ms, ${frames} frames at ${fps} fps is ${expectedDuration} ms`,
+        );
+      }
+      if (film.drawings.length < 2) {
+        fail(`film ${entry.id}: a finished film needs more than one drawing`);
+      }
+      if (film.paper !== null && !paperIds.has(film.paper)) {
+        fail(`film ${entry.id}: paper ${film.paper} is not in the library`);
+      }
+      if (!paletteIds.has(film.palette.id)) {
+        fail(`film ${entry.id}: palette ${film.palette.id} is not in the library`);
+      }
+      for (const scene of film.scenes) {
+        if (scene.planes.some((plane) => plane.kind === "reference")) {
+          fail(`film ${entry.id}: a finished film must not carry a reference plane`);
+        }
+        for (const plane of scene.planes) {
+          if (plane.exposures.length === 0) {
+            fail(`film ${entry.id}: plane ${plane.name} has no exposures`);
+          }
+        }
+        for (const key of scene.camera.keys) {
+          if (key.frame < 0 || key.frame >= scene.length) {
+            fail(`film ${entry.id}: camera key at ${key.frame} is outside scene "${scene.name}"`);
+          }
+        }
+        for (const cue of scene.cues) {
+          if (cue.frame < 0 || cue.frame >= scene.length) {
+            fail(`film ${entry.id}: cue ${cue.id} is outside scene "${scene.name}"`);
+          }
+        }
+      }
+      const firstScene = film.scenes[0];
+      const lastScene = film.scenes[film.scenes.length - 1];
+      const firstArt = rendered(
+        session,
+        firstScene.id,
+        0,
+        film.field.w,
+        film.field.h,
+        false,
+      );
+      const lastArt = rendered(
+        session,
+        lastScene.id,
+        lastScene.length - 1,
+        film.field.w,
+        film.field.h,
+        false,
+      );
+      if (firstArt === 0 || lastArt === 0) {
+        fail(`film ${entry.id}: the first or last frame renders empty`);
+      }
+      const reopened = WasmSession.fromProject(session.save());
+      if (reopened.film().drawings.length !== film.drawings.length) {
+        fail(`film ${entry.id}: save/open lost drawings`);
+      }
+      reopened.free();
+      note(
+        `  ${entry.id.padEnd(22)} ${film.drawings.length} drawings, ${frames} frames, ` +
+          `${film.fps.num}/${film.fps.den} fps, ${film.scenes.length} scene(s), ` +
+          `${entry.durationMs} ms, ${firstArt} px visible`,
+      );
+      loaded += 1;
+      session.free();
+    } catch (error) {
+      fail(`film ${entry.id}: ${error.message ?? error}`);
+    }
+  }
+  return loaded;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Packs
+
+const PACK_KINDS = {
+  brushes: { extension: ".json", singular: "brush" },
+  palettes: { extension: ".json", singular: "palette" },
+  papers: { extension: ".png", singular: "paper" },
+  templates: { extension: ".pegbar", singular: "template" },
+};
+
+function packBrushDraws(packId, path, brush) {
+  const session = new WasmSession(12, 1, WIDTH, HEIGHT, 1);
+  try {
+    const drawing = session.newDrawing(typeof brush.name === "string" ? brush.name : path);
+    session.setExposure(1, 1, 0, 1, drawing);
+    drawUnderlay(session, drawing);
+    const before = render(session, WIDTH, HEIGHT);
+    stroke(session, { drawing, channel: "pencil" }, brush, color("#24221f"), brushPath());
+    const after = render(session, WIDTH, HEIGHT);
+    const diff = difference(before, after, WIDTH, HEIGHT);
+    if (diff.changed < 60) {
+      fail(`pack ${packId}: brush ${path} drew nothing visible`);
+    }
+  } catch (error) {
+    fail(`pack ${packId}: brush ${path}: ${error.message ?? error}`);
+  } finally {
+    session.free();
+  }
+}
+
+function packPaletteLoads(packId, path, palette) {
+  const session = new WasmSession(1, 1, 64, 64, 1);
+  try {
+    if (!Array.isArray(palette.swatches) || palette.swatches.length === 0) {
+      fail(`pack ${packId}: palette ${path} has no swatches`);
+      return;
+    }
+    session.setPalette(palette);
+    const got = session.film().palette;
+    if (got.id !== palette.id || got.name !== palette.name) {
+      fail(`pack ${packId}: palette ${path} did not survive the engine round trip`);
+    }
+  } catch (error) {
+    fail(`pack ${packId}: palette ${path}: ${error.message ?? error}`);
+  } finally {
+    session.free();
+  }
+}
+
+function packPaperLoads(packId, path, bytes) {
+  const size = pngSize(bytes);
+  if (!size) {
+    fail(`pack ${packId}: paper ${path} is not a PNG`);
+    return;
+  }
+  const session = new WasmSession(1, 1, size.width, size.height, 1);
+  try {
+    const name = `Pack paper ${path}`;
+    const report = session.importInto(bytes, {
+      kind: "image",
+      scene: 1,
+      plane: 1,
+      startFrame: 0,
+      hold: 1,
+      channel: "paint",
+      name,
+    });
+    if (report.drawings !== 1) {
+      fail(`pack ${packId}: paper ${path} imported ${report.drawings} drawings, expected 1`);
+      return;
+    }
+    const pixels = render(session, size.width, size.height);
+    let opaque = 0;
+    for (let index = 3; index < pixels.length; index += 4) {
+      if (pixels[index] > 0) opaque += 1;
+    }
+    if (opaque === 0) fail(`pack ${packId}: paper ${path} rendered blank`);
+  } catch (error) {
+    fail(`pack ${packId}: paper ${path}: ${error.message ?? error}`);
+  } finally {
+    session.free();
+  }
+}
+
+function packTemplateLoads(packId, path, bytes) {
+  try {
+    const session = WasmSession.fromProject(bytes);
+    try {
+      const film = session.film();
+      const issues = session.validate().filter((issue) => issue.severity === "error");
+      if (issues.length > 0) {
+        fail(`pack ${packId}: template ${path}: ${issues.map((issue) => issue.message).join("; ")}`);
+        return;
+      }
+      if (film.drawings.length === 0) {
+        fail(`pack ${packId}: template ${path} has no drawings`);
+      }
+      const firstScene = film.scenes[0];
+      const lastScene = film.scenes[film.scenes.length - 1];
+      const first = rendered(session, firstScene.id, 0, film.field.w, film.field.h, true);
+      const last = rendered(
+        session,
+        lastScene.id,
+        lastScene.length - 1,
+        film.field.w,
+        film.field.h,
+        true,
+      );
+      if (first === 0 || last === 0) {
+        fail(`pack ${packId}: template ${path} renders an empty frame`);
+      }
+    } finally {
+      session.free();
+    }
+  } catch (error) {
+    fail(`pack ${packId}: template ${path}: ${error.message ?? error}`);
+  }
+}
+
+async function checkPacks(manifest) {
+  note(`\nPacks (${manifest.packs.length})`);
+  let loaded = 0;
+  for (const entry of manifest.packs) {
+    requireFields(
+      entry,
+      ["id", "name", "path", "version", "licence", "blurb", "price"],
+      `pack ${entry.id}`,
+    );
+    if (entry.licence !== "CC0-1.0") fail(`pack ${entry.id}: licence is ${entry.licence}`);
+    if (typeof entry.blurb !== "string" || entry.blurb.trim().length < 8) {
+      fail(`pack ${entry.id}: blurb is missing or too short`);
+    }
+    if (!(entry.price === null || (typeof entry.price === "number" && entry.price >= 0))) {
+      fail(`pack ${entry.id}: price must be null or a positive number`);
+    }
+    if (entry.path !== `packs/${entry.id}.zip`) {
+      fail(`pack ${entry.id}: path is ${entry.path}, expected packs/${entry.id}.zip`);
+    }
+    const asset = await readAsset(entry, "pack");
+    if (!asset) continue;
+    try {
+      const files = readZip(asset.bytes);
+      const packBytes = files.get("pack.json");
+      if (!packBytes) {
+        fail(`pack ${entry.id}: the zip has no pack.json`);
+        continue;
+      }
+      const pack = parseJson(packBytes, `pack ${entry.id} pack.json`);
+      if (!pack) continue;
+      if (pack.format !== 1) fail(`pack ${entry.id}: format is ${pack.format}, expected 1`);
+      for (const field of ["id", "name", "version", "licence", "blurb", "price"]) {
+        if (!(field in pack)) fail(`pack ${entry.id}: pack.json is missing "${field}"`);
+      }
+      for (const field of ["id", "name", "version", "licence", "blurb", "price"]) {
+        if (JSON.stringify(pack[field]) !== JSON.stringify(entry[field])) {
+          fail(
+            `pack ${entry.id}: manifest ${field} ${JSON.stringify(entry[field])} and pack.json ${JSON.stringify(pack[field])} differ`,
+          );
+        }
+      }
+      const referenced = new Set(["pack.json"]);
+      const counts = {};
+      for (const [kind, meta] of Object.entries(PACK_KINDS)) {
+        if (!Array.isArray(pack[kind])) {
+          fail(`pack ${entry.id}: pack.json has no ${kind} array`);
+          continue;
+        }
+        const seenHere = new Set();
+        counts[kind] = 0;
+        for (const path of pack[kind]) {
+          if (!safeZipPath(path)) {
+            fail(`pack ${entry.id}: ${kind} path ${JSON.stringify(path)} escapes the pack`);
+            continue;
+          }
+          if (!path.startsWith(`${kind}/`) || !path.endsWith(meta.extension)) {
+            fail(
+              `pack ${entry.id}: ${kind} path ${path} is not a ${meta.singular} file under ${kind}/`,
+            );
+          }
+          if (seenHere.has(path)) {
+            fail(`pack ${entry.id}: ${path} is listed twice`);
+            continue;
+          }
+          seenHere.add(path);
+          if (referenced.has(path)) {
+            fail(`pack ${entry.id}: ${path} is shared by two kinds`);
+            continue;
+          }
+          referenced.add(path);
+          const bytes = files.get(path);
+          if (!bytes) {
+            fail(`pack ${entry.id}: ${path} is listed but missing from the zip`);
+            continue;
+          }
+          counts[kind] += 1;
+          if (kind === "brushes") {
+            const brush = parseJson(bytes, `pack ${entry.id} ${path}`);
+            if (brush) packBrushDraws(entry.id, path, brush);
+          } else if (kind === "palettes") {
+            const palette = parseJson(bytes, `pack ${entry.id} ${path}`);
+            if (palette) packPaletteLoads(entry.id, path, palette);
+          } else if (kind === "papers") {
+            packPaperLoads(entry.id, path, bytes);
+          } else {
+            packTemplateLoads(entry.id, path, bytes);
+          }
+        }
+      }
+      for (const path of files.keys()) {
+        if (!referenced.has(path)) fail(`pack ${entry.id}: ${path} is not listed in pack.json`);
+      }
+      note(
+        `  ${entry.id.padEnd(22)} ` +
+          Object.entries(counts)
+            .map(([kind, count]) => `${count} ${kind}`)
+            .join(", ") +
+          `, ${asset.bytes.length} bytes`,
+      );
+      loaded += 1;
+    } catch (error) {
+      fail(`pack ${entry.id}: ${error.message ?? error}`);
+    }
+  }
+
+  if (STRICT) {
+    try {
+      const { buildPacks } = await import("./build-packs.mjs");
+      const fresh = await buildPacks(manifest);
+      const byId = new Map(fresh.map((pack) => [pack.id, pack]));
+      for (const entry of manifest.packs) {
+        const built = byId.get(entry.id);
+        if (!built) {
+          fail(`strict: pack ${entry.id} is not built by tools/build-packs.mjs`);
+          continue;
+        }
+        const path = safePath(entry.path);
+        if (!path) continue;
+        let onDisk;
+        try {
+          onDisk = await readFile(path);
+        } catch (error) {
+          fail(`strict: pack ${entry.id}: ${error.message}`);
+          continue;
+        }
+        if (!built.bytes.equals(onDisk)) {
+          fail(`strict: pack ${entry.id} is stale; run node tools/build-packs.mjs`);
+        }
+      }
+      for (const id of byId.keys()) {
+        if (!manifest.packs.some((entry) => entry.id === id)) {
+          fail(`strict: tools/build-packs.mjs builds ${id}, which the manifest does not list`);
+        }
+      }
+    } catch (error) {
+      fail(`strict: could not rebuild the packs: ${error.message ?? error}`);
     }
   }
   return loaded;
@@ -662,7 +1164,8 @@ try {
 console.log(`Pegbar library check (engine format ${formatVersion()})`);
 if (manifest.format !== 1) fail(`manifest format is ${manifest.format}, expected 1`);
 if (manifest.licence !== "CC0-1.0") fail(`manifest licence is ${manifest.licence}`);
-for (const section of ["brushes", "papers", "palettes", "templates"]) {
+const SECTIONS = ["brushes", "papers", "palettes", "templates", "films", "packs"];
+for (const section of SECTIONS) {
   if (!Array.isArray(manifest[section]) || manifest[section].length === 0) {
     fail(`manifest has no ${section}`);
   }
@@ -670,14 +1173,20 @@ for (const section of ["brushes", "papers", "palettes", "templates"]) {
 if ((manifest.brushes?.length ?? 0) < 15) fail("the library needs at least 15 brushes");
 if ((manifest.papers?.length ?? 0) < 4) fail("the library needs at least 4 papers");
 if ((manifest.palettes?.length ?? 0) < 5) fail("the library needs at least 5 palettes");
-if ((manifest.templates?.length ?? 0) < 3) fail("the library needs at least 3 templates");
+if ((manifest.templates?.length ?? 0) < 7) fail("the library needs at least 7 templates");
+if ((manifest.films?.length ?? 0) < 2) fail("the library needs at least 2 sample films");
+if ((manifest.packs?.length ?? 0) < 2) fail("the library needs at least 2 packs");
 
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const seen = new Map();
-for (const section of ["brushes", "papers", "palettes", "templates"]) {
+for (const section of SECTIONS) {
   for (const entry of manifest[section] ?? []) {
     const key = `${section}:${entry.id}`;
     if (seen.has(key)) fail(`duplicate id ${key}`);
     seen.set(key, entry);
+    if (!SLUG.test(entry.id ?? "")) {
+      fail(`${section} id ${JSON.stringify(entry.id)} is not a lowercase slug`);
+    }
   }
 }
 
@@ -688,6 +1197,9 @@ const loadedPapers = papers.length > 0 ? await checkPapers(manifest) : 0;
 const loadedPalettes = palettes.length > 0 ? await checkPalettes(manifest) : 0;
 const loadedTemplates =
   manifest.templates?.length > 0 ? await checkTemplates(manifest, papers, palettes) : 0;
+const loadedFilms =
+  manifest.films?.length > 0 ? await checkFilms(manifest, papers, palettes) : 0;
+const loadedPacks = manifest.packs?.length > 0 ? await checkPacks(manifest) : 0;
 
 if (deferred.length > 0) {
   console.log("\nDeferred (parsed, not drawable in this engine build):");
@@ -697,18 +1209,14 @@ if (deferred.length > 0) {
   }
 }
 
-const total = brushes + loadedPapers + loadedPalettes + loadedTemplates;
 console.log(
   `\n${problems.length === 0 ? "OK" : "FAILED"}: ` +
     `${brushes} brushes, ${loadedPapers} papers, ${loadedPalettes} palettes, ` +
-    `${loadedTemplates} templates loaded through the engine` +
+    `${loadedTemplates} templates, ${loadedFilms} films, ${loadedPacks} packs loaded through the engine` +
     `${deferred.length > 0 ? ` (${deferred.length} brush mode(s) deferred)` : ""}.`,
 );
 if (problems.length > 0) {
   console.error(`\n${problems.length} problem(s):`);
   for (const problem of problems) console.error(`  - ${problem}`);
-  process.exitCode = 1;
-} else if (total < 15 + 4 + 5 + 3 - deferred.length) {
-  console.error(`only ${total} assets loaded; expected at least 27`);
   process.exitCode = 1;
 }
