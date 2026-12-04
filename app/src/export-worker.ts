@@ -33,7 +33,7 @@ scope.addEventListener("message", (event) => {
       await init();
       const session = WasmSession.fromProject(event.data.project);
       // The worker's session starts on the free tier. Without the key, a Pro export of more than
-      // 720 lines is refused here and the person who paid sees an export that never arrives.
+      // 720 pixels high is refused here and the person who paid sees an export that never arrives.
       if (event.data.licence) {
         session.setLicence(
           event.data.licence,
