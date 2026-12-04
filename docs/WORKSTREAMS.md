@@ -12,7 +12,7 @@ not another subsystem, not the journey rig, not the docs except its own row here
 | ink | `crates/ink` | 1 | Spine: flood fill with gap closing, recolour, palette, colour picking. Next: line cleanup, paper grain, colour models, gradient and texture fills. | 3, 4, 12, 15, 21 | spine done |
 | library | `library/` | 1 | Nothing yet. Next: the manifest format, starter brushes, papers and palettes, one template. | 17, 18, 19, 21 | not started |
 | publish | `publish/`, `site/` | 1 | Nothing yet. Next: the product page, the licence Worker, the sandbox payment link, offline key checking in the application. | 18, 19, 22 | not started |
-| camera | `crates/camera` | 2 | Tile reads (64 px, content-tight), source and sampled-tile caches per drawing channel, byte-bounded frame cache, precise `Drawing`/`Scene`/`Camera` invalidation, onion plane filter, 1080p five-plane benchmark (mean 7 ms debug, 2.4 ms release; p95 12 ms debug, 5.5 ms release). Next: paper stock compositing. | 2, 6, 8, 9, 12, 13, 16, 28 | wave 2 done |
+| camera | `crates/camera` | 2 | Tile reads (64 px, content-tight), source and sampled-tile caches per drawing channel, byte-bounded frame cache, precise `Drawing`/`Scene`/`Camera` invalidation, onion plane filter, 1080p five-plane benchmark (mean 7.2 ms debug, 2.5 ms release; p95 11 ms debug, 5.6 ms release). Next: paper stock compositing. | 2, 6, 8, 9, 12, 13, 16, 28 | wave 2 done |
 | sound | `crates/sound` | 2 | Spine: tracks, clips, cues, mixing with pan and fades, peaks, lip-sync. Next: the waveform in the interface, recording, a sound pack. | 10, 11, 20 | spine done |
 | script | `crates/script` | 4 | Nothing until M4. | 24 | not started |
 

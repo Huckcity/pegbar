@@ -1345,9 +1345,9 @@ mod tests {
 
     // ------------------------------------------------------------------ benchmark
 
-    /// 48 frames of a 1080p scene with five planes at 24 fps: a painted background held for the
-    /// whole scene, a held midground and overlay, a pencil character animated on twos, and a
-    /// reference plane that is never rendered. Run with:
+    /// 48 frames of a 1080p scene with five visible planes at 24 fps: a painted background held
+    /// for the whole scene, a held midground, overlay and foreground, and a pencil character
+    /// animated on twos. Run with:
     ///
     /// ```text
     /// cargo test -p pegbar-camera -- --ignored
@@ -1445,16 +1445,30 @@ mod tests {
                 .splice(i * 2, 2, Some(id));
         }
 
-        // A reference plane that is never drawn because no render asks for it.
-        let reference = add_plane(&mut film, "Reference", PlaneKind::Reference);
-        film.scenes[0]
-            .plane_mut(reference)
-            .expect("plane")
-            .splice(0, FRAMES, Some(background));
+        // A fifth held plane, in front, so all five planes contribute to the frame.
+        let foreground = add_plane(&mut film, "Foreground", PlaneKind::Overlay);
+        let id = film.next_drawing_id();
+        let size = Size::new(500, 220);
+        film.drawings.push(Drawing::new(id, "FG", size));
+        store.create(id, Channel::Paint, size).expect("create");
+        let mut data = vec![0u8; size.area() as usize * 4];
+        for px in data.chunks_exact_mut(4) {
+            px.copy_from_slice(&[92, 60, 42, 255]);
+        }
+        store
+            .canvas_mut(id, Channel::Paint)
+            .expect("canvas")
+            .write_rect(Rect::new(0, 0, size.w, size.h), &data)
+            .expect("write");
+        film.drawing_mut(id).expect("drawing").peg_offset = Point::new(1100.0, 800.0);
+        {
+            let plane = film.scenes[0].plane_mut(foreground).expect("plane");
+            plane.depth = 0.8;
+            plane.splice(0, FRAMES, Some(id));
+        }
 
         let opts = RenderOpts::export(W, H);
-        let mut comp =
-            Compositor::with_budgets(96, 48 * 1024 * 1024, 64 * 1024 * 1024, 64 * 1024 * 1024);
+        let mut comp = compositor();
         let mut frame = Frame::new(W, H);
         let start = Instant::now();
         let mut times = Vec::with_capacity(FRAMES as usize);
