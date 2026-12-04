@@ -102,6 +102,12 @@ async function main() {
   check(marked === 0, `the exported frame has no free-tier mark (${marked} marked pixels)`);
   await h.shot("03-export");
 
+  // The key belongs to the person, not to the tab: a reload must still be Pro.
+  await page.reload();
+  await h.open();
+  const reloaded = await tierOf();
+  check(/pro/i.test(reloaded), `Pro survives a reload ("${reloaded}")`);
+
   await writeFile(
     join(outDir, "report.json"),
     `${JSON.stringify({ tierBefore: before, tierAfter: after, markedPixels: marked, problems }, null, 2)}\n`,
