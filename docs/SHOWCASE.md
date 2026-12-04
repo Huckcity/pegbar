@@ -19,7 +19,7 @@ the released build and worth showing).
 | 7 | A pencil test made from scans of paper drawings | M1 | `scans` | good |
 | 8 | A twelve-panel storyboard that plays back as a silent animatic | M1 | `animatic` | good |
 | 9 | A thirty-second title sequence with a camera push-in over three planes | M2 | `pushin` | good |
-| 10 | A sixty-second short film with a sound track, exported as 1080p MP4 | M2 | `short` | not started |
+| 10 | A sixty-second short film with a sound track, exported as 1080p MP4 | M2 | `short` | good |
 | 11 | A character saying one line, with the mouth shapes on the exposure sheet | M2 | `lipsync` | good |
 | 12 | A paper cut-out scene: a background painted once and held, a camera pan across it | M2 | `cutout` | good |
 | 13 | A looping hand-drawn pattern that boils, exported at 4K | M2 | `boil` | good |

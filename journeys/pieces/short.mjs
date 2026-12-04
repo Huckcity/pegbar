@@ -71,7 +71,9 @@ export default {
       withSound.sound.tracks.length >= 1,
       `the bed is on ${withSound.sound.tracks.length} track(s)`,
     );
-    h.note(`the bed is ${clips[0].len_s.toFixed(1)} seconds long, starting on frame ${clips[0].start_frame}`);
+    h.note(
+      `the bed is ${clips[0].lenS.toFixed(1)} seconds long, starting on frame ${clips[0].startFrame}`,
+    );
 
     await h.gotoFrame(0);
     await h.shot("01-first-frame");
@@ -140,7 +142,7 @@ export default {
       state: key ? "good" : "rough",
       notes: [
         `${FRAMES} frames: ${POSES} poses five seconds each over a hill, with a sixty-second bed`,
-        `exported as a ${video?.width}x${video?.height} H.264 MP4 with an AAC track, ${info.durationSeconds.toFixed(1)}s`,
+        `exported as a ${video?.width}x${video?.height} H.264 MP4 with ${audio?.codec === "mp4a" ? "AAC" : "Opus"} sound, ${info.durationSeconds.toFixed(1)}s`,
         key
           ? `${info.videoFrames} frames and ${audio?.sampleCount} sound packets in one file`
           : "the field-size export needs a Pro key: set PEGBAR_LICENCE_KEY to prove it",
