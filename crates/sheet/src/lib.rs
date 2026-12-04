@@ -8,30 +8,41 @@
 #![warn(missing_docs)]
 
 pub mod clock;
+mod numbering;
+mod timing;
+mod validate;
+
+use std::collections::BTreeSet;
 
 use pegbar_core::prelude::*;
 
 pub use clock::{frame_at, play_range, seconds_for_frame};
+pub use numbering::Numbering;
+pub use validate::SheetIssue;
 
-/// The exposure sheet's operations. Stateless: everything lives in the film and the store.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Sheet;
+/// The exposure sheet's operations: everything lives in the film and the store, except the
+/// numbering scheme and the numbers of drawings that have been removed.
+#[derive(Clone, Debug, Default)]
+pub struct Sheet {
+    numbering: Numbering,
+    retired: BTreeSet<String>,
+}
 
 impl Sheet {
     /// A sheet operator.
     pub fn new() -> Self {
-        Sheet
+        Sheet::default()
     }
 }
 
-fn scene_index(film: &Film, scene: SceneId) -> Result<usize> {
+pub(crate) fn scene_index(film: &Film, scene: SceneId) -> Result<usize> {
     film.scenes
         .iter()
         .position(|s| s.id == scene)
         .ok_or(PegbarError::NoSuchScene(scene))
 }
 
-fn plane_index(scene: &Scene, plane: PlaneId) -> Result<usize> {
+pub(crate) fn plane_index(scene: &Scene, plane: PlaneId) -> Result<usize> {
     scene
         .planes
         .iter()
@@ -46,7 +57,7 @@ fn read_all(raster: &dyn Raster) -> Result<Vec<u8>> {
 }
 
 /// The letter a plane's drawings are numbered with: the first plane is A, the second B, and so on.
-fn plane_letter(index: usize) -> char {
+pub(crate) fn plane_letter(index: usize) -> char {
     char::from(b'A' + (index % 26) as u8)
 }
 
@@ -190,6 +201,7 @@ impl SheetOps for Sheet {
         }
 
         film.drawings.retain(|d| d.id != drawing);
+        crate::numbering::retire(&mut self.retired, &meta.name);
         ops.push(Op::Drawing {
             before: Some(meta),
             after: None,
@@ -546,6 +558,9 @@ impl SheetOps for Sheet {
                 }
             }
             film.drawings.retain(|d| d.id != drawing);
+            if let Some(meta) = &meta {
+                crate::numbering::retire(&mut self.retired, &meta.name);
+            }
             ops.push(Op::Drawing {
                 before: meta,
                 after: None,
@@ -587,24 +602,8 @@ impl SheetOps for Sheet {
     }
 
     fn renumber_drawings(&mut self, film: &mut Film, scene: SceneId, plane: PlaneId) -> Result<Op> {
-        let scene_index = scene_index(film, scene)?;
-        let index = plane_index(&film.scenes[scene_index], plane)?;
-        let letter = plane_letter(index);
-        let order = film.scenes[scene_index].planes[index].drawings();
-        let mut ops = Vec::new();
-        for (n, drawing) in order.into_iter().enumerate() {
-            let Some(d) = film.drawing_mut(drawing) else {
-                continue;
-            };
-            let before = d.meta();
-            d.name = format!("{letter}{}", n + 1);
-            ops.push(Op::DrawingMeta {
-                drawing,
-                before,
-                after: d.meta(),
-            });
-        }
-        Ok(Op::Compound(ops))
+        let numbering = self.numbering;
+        self.renumber_drawings_with(film, scene, plane, numbering)
     }
 
     fn drawing_at(
@@ -633,7 +632,10 @@ impl SheetOps for Sheet {
     }
 
     fn validate(&self, film: &Film) -> Vec<Issue> {
-        film.validate()
+        self.validate_sheet(film)
+            .into_iter()
+            .map(SheetIssue::into_issue)
+            .collect()
     }
 }
 
@@ -1042,5 +1044,231 @@ mod tests {
             .ensure_channel(&mut film, &mut rasters, id, Channel::Paint)
             .expect("paint");
         assert_eq!(rasters.channels(id), vec![Channel::Pencil, Channel::Paint]);
+    }
+
+    /// A tiny deterministic generator: the same edits every run, so a failure names a step.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+
+        fn range(&mut self, from: i32, to: i32) -> i32 {
+            from + self.below((to - from + 1) as usize) as i32
+        }
+    }
+
+    fn assert_sheet_consistent(sheet: &Sheet, film: &Film, step: usize) {
+        for scene in &film.scenes {
+            assert!(scene.length > 0, "step {step}: scene became empty");
+            for plane in &scene.planes {
+                let mut at = 0;
+                for run in &plane.exposures {
+                    assert_eq!(
+                        run.start, at,
+                        "step {step}: {} has a gap or overlap at {at}",
+                        plane.name
+                    );
+                    assert!(run.len > 0, "step {step}: an empty run survived");
+                    at = at.saturating_add(run.len);
+                }
+                assert_eq!(
+                    at, scene.length,
+                    "step {step}: plane \"{}\" covers {at} of {} frames",
+                    plane.name, scene.length
+                );
+            }
+        }
+        let errors = sheet.sheet_errors(film);
+        assert!(errors.is_empty(), "step {step}: {errors:?}");
+    }
+
+    fn plane_runs(sheet: &Sheet, film: &Film, scene: SceneId, plane: PlaneId) -> Vec<ExposureView> {
+        sheet.exposures(film, scene, plane)
+    }
+
+    #[test]
+    fn a_random_sequence_of_edits_keeps_the_sheet_consistent_and_undoes_exactly() {
+        let (mut film, mut rasters) = world();
+        let mut sheet = Sheet::new();
+        let mut drawings = Vec::new();
+        for n in 0..5 {
+            let (id, _) = sheet
+                .new_drawing(&mut film, &mut rasters, Some(format!("drawing {n}")))
+                .expect("drawing");
+            drawings.push(id);
+        }
+        let (back, _) = sheet
+            .add_plane(&mut film, SCENE, "Back".to_string(), Some(0))
+            .expect("back plane");
+        sheet
+            .set_exposure(&mut film, SCENE, PLANE, 0, 6, Some(drawings[0]))
+            .expect("seed a");
+        sheet
+            .set_exposure(&mut film, SCENE, PLANE, 6, 6, Some(drawings[1]))
+            .expect("seed b");
+        sheet
+            .set_exposure(&mut film, SCENE, PLANE, 12, 6, Some(drawings[2]))
+            .expect("seed c");
+        sheet
+            .set_exposure(&mut film, SCENE, back, 0, 24, Some(drawings[3]))
+            .expect("seed back");
+
+        let mut scenes = vec![SCENE];
+        let mut planes: Vec<Vec<PlaneId>> = vec![vec![back, PLANE]];
+        let initial = film.clone();
+        let mut ops = Vec::new();
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+
+        for step in 0..400 {
+            let scene_at = rng.below(scenes.len());
+            let scene = scenes[scene_at];
+            let plane = planes[scene_at][rng.below(planes[scene_at].len())];
+            let length = film.scene_len(scene);
+            let operation = rng.below(9);
+            let op = match operation {
+                0 => {
+                    let start = rng.below(length as usize + 1) as u32;
+                    let len = rng.below(6) as u32 + 1;
+                    let drawing = drawings[rng.below(drawings.len())];
+                    sheet.set_exposure(&mut film, scene, plane, start, len, Some(drawing))
+                }
+                1 => {
+                    let start = rng.below(length as usize + 1) as u32;
+                    let len = rng.below(4) as u32 + 1;
+                    let drawing = drawings[rng.below(drawings.len())];
+                    sheet.insert_frames(&mut film, scene, plane, start, len, Some(drawing))
+                }
+                2 if length > 4 => {
+                    let start = rng.below((length - 2) as usize) as u32;
+                    let len = rng.below((length - start - 1) as usize) as u32 + 1;
+                    sheet.remove_frames(&mut film, scene, start, len)
+                }
+                3 => {
+                    let by = rng.range(-3, 3);
+                    sheet.slip_plane(&mut film, scene, plane, by)
+                }
+                4 => {
+                    let runs = plane_runs(&sheet, &film, scene, plane);
+                    let starts: Vec<u32> = runs
+                        .iter()
+                        .filter(|run| run.drawing.is_some())
+                        .map(|run| run.start)
+                        .collect();
+                    if starts.is_empty() {
+                        continue;
+                    }
+                    let start = starts[rng.below(starts.len())];
+                    let by = rng.range(-3, 3);
+                    sheet.slip_run(&mut film, scene, plane, start, by)
+                }
+                5 => {
+                    let runs = plane_runs(&sheet, &film, scene, plane);
+                    if runs.len() < 2 {
+                        continue;
+                    }
+                    let start = runs[rng.below(runs.len() - 1)].start;
+                    sheet.merge_runs(&mut film, scene, plane, start)
+                }
+                6 => {
+                    let runs = plane_runs(&sheet, &film, scene, plane);
+                    let splittable: Vec<&ExposureView> = runs
+                        .iter()
+                        .filter(|run| run.len > 1 && run.drawing.is_some())
+                        .collect();
+                    if splittable.is_empty() {
+                        continue;
+                    }
+                    let run = splittable[rng.below(splittable.len())];
+                    let at = run.start + 1 + rng.below(run.len as usize - 1) as u32;
+                    sheet.split_run(&mut film, scene, plane, run.start, at)
+                }
+                7 => {
+                    if planes[scene_at].len() < 2 {
+                        continue;
+                    }
+                    let to_at = rng.below(planes[scene_at].len());
+                    let to = planes[scene_at][to_at];
+                    if to == plane {
+                        continue;
+                    }
+                    let runs = plane_runs(&sheet, &film, scene, plane);
+                    let starts: Vec<u32> = runs
+                        .iter()
+                        .filter(|run| run.drawing.is_some())
+                        .map(|run| run.start)
+                        .collect();
+                    if starts.is_empty() {
+                        continue;
+                    }
+                    let start = starts[rng.below(starts.len())];
+                    sheet.move_run(&mut film, scene, plane, start, to)
+                }
+                8 if length > 2 => {
+                    let at = 1 + rng.below(length as usize - 1) as u32;
+                    match sheet.insert_cut(&mut film, scene, at) {
+                        Ok((new_scene, op)) => {
+                            let new_at = scene_at + 1;
+                            let new_planes = film
+                                .scenes
+                                .iter()
+                                .find(|s| s.id == new_scene)
+                                .expect("cut scene")
+                                .planes
+                                .iter()
+                                .map(|p| p.id)
+                                .collect();
+                            scenes.insert(new_at, new_scene);
+                            planes.insert(new_at, new_planes);
+                            Ok(op)
+                        }
+                        Err(err) => Err(err),
+                    }
+                }
+                _ => {
+                    let numbering = Numbering::ALL[rng.below(Numbering::ALL.len())];
+                    sheet.renumber_drawings_with(&mut film, scene, plane, numbering)
+                }
+            };
+            if let Ok(op) = op {
+                ops.push(op);
+            }
+            assert_sheet_consistent(&sheet, &film, step);
+        }
+
+        let edited = film.clone();
+        let mut comp = NoCompositor;
+        let mut sound = NoSound;
+        let mut events = EventBus::new();
+        for op in ops.iter().rev() {
+            let mut cx = Cx {
+                film: &mut film,
+                rasters: &mut rasters,
+                compositor: &mut comp,
+                sound: &mut sound,
+                events: &mut events,
+            };
+            op.revert(&mut cx).expect("undo a random edit");
+        }
+        assert_eq!(film, initial, "undoing every edit restores the film");
+        for op in &ops {
+            let mut cx = Cx {
+                film: &mut film,
+                rasters: &mut rasters,
+                compositor: &mut comp,
+                sound: &mut sound,
+                events: &mut events,
+            };
+            op.apply(&mut cx).expect("redo a random edit");
+        }
+        assert_eq!(film, edited, "redoing every edit restores the result");
     }
 }
