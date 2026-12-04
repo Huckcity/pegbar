@@ -288,15 +288,15 @@ impl Session {
         text: &str,
         options: &sound::LipSyncOptions,
     ) -> Result<()>;
-    /// Recording: the first call consumes the gesture from the Record press. No microphone is
-    /// opened by the engine; the browser pushes captured blocks through `push_recording`.
+    /// Recording: the first call consumes the gesture from the Record press, seeks the picture to
+    /// `start_frame`, and keeps both the playback and the capture. No microphone is opened by the
+    /// engine; the browser pushes captured blocks through `push_recording`.
     pub fn start_recording(
         &mut self,
-        gesture: sound::UserGesture,
-        sample_rate: u32,
-        channels: u16,
+        scene: SceneId,
         start_frame: u32,
-        max_seconds: f64,
+        capture: sound::CaptureOptions,
+        gesture: sound::UserGesture,
     ) -> Result<()>;
     pub fn push_recording(&mut self, samples: &[f32]) -> Result<usize>;
     /// Load the capture, put it on the scratch track, and record the single undo op.
@@ -307,9 +307,10 @@ impl Session {
 **Why:** the browser renders chunks ahead of the playhead and hands them to Web Audio; each
 `playback_chunk` call is one allocation and no per-frame allocation. Recording arrives in
 callbacks separated from the Record press, so the `Recorder` must live in the session between
-them, and the finished take must be one undo step. The studio starts `start_playback` on the
-same frame before the first `push_recording`, which is the "film playing underneath" the brief
-asks for.
+them, and the finished take must be one undo step. `start_recording` delegates to
+`sound::Mixer::record_to_picture`, which returns a `Playback` already on the take's first frame and
+a `Recorder` that will place the capture on that same frame; that is the "film playing underneath"
+the brief asks for.
 
 ## sheet
 

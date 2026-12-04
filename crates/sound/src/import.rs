@@ -244,6 +244,15 @@ mod tests {
     }
 
     #[test]
+    fn a_mixer_decodes_and_loads_an_mp3() {
+        let mut mixer = crate::mixer();
+        let info = mixer.import(SoundId(1), MP3).expect("import");
+        assert_eq!(info.sample_rate, 48_000);
+        assert!(mixer.pcm(SoundId(1)).is_some());
+        assert!(mixer.sound_levels(SoundId(1)).is_some());
+    }
+
+    #[test]
     fn truncated_compressed_files_do_not_panic() {
         for cut in [1usize, 4, 10, 64, 512, MP3.len() / 2] {
             let _ = decode_audio(&MP3[..cut.min(MP3.len())]);

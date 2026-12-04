@@ -11,6 +11,28 @@ use pegbar_core::prelude::*;
 /// The name of the track a scratch recording lands on.
 pub const SCRATCH_TRACK: &str = "Scratch";
 
+/// How a capture is taken: its rate, its channel count and its memory bound.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CaptureOptions {
+    /// Samples per second the host opens the microphone at.
+    pub sample_rate: u32,
+    /// Channels in the capture, 1 to 8.
+    pub channels: u16,
+    /// The longest take allowed, in seconds.
+    pub max_seconds: f64,
+}
+
+impl CaptureOptions {
+    /// A capture at `sample_rate` with `channels` channels.
+    pub fn new(sample_rate: u32, channels: u16, max_seconds: f64) -> CaptureOptions {
+        CaptureOptions {
+            sample_rate,
+            channels,
+            max_seconds,
+        }
+    }
+}
+
 /// The person asked to record.
 ///
 /// The host constructs this in the pointer or keyboard handler that handles the Record control,

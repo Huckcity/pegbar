@@ -10,13 +10,17 @@
 //!
 //! # Playback: a streaming sample grid, not repeated whole-scene mixes
 //!
-//! The browser path asks for [`Playback::next_chunk`] (or [`Playback::next_into`] into a buffer it
-//! reuses) ahead of the playhead and hands each chunk to Web Audio. The scene is rendered on one
-//! sample grid: sample `n` sounds at `scene_start_frame / fps + n / rate`, and a clip that starts
-//! on frame `12` first sounds on the first sample at or after `12 / fps`. A chunk boundary
-//! therefore cannot move a clip, and rendering a scene as chunks is sample-for-sample identical
-//! to [`SoundEngine::mix_scene`]. `Playback` resolves the scene's clips once; each chunk after
-//! that allocates nothing. Memory is one chunk plus the decoded sounds, not the whole film.
+//! **Decision: a streaming renderer, not a chunked `mix_scene`.** A host asks
+//! [`Playback::next_chunk`] (or [`Playback::next_into`] into a buffer it reuses) ahead of the
+//! playhead and hands each chunk to Web Audio. `Playback` resolves the scene's clips once at
+//! construction and then renders consecutive chunks through the same placement renderer that
+//! `mix_scene` uses; calling `mix_scene` per chunk would re-resolve the scene and allocate the
+//! whole scene again each time. The scene is rendered on one sample grid: sample `n` sounds at
+//! `scene_start_frame / fps + n / rate`, and a clip that starts on frame `12` first sounds on the
+//! first sample at or after `12 / fps`. A chunk boundary therefore cannot move a clip, and
+//! rendering a scene as chunks is sample-for-sample identical to [`SoundEngine::mix_scene`].
+//! Each chunk after the first allocates nothing. Memory is one chunk plus the decoded sounds,
+//! not the whole film.
 //!
 //! # Levels
 //!
@@ -56,7 +60,7 @@ use pegbar_core::prelude::*;
 pub use import::{decode_audio, MAX_SAMPLES};
 pub use lip::LipSyncOptions;
 pub use mix::{Levels, Playback, LIMIT_THRESHOLD};
-pub use record::{Recorder, Recording, UserGesture, SCRATCH_TRACK};
+pub use record::{CaptureOptions, Recorder, Recording, UserGesture, SCRATCH_TRACK};
 
 /// The mixer's default sample rate.
 pub const DEFAULT_RATE: u32 = 48_000;
@@ -142,6 +146,53 @@ impl Mixer {
     /// sound changes.
     pub fn playback(&self, film: &Film, scene: SceneId, sample_rate: u32) -> Result<Playback> {
         Playback::new(self, film, scene, sample_rate)
+    }
+
+    /// Start a scratch take against the moving picture.
+    ///
+    /// The returned [`Playback`] is already on `start_frame`, and the returned [`Recorder`] will
+    /// place its capture on that same global frame, so a host can render the picture and capture
+    /// the performance from one call. No microphone is opened here: `start_frame` must be inside
+    /// `scene`, and the gesture is the host's Record press.
+    pub fn record_to_picture(
+        &self,
+        film: &Film,
+        scene: SceneId,
+        start_frame: u32,
+        capture: CaptureOptions,
+        gesture: UserGesture,
+    ) -> Result<(Playback, Recorder)> {
+        let length = film.scene_len(scene);
+        if film.scene(scene).is_none() {
+            return Err(PegbarError::NoSuchScene(scene));
+        }
+        let scene_start = film.scene_start(scene);
+        if start_frame < scene_start || start_frame >= scene_start.saturating_add(length) {
+            return Err(PegbarError::FrameOutOfRange {
+                scene,
+                frame: start_frame.saturating_sub(scene_start),
+                len: length,
+            });
+        }
+        let mut playback = self.playback(film, scene, capture.sample_rate)?;
+        playback.seek_frame(start_frame - scene_start)?;
+        let recorder = Recorder::start(
+            gesture,
+            capture.sample_rate,
+            capture.channels,
+            start_frame,
+            capture.max_seconds,
+        )?;
+        Ok((playback, recorder))
+    }
+
+    /// Decode an MP3 or Ogg Vorbis file and load it under `id`.
+    ///
+    /// WAV stays with `crates/files`, which owns the WAV reader. This is the one-call path for
+    /// the compressed formats a person drops on a sound track.
+    pub fn import(&mut self, id: SoundId, bytes: &[u8]) -> Result<SoundInfo> {
+        let pcm = decode_audio(bytes)?;
+        self.load(id, pcm)
     }
 
     /// Turn a line of dialogue into viseme cues with explicit pacing and placement options.
@@ -873,6 +924,49 @@ mod tests {
         assert_eq!(dialogue.len(), 1);
         assert_eq!(dialogue[0].text, "boom");
         assert_eq!(dialogue[0].frame, 0);
+    }
+
+    #[test]
+    fn a_recording_starts_on_the_same_frame_as_the_picture() {
+        let mut film = film_with(24, 24);
+        film.scenes
+            .push(Scene::new(SceneId(2), "Two".to_string(), 24, film.field));
+        let mixer = Mixer::default();
+        let (playback, recorder) = mixer
+            .record_to_picture(
+                &film,
+                SCENE,
+                12,
+                CaptureOptions::new(48_000, 1, 10.0),
+                UserGesture::granted_by_user_event(),
+            )
+            .expect("overdub");
+        assert_eq!(playback.frame(), 12);
+        assert_eq!(playback.position(), 24_000);
+        assert_eq!(recorder.start_frame(), 12);
+
+        // Global frame 30 belongs to scene 2 and starts 6 frames into it.
+        let (playback, recorder) = mixer
+            .record_to_picture(
+                &film,
+                SceneId(2),
+                30,
+                CaptureOptions::new(48_000, 1, 10.0),
+                UserGesture::granted_by_user_event(),
+            )
+            .expect("overdub on the second scene");
+        assert_eq!(playback.frame(), 6);
+        assert_eq!(recorder.start_frame(), 30);
+
+        assert!(mixer
+            .record_to_picture(
+                &film,
+                SCENE,
+                48,
+                CaptureOptions::new(48_000, 1, 10.0),
+                UserGesture::granted_by_user_event(),
+            )
+            .is_err());
     }
 
     #[test]
