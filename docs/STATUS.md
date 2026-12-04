@@ -12,9 +12,12 @@ from the next actions. Do not re-plan from scratch.
   sheet validation, drawing numbering). Studio's pass A is merged: APNG, animated WebP, layered
   PSD and OpenRaster in the export select, a Double (4K) size, PSD and ORA import, the two camera
   centre sliders, and a contrast audit that measures 34 colour pairs at both sizes. Studio's pass
-  B, the sound interface, is in flight; pass C, video, follows it.
-- **Showcase:** pieces 1 to 9, 12 and 13 are `good` in the real product. Pieces 10, 11, 14 and 16
-  wait on the interface passes that expose sound and video; 15 is being proven now.
+  B is merged: the sound panel, import through the engine's sniffing, playback on the audio clock,
+  a Record control that opens the microphone only from its own press, lip-sync per dialogue cue
+  with the viseme cues on the sheet, and the film title and active scene wired to the session
+  setters. Studio's pass C, video, is in flight.
+- **Showcase:** pieces 1 to 9, 11, 12, 13 and 15 are `good` in the real product. Pieces 10, 14 and
+  16 wait on pass C.
 
 ## What is live
 
@@ -46,9 +49,19 @@ The deployed build is `v0.1.0`; everything since is proven locally until M2 is c
 
 - `node journeys/run.mjs`: 9 good, 0 rough, 0 failed, of 9, after the engine work of wave 2 and the
   boundary additions, so nothing in the released eight regressed.
-- Pieces 12, 13 and 15 pass on their own: the cut-out pan moves the background 412 px across the
+- Pieces 11, 12, 13 and 15 pass on their own: the line "Hello there" becomes eight mouth shapes
+  with a drawing on each cue's frame; the cut-out pan moves the background 412 px across the
   frame; the boil exports 24 PNG frames at 3840×2160 with a Pro key and its loop seam is within
-  1.6× the median step; the PSD round trip is in `journeys/pieces/psd.mjs`.
+  1.6× the median step; the PSD round trip opens with both planes and the picture matching to
+  0.225%.
+- `npm run verify` in `app/` is green on the merged engine: recovery, shortcuts, contrast, the
+  sound import, waveform, levels, playback, a fake-device take, lip-sync, the title and active
+  scene surviving a reload, the four formats and the PSD round trip.
+- The audio decoder is fuzzed (`crates/sound/fuzz`, target `audio`). It found two crashes in
+  Symphonia 0.5.5: an MP3 whose LAME tag underflows a subtraction in the demuxer, and a 39-byte
+  file whose ID3v2 frame header claims 3.9 GB, which the tag reader allocated. Both are fixed in
+  Symphonia 0.6.1, which the decoder now uses; the target then ran 526,434 executions in three
+  minutes with no crash.
 - The rig now launches a browser per piece: `browser: "chrome"` for a piece that needs H.264 or
   AAC, which Playwright's bundled Chromium lacks, and `mic: true` for a piece that records, which
   gets a synthetic microphone. Every launch stays muted.
