@@ -24,6 +24,12 @@ echo "== studio =="
 (cd app && npm run build)
 
 echo "== site =="
+if [ -z "${PEGBAR_DOMAIN:-}" ]; then
+  # No domain yet: the pages name the workers.dev address they are served from, and the ALGD
+  # mailbox, so a canonical link, a share card and a support link all lead somewhere real.
+  export PEGBAR_SITE_URL="${PEGBAR_SITE_URL:-https://pegbar-site.adam-p-gibbons.workers.dev}"
+  export PEGBAR_SUPPORT="${PEGBAR_SUPPORT:-adam@algd.store}"
+fi
 (cd site && npm run build)
 
 config="site/wrangler.jsonc"

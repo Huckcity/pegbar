@@ -1,11 +1,17 @@
 // Product facts for the site. Prices and tier contents are the charter's table; the legal facts
 // are the settled ALGD LTD terms in skill://algd-ltd. Change the domain here (and in
 // wrangler.jsonc) when the operator registers it.
+//
+// The pages name their own address (canonical, Open Graph, sitemap, structured data) and a
+// support mailbox. Until the domain is registered neither exists at pegbar.app, so a deploy to
+// workers.dev sets PEGBAR_SITE_URL and PEGBAR_SUPPORT (scripts/deploy-site.sh does) and the pages
+// point at the address they are served from and at a mailbox that is read.
+const env = globalThis.process?.env ?? {};
 export const PRODUCT = {
   name: 'Pegbar',
   domain: 'pegbar.app',
-  url: 'https://pegbar.app',
-  support: 'support@pegbar.app',
+  url: (env.PEGBAR_SITE_URL || 'https://pegbar.app').replace(/\/+$/, ''),
+  support: env.PEGBAR_SUPPORT || 'support@pegbar.app',
   appPath: '/app/',
   // The gallery of films made in Pegbar, on the films Worker. It moves to the product domain
   // when the operator registers one.
