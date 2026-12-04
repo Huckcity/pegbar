@@ -16,6 +16,7 @@
 
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
+import { auditContrast } from "./contrast.mjs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { extname, join, normalize, resolve } from "node:path";
@@ -101,7 +102,9 @@ async function waitSaved(page) {
 /** Set a range the way the browser does: value plus an input event, through the real element. */
 async function setRange(page, testId, value) {
   await page.getByTestId(testId).evaluate((element, next) => {
-    element.value = String(next);
+    // React tracks the value property; the native setter lets the input event through.
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(element, String(next));
     element.dispatchEvent(new Event("input", { bubbles: true }));
   }, value);
 }
@@ -200,11 +203,13 @@ async function firstRunAndKeys(browser, url, errors) {
     assert.equal(current.firstRun, true, "a fresh studio shows the first-run card");
     await page.screenshot({ path: join(shots, "1280-first-run.png") });
     await page.locator(".first-run").screenshot({ path: join(shots, "1280-panel-first-run.png") });
+    await auditContrast(page, "1280x900 first run", { hover: false });
     await page.setViewportSize({ width: 380, height: 800 });
     await page.waitForTimeout(250);
     await noHorizontalOverflow(page, "380 first run");
     await page.screenshot({ path: join(shots, "380-first-run.png") });
     await page.locator(".first-run").screenshot({ path: join(shots, "380-panel-first-run.png") });
+    await auditContrast(page, "380x800 first run", { hover: false });
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.waitForTimeout(250);
 
@@ -263,10 +268,12 @@ async function firstRunAndKeys(browser, url, errors) {
     await page.waitForTimeout(120);
     assert.equal(await page.locator("dialog[open]").count(), 1, "the keys dialog opens");
     await page.screenshot({ path: join(shots, "1280-keyboard.png") });
+    await auditContrast(page, "1280x900 keyboard", { hover: false });
     await page.setViewportSize({ width: 380, height: 800 });
     await page.waitForTimeout(250);
     await noHorizontalOverflow(page, "380 keyboard");
     await page.screenshot({ path: join(shots, "380-keyboard.png") });
+    await auditContrast(page, "380x800 keyboard", { hover: false });
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.waitForTimeout(200);
     await page.keyboard.press("Escape");
@@ -364,6 +371,7 @@ async function recoveryAndShots(browser, url, errors) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: join(shots, "1280-full.png") });
     await screenshotPanels(page, "1280");
+    await auditContrast(page, "1280x900");
 
     // -------------------------------------------------------------- 380 screenshots
     await page.setViewportSize({ width: 380, height: 800 });
@@ -372,6 +380,58 @@ async function recoveryAndShots(browser, url, errors) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: join(shots, "380-full.png") });
     await screenshotPanels(page, "380");
+    await auditContrast(page, "380x800");
+
+    // -------------------------------------------------------------- export formats, 4K, PSD round trip
+    const formatOptions = await page
+      .getByTestId("export-format")
+      .locator("option")
+      .evaluateAll((options) => options.map((option) => option.value));
+    for (const format of ["apng", "webp", "psd", "ora"]) {
+      assert(formatOptions.includes(format), `the format select offers ${format}`);
+    }
+    const sizeOptions = await page
+      .getByTestId("export-size")
+      .locator("option")
+      .evaluateAll((options) => options.map((option) => option.value));
+    assert(sizeOptions.includes("2"), "the export size offers Double (4K)");
+
+    await page.getByTestId("export-format").selectOption("psd");
+    await page.getByTestId("export-size").selectOption("2");
+    await page.getByTestId("export").click();
+    await page.waitForSelector('[data-testid="error"]', { timeout: 30_000 });
+    const refusal = await page.getByTestId("error").innerText();
+    assert.match(refusal, /720 pixels high/, "the free tier names its 720-line limit");
+    assert.match(refusal, /2160/, "the refusal names the real 2160-pixel height");
+
+    await page.getByTestId("export-size").selectOption("0.5");
+    const beforePsd = await state(page);
+    const downloadPromise = page.waitForEvent("download", { timeout: 60_000 });
+    await page.getByTestId("export").click();
+    const download = await downloadPromise;
+    assert.match(download.suggestedFilename(), /\.psd$/, "the PSD download is named .psd");
+    const psdPath = await download.path();
+    assert(psdPath, "the PSD download has a path");
+    const signature = (await readFile(psdPath)).subarray(0, 4).toString("latin1");
+    assert.equal(signature, "8BPS", "the downloaded file is a PSD");
+    const chooserPromise = page.waitForEvent("filechooser", { timeout: 15_000 });
+    await page.getByTestId("import-image").click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles(psdPath);
+    await page.waitForFunction(() => /Imported/.test(window.__pegbar?.state().status), null, {
+      timeout: 30_000,
+    });
+    const afterPsd = await state(page);
+    assert.equal(afterPsd.error, null, "the PSD import did not error");
+    assert.match(afterPsd.status, /Imported/, "the PSD import reports its drawings");
+    assert(
+      afterPsd.film.drawings.length > beforePsd.film.drawings.length,
+      "the PSD's layers come back as drawings",
+    );
+    assert(
+      afterPsd.film.scenes[0].planes.length >= beforePsd.film.scenes[0].planes.length,
+      "the PSD's planes are intact",
+    );
 
     // -------------------------------------------------------------- states that say what to do
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -381,10 +441,12 @@ async function recoveryAndShots(browser, url, errors) {
     await page.waitForSelector('[data-testid="error"]');
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: join(shots, "1280-error.png") });
+    await auditContrast(page, "1280x900 error", { hover: false });
     await page.setViewportSize({ width: 380, height: 800 });
     await page.waitForTimeout(200);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: join(shots, "380-error.png") });
+    await auditContrast(page, "380x800 error", { hover: false });
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.getByTestId("new-sheet").click();
     await page.waitForTimeout(200);
@@ -393,13 +455,19 @@ async function recoveryAndShots(browser, url, errors) {
     await page.getByRole("button", { name: "Apply key" }).click();
     await page.getByRole("heading", { name: "Licence" }).scrollIntoViewIfNeeded();
     await page.locator(".panel").last().screenshot({ path: join(shots, "1280-licence-error.png") });
+    await auditContrast(page, "1280x900 licence error", { hover: false });
+    await page.setViewportSize({ width: 380, height: 800 });
+    await page.waitForTimeout(200);
+    await auditContrast(page, "380x800 licence error", { hover: false });
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(" | ")}`);
-    console.log("verified: recovery, full save, shortcuts, panels, 1280 and 380 layouts");
+    console.log("verified: recovery, full save, shortcuts, panels, contrast, 1280 and 380 layouts");
     for (const line of [
       "journal recovery after a forced reload",
       "full-save recovery after thirty seconds",
       "every keyboard shortcut",
+      "contrast in every state at 1280x900 and 380x800",
+      "APNG, WebP, PSD and OpenRaster offered; 4K refused on free; a PSD round trip",
       "no horizontal overflow at 1280 and 380",
       "screenshots in app/docs/shots",
     ]) {

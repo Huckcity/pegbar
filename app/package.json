@@ -10,6 +10,7 @@
     "preview": "vite preview --port 4173 --strictPort",
     "check": "tsc --noEmit",
     "test": "vitest run",
+    "contrast": "node scripts/contrast.mjs",
     "verify": "node scripts/verify.mjs"
   },
   "dependencies": {
