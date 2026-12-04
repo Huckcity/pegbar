@@ -180,6 +180,12 @@ impl WasmSession {
         self.inner.memory_bytes()
     }
 
+    /// Bytes the drawings hold, without the frame cache.
+    #[wasm_bindgen(js_name = drawingBytes)]
+    pub fn drawing_bytes(&self) -> usize {
+        self.inner.drawing_bytes()
+    }
+
     // ------------------------------------------------------------ paper
 
     /// Start a stroke. `target`, `brush`, `color` and `sample` are JSON objects.

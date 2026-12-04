@@ -266,10 +266,14 @@ export class Harness {
     await this.page.getByTestId("hold-apply").click();
   }
 
-  /** Turn the export's transparent background on or off. */
+  /** Turn the export's transparent background on, or back to the paper. */
   async setTransparent(on) {
-    const box = this.page.getByTestId("export-transparent");
-    if ((await box.isChecked()) !== on) await box.click();
+    await this.page.getByTestId("export-background").selectOption(on ? "transparent" : "paper");
+  }
+
+  /** Choose what an export has behind the drawing: "paper", "white" or "transparent". */
+  async setExportBackground(choice) {
+    await this.page.getByTestId("export-background").selectOption(choice);
   }
 
   /** Import a zip of PNG frames through the real file input. */

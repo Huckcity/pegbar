@@ -3075,6 +3075,20 @@ input[type="color"] {
   max-width: 100%;
 }
 
+/* A notice is something to know, not something that went wrong: a strip of the paper with the
+   accent down its edge, so it does not read as the red of a failure. */
+.studio__error--notice {
+  background: var(--paper-2);
+  border-top: 1px solid var(--rule);
+  border-inline-start: 6px solid var(--accent);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.studio__error--notice > span {
+  flex: 1 1 20rem;
+}
+
 /* The accent ring disappears on the error banner's red; ring its buttons in ink instead. */
 .studio__error .button:focus-visible {
   outline-color: var(--ink);

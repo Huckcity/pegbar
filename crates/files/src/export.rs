@@ -108,6 +108,7 @@ fn render_opts(film: &Film, scene: SceneId, opts: &ExportOpts) -> RenderOpts {
         Some(
             film.scene(scene)
                 .and_then(|s| s.background)
+                .or(opts.background)
                 .unwrap_or(Color::WHITE),
         )
     };
@@ -817,6 +818,42 @@ mod tests {
         let (_, report) =
             export_to_buffer(&mut files, &film, &store, &mut silence(), &opts).expect("gif");
         assert_eq!(report.frames, 2);
+    }
+
+    #[test]
+    fn an_export_is_laid_on_the_paper_it_was_asked_for() {
+        // The light table shows the film on paper, so an export on white is not the picture
+        // the person was looking at. The paper's colour comes with the request; a scene's own
+        // background still wins, and without either the export is white.
+        let (mut film, store) = world();
+        let mut files = Files::new();
+        let cream = Color {
+            r: 242,
+            g: 236,
+            b: 221,
+            a: 255,
+        };
+        let corner = |film: &Film, files: &mut Files, opts: &ExportOpts| {
+            let (bytes, _) =
+                export_to_buffer(files, film, &store, &mut silence(), opts).expect("png");
+            let mut reader = png::Decoder::new(Cursor::new(bytes))
+                .read_info()
+                .expect("a png");
+            let mut pixels = vec![0u8; reader.output_buffer_size()];
+            let info = reader.next_frame(&mut pixels).expect("pixels");
+            assert_eq!(info.color_type, png::ColorType::Rgba);
+            [pixels[0], pixels[1], pixels[2], pixels[3]]
+        };
+        let mut opts = ExportOpts::new(ExportFormat::SpriteSheet, 48, 48);
+        opts.range = Some((0, 0));
+        let plain = corner(&film, &mut files, &opts);
+        opts.background = Some(cream);
+        let on_paper = corner(&film, &mut files, &opts);
+        film.scenes[0].background = Some(Color::BLACK);
+        let scene_wins = corner(&film, &mut files, &opts);
+        assert_eq!(plain, [255, 255, 255, 255], "white without a paper");
+        assert_eq!(on_paper, [242, 236, 221, 255], "the paper's colour");
+        assert_eq!(scene_wins, [0, 0, 0, 255], "a scene's own background wins");
     }
 
     #[test]

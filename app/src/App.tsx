@@ -56,6 +56,7 @@ import {
   setChannel,
   commitFilmTitle,
   dismissError,
+  dismissNotice,
   setFilmTitle,
   setFps,
   setTool,
@@ -446,6 +447,16 @@ export function App() {
               Dismiss
             </button>
           )}
+        </div>
+      ) : null}
+
+      {/* One banner at a time: an error is the more urgent, and the notice waits behind it. */}
+      {state.notice && !state.error ? (
+        <div className="studio__error studio__error--notice" data-testid="notice" role="alert">
+          <span>{state.notice}</span>
+          <button type="button" className="button button--small" onClick={dismissNotice}>
+            Dismiss
+          </button>
         </div>
       ) : null}
 

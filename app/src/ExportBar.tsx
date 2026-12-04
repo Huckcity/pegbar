@@ -19,7 +19,8 @@ import {
   exportScales,
   setExportFormat,
   setExportScale,
-  setExportTransparent,
+  setExportBackground,
+  type ExportBackground,
   useStoreSelector,
   type ExportFormat,
 } from "./store";
@@ -37,7 +38,7 @@ export function ExportBar() {
   useStoreSelector((s) => s.entitlements);
   const format = useStoreSelector((s) => s.exportFormat);
   const scale = useStoreSelector((s) => s.exportScale);
-  const transparent = useStoreSelector((s) => s.exportTransparent);
+  const background = useStoreSelector((s) => s.exportBackground);
   const exporting = useStoreSelector((s) => s.exporting);
   const atlasReady = useStoreSelector((s) => s.atlasReady);
   const film = useStoreSelector((s) => s.film);
@@ -89,7 +90,7 @@ export function ExportBar() {
           <option value="ora">OpenRaster</option>
           {support?.webm ? (
             <option value="webm">
-              WebM · VP9{support.webm && transparent ? " with alpha" : ""}
+              WebM · VP9{support.webm && background === "transparent" ? " with alpha" : ""}
             </option>
           ) : null}
           {support?.mp4 ? (
@@ -120,15 +121,21 @@ export function ExportBar() {
           })}
         </select>
       </label>
-      <label className="check" title="WebM keeps the alpha; MP4 cannot carry one">
-        <input
-          type="checkbox"
-          data-testid="export-transparent"
-          aria-label="Transparent background"
-          checked={transparent}
-          onChange={(event) => setExportTransparent(event.target.checked)}
-        />
-        <span>Transparent background</span>
+      <label
+        className="inline-field"
+        title="Paper is what the light table shows. MP4 cannot be transparent, so it keeps the paper."
+      >
+        <span>Background</span>
+        <select
+          data-testid="export-background"
+          aria-label="Export background"
+          value={background}
+          onChange={(event) => setExportBackground(event.target.value as ExportBackground)}
+        >
+          <option value="paper">Paper, as on the light table</option>
+          <option value="white">White</option>
+          <option value="transparent">Transparent</option>
+        </select>
       </label>
       <button
         type="button"

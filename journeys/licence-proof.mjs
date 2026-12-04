@@ -91,11 +91,15 @@ async function main() {
     const height = Math.min(24, canvas.height);
     const pixels = context.getImageData(canvas.width - width, canvas.height - height, width, height)
       .data;
+    // The export is laid on the paper, so "unmarked" is the colour of the frame's far corner,
+    // not white.
+    const paper = context.getImageData(2, 2, 1, 1).data;
     let count = 0;
     for (let i = 0; i + 3 < pixels.length; i += 4) {
       const opaque = pixels[i + 3] > 200;
-      const white = pixels[i] > 250 && pixels[i + 1] > 250 && pixels[i + 2] > 250;
-      if (opaque && !white) count += 1;
+      const off =
+        Math.abs(pixels[i] - paper[0]) + Math.abs(pixels[i + 1] - paper[1]) + Math.abs(pixels[i + 2] - paper[2]);
+      if (opaque && off > 24) count += 1;
     }
     return count;
   });

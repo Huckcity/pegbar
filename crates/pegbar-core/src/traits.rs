@@ -1074,6 +1074,10 @@ pub struct ExportOpts {
     pub loops: Option<u16>,
     /// Whether the background is left transparent.
     pub transparent: bool,
+    /// The colour behind the film where a scene sets none of its own: the paper the film was
+    /// drawn on. `None` is white. A transparent export ignores it.
+    #[serde(default)]
+    pub background: Option<Color>,
     /// Quality, 1 to 100, for formats that have a quality setting.
     pub quality: u8,
     /// Whether the free tier's mark is drawn in the corner.
@@ -1098,6 +1102,7 @@ impl ExportOpts {
             fps: None,
             loops: None,
             transparent: false,
+            background: None,
             quality: 90,
             watermark: false,
             sound: true,

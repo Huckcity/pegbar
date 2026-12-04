@@ -157,17 +157,33 @@ async function main() {
   const moveTimes = await page.evaluate(() => window.__moveTimes);
   measured.set("live-repaint", moveTimes.length === 0 ? 9999 : Math.round(Math.max(...moveTimes)));
 
-  // New sheet and undo, measured from the click to the interface showing it.
-  const timed = async (testId, expectText) => {
-    const before = Date.now();
-    await page.getByTestId(testId).click();
-    await page.waitForFunction(
-      (text) => document.querySelector('[data-testid="status"]')?.textContent?.includes(text),
-      expectText,
-      { timeout: 5000 },
+  // New sheet and undo, measured in the page from the click to the end of the animation frame
+  // that shows it: the status line has changed and the canvas has been painted. Timing the
+  // click from the rig instead adds its own round trips and polling, 30 to 60 ms that are not
+  // the studio's.
+  const timed = (testId, expectText) =>
+    page.evaluate(
+      ({ id, text }) =>
+        new Promise((done, fail) => {
+          const status = () => document.querySelector('[data-testid="status"]')?.textContent ?? "";
+          let started = 0;
+          const observer = new MutationObserver(() => {
+            if (!status().includes(text)) return;
+            observer.disconnect();
+            requestAnimationFrame(() =>
+              setTimeout(() => done(Math.round(performance.now() - started)), 0),
+            );
+          });
+          observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+          setTimeout(() => {
+            observer.disconnect();
+            fail(new Error(`the status never said "${text}" after ${id}: "${status()}"`));
+          }, 5000);
+          started = performance.now();
+          document.querySelector(`[data-testid="${id}"]`).click();
+        }),
+      { id: testId, text: expectText },
     );
-    return Date.now() - before;
-  };
 
   // Grow the film first: playback and export are measured on a film long enough to mean
   // something.

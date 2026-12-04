@@ -265,7 +265,7 @@ export function start() {
     ${step('04', 'Time it', `${k('H')}, or Hold under the paper, keeps the drawing on screen for one more frame. On the exposure sheet, the Add frames box takes any number, +1 and +2 add one or two, and Delete frame takes one away. The sheet writes a drawing’s number on the frame where it starts and a hold mark on each frame after it.`)}
     ${step('05', 'Play it', `${k('Space')}, or Play under the paper, runs the scene in a loop. The frame rate is beside the film strip: 12, 24, 25 or 30 frames a second. ${k('←')} and ${k('→')}, or the arrows either side of Play, step one frame at a time.`)}
     ${step('06', 'Save the film', 'The studio writes the film to the browser after every step, and the chip at the top says when it last did. For a file of your own, open the Film tab and press Save .pegbar. Open, beside it, loads a project back and replaces the film on the table.')}
-    ${step('07', 'Export a GIF', `Press Export at the top right. The Format list starts on GIF, and Export size starts at the largest size your tier writes: on the free tier that is Two-thirds, 1280 by 720. Tick Transparent background if you want one, then press Export. Free exports are up to ${FREE_LINES} pixels high and carry a small “Made with Pegbar” mark.`)}
+    ${step('07', 'Export a GIF', `Press Export at the top right. The Format list starts on GIF, and Export size starts at the largest size your tier writes: on the free tier that is Two-thirds, 1280 by 720. Background starts on Paper, so the film exports on the paper you drew it on; choose Transparent if you want a clear one. Then press Export. Free exports are up to ${FREE_LINES} pixels high and carry a small “Made with Pegbar” mark.`)}
     ${step('08', 'Or send a link', 'Publish, beside Export, puts the film on a share link that plays on a phone. It also gives you a manage link, which is the only way to take the film down, so keep it.')}
   </ol>
   <aside class="recipe" aria-labelledby="recipe-title">
@@ -428,7 +428,7 @@ const manualSections = [
   {
     id: 'exporting',
     title: 'Exporting',
-    body: `<p>Export, at the top right, opens a menu. Choose a Format and an Export size, tick Transparent background if you want one, and press Export. The file downloads under the film’s title. While it is being written, a progress bar with a Cancel button sits under the Export button, and the studio stays usable.</p>
+    body: `<p>Export, at the top right, opens a menu. Choose a Format, an Export size and a Background, and press Export. Background starts on Paper, the colour of the light table you drew on; White gives a plain white ground and Transparent leaves everything you have not drawn on clear. The file downloads under the film’s title. While it is being written, a progress bar with a Cancel button sits under the Export button, and the studio stays usable.</p>
 <div class="table-wrap"><table class="keys"><thead><tr><th scope="col">Format</th><th scope="col">What you get</th></tr></thead><tbody>
 <tr><td>GIF</td><td>A looping animated GIF, with up to 256 colours in each frame.</td></tr>
 <tr><td>APNG</td><td>An animated PNG in full colour.</td></tr>
@@ -437,7 +437,7 @@ const manualSections = [
 <tr><td>Sprite sheet</td><td>One PNG with a cell for every drawing. Atlas JSON, beside Export, then downloads the position of every cell.</td></tr>
 <tr><td>PSD (layered)</td><td>A Photoshop document with a layer for each plane.</td></tr>
 <tr><td>OpenRaster</td><td>An <code>.ora</code> file with a layer for each plane.</td></tr>
-<tr><td>WebM</td><td>VP9 video with the sound mix. With Transparent background ticked it keeps a clear background.</td></tr>
+<tr><td>WebM</td><td>VP9 video with the sound mix. With Background set to Transparent it keeps a clear background.</td></tr>
 <tr><td>MP4</td><td>H.264 video with the sound mix. It cannot carry a clear background.</td></tr>
 </tbody></table></div>
 <p>WebM and MP4 use the browser’s own video encoders, and each is listed only when the browser can write it. The note under the Export button says which encoders were found. An MP4 with sound carries AAC where the browser has an AAC encoder and Opus where it does not.</p>
@@ -562,7 +562,7 @@ export function switching() {
         <h3>From Toon Boom Harmony</h3>
         <ol class="numbered">
           <li>Open the scene and choose File, then Export, then Movie.</li>
-          <li>Choose PNG Sequence. Turn on a transparent background if the artwork needs it.</li>
+          <li>Choose PNG Sequence. Set Background to Transparent if the artwork needs it.</li>
           <li>Write the frames to a folder at 1920 by 1080 pixels.</li>
           <li>Put the PNG files into one <code>.zip</code> file.</li>
           <li>In Pegbar, open the Film tab on the left, choose Import sequence and pick the zip. Each PNG becomes a drawing, in file-name order, held for two frames.</li>

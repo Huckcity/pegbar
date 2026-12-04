@@ -162,6 +162,12 @@ impl Session {
         self.rasters.memory_bytes() + self.compositor.cache_stats().bytes
     }
 
+    /// Bytes the drawings themselves hold, without the frame cache. This is the figure a saved
+    /// film is measured by when it is opened again.
+    pub fn drawing_bytes(&self) -> usize {
+        self.rasters.memory_bytes()
+    }
+
     // ---------------------------------------------------------------- paper
 
     /// Start a stroke.

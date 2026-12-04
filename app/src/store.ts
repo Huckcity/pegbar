@@ -23,6 +23,7 @@ import {
   writeSession,
   type AutoState,
 } from "./persist";
+import { openedShortNotice, roomNotice } from "./room";
 import { exposureRuns, nextCueId, planHold, runAt, stepDrawing } from "./sheet";
 import { playbackSeconds, startSound, startTake, stopSound, stopTake, takeActive } from "./sound";
 import { readVideoFrames } from "./video";
@@ -73,11 +74,20 @@ export interface ExportProgress {
   phase: "frames" | "sound";
 }
 
+/** What an export has behind the drawing. */
+export type ExportBackground = "paper" | "white" | "transparent";
+
 export interface State {
   ready: boolean;
   error: string | null;
   /** Whether the error needs a reload: only a trapped engine does. */
   errorFatal: boolean;
+  /**
+   * Something the person must not miss and that the next click must not clear: a film that
+   * opened with drawings left out, or one that is nearly too large to reopen. It stays until it
+   * is dismissed.
+   */
+  notice: string | null;
   film: Film | null;
   frame: number;
   playing: boolean;
@@ -124,8 +134,11 @@ export interface State {
   exportFormat: ExportFormat;
   /** A sprite sheet's atlas is ready for the second click. */
   atlasReady: boolean;
-  /** Export with no paper behind the drawing. */
-  exportTransparent: boolean;
+  /**
+   * What an export has behind the drawing: the paper the light table shows, plain white, or
+   * nothing. A format that cannot carry transparency falls back to the paper.
+   */
+  exportBackground: ExportBackground;
   /** The library paper stock the light table sits under, by its library id. */
   paper: string | null;
   /** That stock's base colour; null keeps the studio's own warm paper. */
@@ -227,6 +240,7 @@ const state: State = {
   ready: false,
   error: null,
   errorFatal: false,
+  notice: null,
   film: null,
   frame: 0,
   playing: false,
@@ -258,7 +272,7 @@ const state: State = {
   exportScale: 1,
   exportFormat: "gif",
   atlasReady: false,
-  exportTransparent: false,
+  exportBackground: "paper",
   paper: null,
   paperColor: null,
   autosave: "idle",
@@ -350,6 +364,26 @@ function fail(error: unknown): void {
   // The banner carries the detail once; the header says only that something stopped.
   state.status = "Stopped: see the message below";
   emit();
+}
+
+/** Put the notice away. */
+export function dismissNotice(): void {
+  state.notice = null;
+  emit();
+}
+
+let roomWarned = false;
+
+/**
+ * Say once, before it is too late, that the film is close to the size that reopens whole. A
+ * notice already on screen is left alone; this one waits for it to be dismissed.
+ */
+function checkRoom(): void {
+  if (!engine || roomWarned || state.notice) return;
+  const notice = roomNotice(engine.drawingBytes());
+  if (!notice) return;
+  roomWarned = true;
+  state.notice = notice;
 }
 
 /** Clear the message. The studio carries on; only a trapped engine needs a reload. */
@@ -492,6 +526,7 @@ function refreshFilm(): void {
   state.film = engine.film();
   state.title = state.film.meta.title.trim() || "Untitled film";
   updateHistory();
+  checkRoom();
   const film = state.film;
   syncActive(film);
   if (state.frame < 0) state.frame = 0;
@@ -769,6 +804,7 @@ export function strokeEnd(): void {
     // The first-run card stays put until the stroke ends, so the paper does not move under the
     // pointer during the very first line.
     markFirstRunSeen();
+    checkRoom();
     refreshLight();
   });
 }
@@ -1770,6 +1806,10 @@ export function openProject(bytes: Uint8Array): void {
     state.title = opened.meta.title.trim() || "Untitled film";
     state.fps = Math.round(opened.fps.num / Math.max(1, opened.fps.den));
     state.status = warnings.length > 0 ? `Opened with ${warnings.length} warnings` : "Opened";
+    roomWarned = false;
+    // A film that opened short must say so where it cannot be missed: the status line is gone
+    // at the next click, and saving from here writes the film without what was left out.
+    state.notice = openedShortNotice(warnings);
     // Opening a file is not a journal entry; write the whole opened film as the new session.
     sessionCleared = true;
     refreshFilm();
@@ -1793,7 +1833,8 @@ function exportOpts(
     height,
     fps: { num: state.fps, den: 1 },
     loops: null,
-    transparent: state.exportTransparent,
+    transparent: state.exportBackground === "transparent",
+    background: exportPaper(),
     quality: 90,
     watermark: false,
     sound: true,
@@ -1885,10 +1926,25 @@ export function setFps(fps: number): void {
   emit();
 }
 
-export function setExportTransparent(transparent: boolean): void {
-  state.exportTransparent = transparent;
-  state.status = transparent ? "Exports will have a transparent background" : "Exports will have a paper background";
+export function setExportBackground(background: ExportBackground): void {
+  state.exportBackground = background;
+  state.status =
+    background === "transparent"
+      ? "Exports will have a transparent background"
+      : background === "white"
+        ? "Exports will have a white background"
+        : "Exports will have the paper behind them, as on the light table";
   emit();
+}
+
+/**
+ * The colour an export is laid on where a scene has no background of its own. The light table
+ * shows the film on its paper, so that is what an export carries unless white was asked for; a
+ * transparent export in a format with no alpha falls back to it too.
+ */
+function exportPaper(): Color {
+  if (state.exportBackground === "white") return { r: 255, g: 255, b: 255, a: 255 };
+  return state.paperColor ?? TABLE_PAPER;
 }
 
 /** Export on a worker; the main thread stays live and Cancel terminates the worker. */
@@ -2114,7 +2170,7 @@ export function posterPng(width = 640): Promise<Uint8Array | null> {
     const pixels = engine.renderFrame(scene.id, frame, {
       width,
       height,
-      background: scene.background ?? { r: 255, g: 255, b: 255, a: 255 },
+      background: scene.background ?? exportPaper(),
       paper: true,
       onion: null,
       channels: { pencil: true, ink: true, paint: true },

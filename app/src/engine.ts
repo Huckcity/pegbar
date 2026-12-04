@@ -115,6 +115,11 @@ export class Engine {
     return this.session.memoryBytes();
   }
 
+  /** Bytes the drawings hold, without the frame cache: what a saved film is measured by. */
+  drawingBytes(): number {
+    return this.session.drawingBytes();
+  }
+
   // paper
   strokeBegin(target: RasterTarget, brush: Brush, color: Color, sample: Sample): number {
     return wrap(() => this.session.strokeBegin(target, brush, color, sample));

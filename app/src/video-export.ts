@@ -41,6 +41,8 @@ export interface VideoExportOptions {
   height: number;
   fps: { num: number; den: number };
   transparent: boolean;
+  /** The colour behind the film where a scene sets none; null is white. */
+  background: Color | null;
   sound: boolean;
   scenes: number[] | null;
   range: [number, number] | null;
@@ -100,7 +102,7 @@ function renderOptions(film: Film, ref: FrameRef, opts: VideoExportOptions): Ren
   return {
     width: opts.width,
     height: opts.height,
-    background: transparent ? null : (scene?.background ?? WHITE),
+    background: transparent ? null : (scene?.background ?? opts.background ?? WHITE),
     paper: false,
     onion: null,
     channels: { pencil: true, ink: true, paint: true },

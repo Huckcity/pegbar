@@ -10,6 +10,7 @@
 import { readFile } from "node:fs/promises";
 import { readGif } from "../lib/gif.mjs";
 import { Harness, check, checkEqual } from "../lib/harness.mjs";
+import { listZip, readZipEntry, writeZip } from "../lib/zip.mjs";
 
 const BALL = { r: 63, g: 157, b: 119 };
 const RADIUS = 92;
@@ -147,7 +148,7 @@ export default {
     );
     h.note(`GIF ${info.width}x${info.height}, ${info.frameCount} frames, ${info.durationMs}ms`);
 
-    // The free tier's mark is on the exported frame: its corner is not plain white. The browser
+    // The free tier's mark is on the exported frame: its corner is not plain paper. The browser
     // decodes the GIF, so the rig needs no external tool to look at an export.
     await h.decodeImage(gif);
     const marked = await h.page.evaluate(() => {
@@ -155,16 +156,37 @@ export default {
       const width = Math.min(110, canvas.width);
       const height = Math.min(24, canvas.height);
       const pixels = context.getImageData(canvas.width - width, canvas.height - height, width, height).data;
+      // The export is laid on the paper, so "unmarked" is the colour of the frame's far corner,
+      // not white.
+      const paper = context.getImageData(2, 2, 1, 1).data;
       let count = 0;
       for (let i = 0; i + 3 < pixels.length; i += 4) {
         const opaque = pixels[i + 3] > 200;
-        const white = pixels[i] > 250 && pixels[i + 1] > 250 && pixels[i + 2] > 250;
-        if (opaque && !white) count += 1;
+        const off =
+          Math.abs(pixels[i] - paper[0]) + Math.abs(pixels[i + 1] - paper[1]) + Math.abs(pixels[i + 2] - paper[2]);
+        if (opaque && off > 24) count += 1;
       }
       return count;
     });
     check(marked > 100, `the free tier's mark is on the exported frame (${marked} marked pixels)`);
     h.note(`the exported frame carries the free tier's mark (${marked} pixels in the corner)`);
+
+    // The film was drawn on cream paper, and that is what the export has behind it: the corner
+    // of the frame is the light table's paper, not white. White is one choice away.
+    const cornerOf = () =>
+      h.page.evaluate(() => Array.from(window.__probe.context.getImageData(2, 2, 1, 1).data));
+    const near = (pixel, colour) =>
+      pixel[3] === 255 && colour.every((value, index) => Math.abs(pixel[index] - value) <= 6);
+    const onPaper = await cornerOf();
+    check(near(onPaper, [242, 236, 221]), `the GIF is on the paper it was drawn on: ${onPaper}`);
+    await h.setExportBackground("white");
+    await h.shot("03b-export-menu");
+    const whiteGif = await h.download(() => h.press("export-gif"), "ball-white.gif");
+    await h.decodeImage(whiteGif);
+    const onWhite = await cornerOf();
+    check(near(onWhite, [255, 255, 255]), `White gives a white ground: ${onWhite}`);
+    await h.setExportBackground("paper");
+    h.note(`exports sit on the paper (${onPaper.slice(0, 3)}); White gives ${onWhite.slice(0, 3)}`);
 
     // Save the project and check the file.
     const project = await h.download(() => h.press("save"), "ball.pegbar");
@@ -172,6 +194,37 @@ export default {
     checkEqual(saved.subarray(0, 2).toString("latin1"), "PK", "the project is a zip");
     check(saved.includes(Buffer.from("film.json")), "the project holds film.json");
     h.note(`project file ${saved.length} bytes`);
+
+    // A damaged copy of the film says what it lost, and keeps saying it until it is dismissed.
+    // The copy keeps the film's own description and cuts one drawing's pixels short.
+    const entries = listZip(saved);
+    const cut = entries.find((entry) => /^drawings\/.+\.rgba$/.test(entry.name));
+    check(cut !== undefined, "the project holds a drawing's pixels");
+    const damaged = await h.write(
+      "ball-damaged.pegbar",
+      writeZip(
+        entries
+          .filter((entry) => entry === cut || !/^drawings\/.+\.rgba$/.test(entry.name))
+          .map((entry) => ({
+            name: entry.name,
+            data: entry === cut ? Buffer.alloc(16) : readZipEntry(saved, entry),
+          })),
+      ),
+    );
+    await h.openProject(damaged);
+    const notice = h.page.getByTestId("notice");
+    await notice.waitFor({ timeout: 10_000 });
+    const said = await notice.innerText();
+    check(/one part left out/.test(said), `the studio says the film opened short: ${said}`);
+    check(/keep it/.test(said), "and tells the person to keep the file they opened");
+    await h.press("new-sheet");
+    check(await notice.isVisible(), "the notice is still there after the next click");
+    await h.shot("07-opened-short");
+    await notice.getByRole("button", { name: "Dismiss" }).click();
+    check((await notice.count()) === 0, "Dismiss takes the notice away");
+    h.note("a damaged film says what was left out until it is dismissed");
+    await h.openProject(project);
+    check((await notice.count()) === 0, "the whole film opens with nothing to say");
 
     await h.gotoFrame(0);
     await h.shot("04-first-sheet");

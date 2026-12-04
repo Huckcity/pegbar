@@ -637,7 +637,7 @@ async function recoveryAndShots(browser, url, errors) {
     const totalFrames = filmForVideo.film.scenes.reduce((sum, scene) => sum + scene.length, 0);
     await page.getByTestId("export-format").selectOption("webm");
     await page.getByTestId("export-size").selectOption("0.25");
-    await page.getByTestId("export-transparent").check();
+    await page.getByTestId("export-background").selectOption("transparent");
     const webmDownloadPromise = page.waitForEvent("download", { timeout: 180_000 });
     await page.getByTestId("export").click();
     const webmDownload = await webmDownloadPromise;
@@ -789,7 +789,7 @@ async function recoveryAndShots(browser, url, errors) {
     assert(heldScene && heldScene.length >= 600, "the long film has six hundred frames");
     await page.getByTestId("export-format").selectOption("webm");
     await page.getByTestId("export-size").selectOption("0.5");
-    await page.getByTestId("export-transparent").uncheck();
+    await page.getByTestId("export-background").selectOption("paper");
     await page.getByTestId("export").click();
     await page.waitForSelector('[role="progressbar"][aria-label="Export progress"]', {
       timeout: 15_000,
@@ -887,7 +887,7 @@ async function videoOnAFreshFilm(browser, url, errors) {
     // A WebM of the blank working plane must not show the reference: the hand is a guide.
     await page.getByTestId("export-format").selectOption("webm");
     await page.getByTestId("export-size").selectOption("0.25");
-    await page.getByTestId("export-transparent").uncheck();
+    await page.getByTestId("export-background").selectOption("paper");
     const webmDownloadPromise = page.waitForEvent("download", { timeout: 180_000 });
     await page.getByTestId("export").click();
     const webmDownload = await webmDownloadPromise;

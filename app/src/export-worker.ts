@@ -37,6 +37,14 @@ interface WorkerScope {
 
 const scope = self as unknown as WorkerScope;
 
+/** A colour from the request, or null when it carries none. */
+function colourOf(value: unknown): { r: number; g: number; b: number; a: number } | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { r, g, b, a } = value as Record<string, unknown>;
+  const channel = (n: unknown) => Math.min(255, Math.max(0, Math.round(Number(n) || 0)));
+  return { r: channel(r), g: channel(g), b: channel(b), a: a === undefined ? 255 : channel(a) };
+}
+
 function videoOptions(opts: Record<string, unknown>, format: "mp4" | "webm"): VideoExportOptions {
   const fps = opts.fps as { num?: unknown; den?: unknown } | null | undefined;
   const video = opts.video as { bitrateKbps?: unknown } | null | undefined;
@@ -51,6 +59,7 @@ function videoOptions(opts: Record<string, unknown>, format: "mp4" | "webm"): Vi
       den: Math.max(1, Math.round(Number(fps?.den) || 1)),
     },
     transparent: opts.transparent === true,
+    background: colourOf(opts.background),
     sound: opts.sound !== false,
     scenes: Array.isArray(scenes) ? scenes.map((scene) => Number(scene)) : null,
     range:
