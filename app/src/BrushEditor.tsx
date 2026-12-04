@@ -29,7 +29,7 @@ interface BrushParam {
 }
 
 const PARAMS: BrushParam[] = [
-  { key: "size", label: "Size", min: 1, max: 120, step: 1, scale: 1, unit: " px" },
+  { key: "size", label: "Size", min: 1, max: 200, step: 1, scale: 1, unit: " px" },
   { key: "minSize", label: "Minimum size", min: 0, max: 40, step: 0.1, scale: 1, unit: " px" },
   { key: "opacity", label: "Opacity", min: 5, max: 100, step: 1, scale: 100, unit: "%" },
   { key: "flow", label: "Flow", min: 5, max: 100, step: 1, scale: 100, unit: "%" },

@@ -12,6 +12,7 @@ import { BrushEditor } from "./BrushEditor";
 import { hexToColor } from "./colour";
 import {
   addOwnBrush,
+  brushSlug,
   loadManifest,
   ownBrushesSnapshot,
   readLibraryBrush,
@@ -127,6 +128,11 @@ export function LibraryPanel({ onOpenTemplates }: { onOpenTemplates: () => void 
     try {
       const contents = await readPack(bytes);
       for (const file of contents.brushes) addOwnBrush(file.brush);
+      const firstBrush = contents.brushes[0];
+      if (firstBrush) {
+        setBrush(firstBrush.brush);
+        setSelectedBrush(`own:${brushSlug(firstBrush.brush.name)}`);
+      }
       const palette = contents.palettes[0];
       if (palette) applyPalette(palette.palette);
       const paper = contents.papers[0];
