@@ -1,47 +1,81 @@
 /**
- * The film strip: one cell per frame of the active plane, with the drawing's number in it.
+ * The film strip: one cell per frame of the active plane, with a thumbnail on the frame that
+ * exposes a drawing and a hold mark on the frames that continue it.
  *
  * A held drawing shows as a run of cells with the same number, which is how an exposure sheet
- * reads.
+ * reads. The strip is the fast way to flip: click a cell and the light table is on that frame.
  */
 
-import { activeScene, exposures, gotoFrame, useStore } from "./store";
+import { useEffect, useState } from "react";
+import { planeCells } from "./sheet";
+import { activePlane, activeScene, drawingName, gotoFrame, thumbnailUrl, useStore } from "./store";
+
+function FilmThumb({
+  scene,
+  frame,
+  drawing,
+  revision,
+}: {
+  scene: number;
+  frame: number;
+  drawing: number | null;
+  revision: number;
+}) {
+  const [src, setSrc] = useState("");
+
+  useEffect(() => {
+    setSrc(thumbnailUrl(scene, frame, drawing));
+  }, [scene, frame, drawing, revision]);
+
+  if (!src) return <span className="strip__thumb strip__thumb--empty" aria-hidden="true" />;
+  return <img className="strip__thumb" src={src} alt="" />;
+}
 
 export function SheetStrip() {
   const state = useStore();
   const film = state.film;
-  if (!film) return <div className="strip" data-testid="sheet-strip" />;
+  if (!film) return <div className="strip" data-testid="sheet-strip" aria-busy="true" />;
 
   const scene = activeScene(film);
-  const runs = exposures();
-  const cells: { frame: number; drawing: number | null }[] = [];
-  for (const run of runs) {
-    for (let offset = 0; offset < run.len; offset += 1) {
-      cells.push({ frame: run.start + offset, drawing: run.drawing });
-    }
-  }
-  const nameOf = (id: number | null) =>
-    id === null ? "" : (film.drawings.find((drawing) => drawing.id === id)?.name ?? "");
+  const plane = activePlane(film);
+  const cells = planeCells(plane, scene.length, (id) => drawingName(film, id));
 
   return (
     <div className="strip" data-testid="sheet-strip" role="listbox" aria-label="Film strip">
-      {cells.map((cell) => (
-        <button
-          key={cell.frame}
-          type="button"
-          role="option"
-          aria-selected={cell.frame === state.frame}
-          className={cell.frame === state.frame ? "strip__cell strip__cell--current" : "strip__cell"}
-          data-testid={`sheet-${cell.frame}`}
-          onClick={() => gotoFrame(cell.frame)}
-        >
-          <span className="strip__frame">{cell.frame + 1}</span>
-          <span className="strip__drawing">{nameOf(cell.drawing) || "·"}</span>
-        </button>
-      ))}
-      <span className="strip__length">
-        {scene.length} {scene.length === 1 ? "frame" : "frames"}
-      </span>
+      {cells.map((cell) => {
+        const label =
+          cell.drawing === null
+            ? `Frame ${cell.frame + 1}, empty`
+            : `Frame ${cell.frame + 1}, drawing ${cell.name}${cell.held ? ", held" : ""}`;
+        return (
+          <button
+            key={cell.frame}
+            type="button"
+            role="option"
+            aria-selected={cell.frame === state.frame}
+            aria-label={label}
+            className={cell.frame === state.frame ? "strip__cell strip__cell--current" : "strip__cell"}
+            data-testid={`sheet-${cell.frame}`}
+            onClick={() => gotoFrame(cell.frame)}
+          >
+            <span className="strip__frame">{cell.frame + 1}</span>
+            {cell.drawing !== null && !cell.held ? (
+              <FilmThumb
+                scene={scene.id}
+                frame={cell.frame}
+                drawing={cell.drawing}
+                revision={state.thumbRevision}
+              />
+            ) : (
+              <span
+                className={cell.held ? "strip__hold" : "strip__thumb strip__thumb--empty"}
+                aria-hidden="true"
+              />
+            )}
+            <span className="strip__drawing">{cell.drawing === null ? "—" : cell.held ? "‖" : cell.name}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

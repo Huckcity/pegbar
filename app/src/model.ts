@@ -268,6 +268,24 @@ export interface FillOpts {
   sampleAllChannels: boolean;
   feather: number;
   opacity: number;
+  /** How the fill's colour varies across the region; solid is the paint bucket. */
+  style: FillStyle;
+}
+
+export type FillStyle =
+  | { kind: "solid" }
+  | { kind: "gradient"; to: Color; angle: number; extent: number }
+  | { kind: "texture"; texture: number; strength: number };
+
+/** A run of frames on one plane to paint with the bucket. */
+export interface FillRun {
+  scene: number;
+  plane: number;
+  /** The first frame of the run. */
+  frame: number;
+  /** How many frames the run covers. */
+  frames: number;
+  channel: Channel;
 }
 
 export type ImportKind =
@@ -332,6 +350,25 @@ export interface Transform {
   d: number;
   tx: number;
   ty: number;
+}
+
+/** Where the camera is on a frame, as `session.poseAt` reports it. */
+export interface CameraPose {
+  x: number;
+  y: number;
+  zoom: number;
+  rotation: number;
+}
+
+/** A partial change to a plane, as `session.setPlane` takes it. */
+export interface PlaneChange {
+  name?: string;
+  depth?: number;
+  opacity?: number;
+  visible?: boolean;
+  locked?: boolean;
+  blend?: Blend;
+  offset?: Point;
 }
 
 /** A change the engine reported. The shape is `{ kind: payload }`. */

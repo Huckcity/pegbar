@@ -8,16 +8,22 @@
 import init, { WasmSession, formatVersion } from "../static/wasm/pegbar_wasm.js";
 import type {
   Brush,
+  CameraKey,
+  CameraPose,
   Channel,
   Color,
+  Cue,
   Entitlements,
   EngineEvent,
   ExposureView,
   ExportReport,
   FillOpts,
+  FillRun,
   Film,
   ImportOpts,
   Issue,
+  Palette,
+  PlaneChange,
   Point,
   RasterTarget,
   RenderOpts,
@@ -171,6 +177,10 @@ export class Engine {
     wrap(() => this.session.setSceneLength(scene, length));
   }
 
+  moveScene(scene: number, index: number): void {
+    wrap(() => this.session.moveScene(scene, index));
+  }
+
   slipPlane(scene: number, plane: number, by: number): void {
     wrap(() => this.session.slipPlane(scene, plane, by));
   }
@@ -183,7 +193,11 @@ export class Engine {
     wrap(() => this.session.removePlane(scene, plane));
   }
 
-  setPlane(scene: number, plane: number, change: Record<string, unknown>): void {
+  movePlane(scene: number, plane: number, index: number): void {
+    wrap(() => this.session.movePlane(scene, plane, index));
+  }
+
+  setPlane(scene: number, plane: number, change: PlaneChange): void {
     wrap(() => this.session.setPlane(scene, plane, change));
   }
 
@@ -217,6 +231,11 @@ export class Engine {
     wrap(() => this.session.fill(target, at, color, opts));
   }
 
+  /** Fill the same point on every distinct drawing a held run shows. */
+  fillRun(run: FillRun, at: Point, color: Color, opts: FillOpts): void {
+    wrap(() => this.session.fillRun(run, at, color, opts));
+  }
+
   addSwatch(name: string, color: Color): void {
     wrap(() => this.session.addSwatch(name, color));
   }
@@ -225,13 +244,38 @@ export class Engine {
     wrap(() => this.session.removeSwatch(index));
   }
 
+  setPalette(palette: Palette): void {
+    wrap(() => this.session.setPalette(palette));
+  }
+
   pick(drawing: number, at: Point): Color {
     return wrap(() => this.session.pick(drawing, at) as Color);
   }
 
   // camera
-  setKey(scene: number, key: Record<string, unknown>): void {
+  setKey(scene: number, key: CameraKey): void {
     wrap(() => this.session.setKey(scene, key));
+  }
+
+  removeKey(scene: number, frame: number): void {
+    wrap(() => this.session.removeKey(scene, frame));
+  }
+
+  setEase(scene: number, frame: number, ease: CameraKey["ease"]): void {
+    wrap(() => this.session.setEase(scene, frame, ease));
+  }
+
+  poseAt(scene: number, frame: number): CameraPose {
+    return wrap(() => this.session.poseAt(scene, frame) as CameraPose);
+  }
+
+  // cues
+  addCue(scene: number, cue: Cue): void {
+    wrap(() => this.session.addCue(scene, cue));
+  }
+
+  removeCue(scene: number, cue: number): void {
+    wrap(() => this.session.removeCue(scene, cue));
   }
 
   planeTransform(
@@ -320,6 +364,10 @@ export class Engine {
 
   entitlements(): Entitlements {
     return wrap(() => this.session.entitlements() as Entitlements);
+  }
+
+  clearLicence(): void {
+    this.session.clearLicence();
   }
 
   // events and clock

@@ -1,20 +1,41 @@
 /**
  * The application's state and the actions that change it.
  *
- * Every action goes through the engine and then refreshes the snapshot the interface renders
- * from. Nothing here reimplements engine behaviour: timing, pixels and files are the engine's.
+ * Every document change goes through the engine and then refreshes the snapshot the interface
+ * renders from. Nothing here reimplements engine behaviour: pixels, timing and files are the
+ * engine's. The studio owns the interface's own state — the active scene and plane, the brush in
+ * hand, the light table's settings — and the autosave schedule.
+ *
+ * The journal is written after every document step; a full project every thirty seconds. On
+ * start the last project is opened and the journal replayed, so a forced reload loses nothing
+ * that had finished.
  */
 
 import { useSyncExternalStore } from "react";
 import { Engine, EngineError, loadEngine } from "./engine";
+import { hexToColor } from "./colour";
+import { LICENCE_PUBLIC_KEY_BYTES } from "./licence-key";
+import {
+  readSession,
+  SessionWriter,
+  storageAvailable,
+  writeSession,
+  type AutoState,
+} from "./persist";
+import { exposureRuns, nextCueId, planHold, runAt, stepDrawing } from "./sheet";
 import type {
   Brush,
+  CameraKey,
   Channel,
   Color,
+  Cue,
+  CueKind,
   Entitlements,
   ExposureView,
   Film,
   ImportOpts,
+  OnionSkin,
+  Plane,
   Point,
   RenderOpts,
   Sample,
@@ -30,21 +51,48 @@ export interface State {
   frame: number;
   playing: boolean;
   onion: boolean;
+  /** The light table as the person has set it, over the film's own defaults. */
+  onionSkin: OnionSkin;
   tool: Tool;
   brush: Brush;
   eraser: Brush;
   color: Color;
   channel: Channel;
+  /** The scene being worked in. Held here so switching scenes keeps undo and the journal. */
+  scene: number | null;
+  /** The plane being worked on. */
+  plane: number | null;
   canUndo: boolean;
   canRedo: boolean;
   undoLabel: string | null;
   redoLabel: string | null;
   entitlements: Entitlements | null;
+  licenceError: string | null;
   status: string;
   /** Bumped on every engine change, so the canvas knows to repaint. */
   revision: number;
+  /** Bumped when drawings change, so thumbnails redraw without redrawing on every pointer move. */
+  thumbRevision: number;
+  /** True between the first and last sample of a stroke. */
+  painting: boolean;
   /** Export size as a fraction of the field: 1, 0.5 or 0.25. */
   exportScale: number;
+  /** Which film export the general Export button makes. */
+  exportFormat: "gif" | "pngSequence" | "spriteSheet";
+  /** A sprite sheet's atlas is ready for the second click. */
+  atlasReady: boolean;
+  /** Export with no paper behind the drawing. */
+  exportTransparent: boolean;
+  autosave: AutoState;
+  autosaveAt: number | null;
+  /** True after a manual Save: the browser copy waits for the next change. */
+  sessionCleared: boolean;
+  /** Journal entries waiting to be replayed after a crash. */
+  journalEntries: number;
+  /** Steps recovered from the journal when this session opened. */
+  recovered: number;
+  /** The first-run note, until a person has made their first mark. */
+  firstRun: boolean;
 }
 
 const PENCIL: Brush = {
@@ -89,11 +137,30 @@ const ERASER: Brush = {
 
 const INK: Color = { r: 28, g: 27, b: 24, a: 255 };
 
+const ONION: OnionSkin = {
+  before: 1,
+  after: 1,
+  opacity: 0.35,
+  previous: { r: 96, g: 130, b: 172, a: 255 },
+  next: { r: 206, g: 112, b: 64, a: 255 },
+  allPlanes: false,
+};
+
 let engine: Engine | null = null;
+let writer: SessionWriter | null = null;
 let stroke: number | null = null;
+let strokeDrawing: number | null = null;
 let strokeStarted = 0;
 let playHandle: number | null = null;
 let playStarted = 0;
+let initStarted = false;
+/** A manual Save handed the work to a file; the browser copy waits for the next change. */
+let sessionCleared = false;
+/** The atlas of the sprite sheet just exported, for the second click or the atlas button. */
+let lastAtlas: string | null = null;
+const thumbnailCache = new Map<number, string>();
+const repainters = new Set<() => void>();
+let paintHandle: number | null = null;
 
 const state: State = {
   ready: false,
@@ -102,19 +169,34 @@ const state: State = {
   frame: 0,
   playing: false,
   onion: true,
+  onionSkin: { ...ONION },
   tool: "pencil",
   brush: PENCIL,
   eraser: ERASER,
   color: INK,
   channel: "pencil",
+  scene: null,
+  plane: null,
   canUndo: false,
   canRedo: false,
   undoLabel: null,
   redoLabel: null,
   entitlements: null,
-  status: "Loading the engine",
+  licenceError: null,
+  status: "Warming up the light table",
   revision: 0,
+  thumbRevision: 0,
+  painting: false,
   exportScale: 1,
+  exportFormat: "gif",
+  atlasReady: false,
+  exportTransparent: false,
+  autosave: "idle",
+  autosaveAt: null,
+  sessionCleared: false,
+  journalEntries: 0,
+  recovered: 0,
+  firstRun: false,
 };
 
 const listeners = new Set<() => void>();
@@ -128,7 +210,28 @@ let published: State = { ...state };
 function emit(): void {
   state.revision += 1;
   published = { ...state };
+  schedulePaint();
   for (const listener of listeners) listener();
+}
+
+/** The light table asks to be repainted after a change; pointer moves and playback coalesce. */
+export function onRepaint(listener: () => void): () => void {
+  repainters.add(listener);
+  return () => repainters.delete(listener);
+}
+
+function schedulePaint(): void {
+  if (paintHandle !== null || repainters.size === 0) return;
+  paintHandle = requestAnimationFrame(() => {
+    paintHandle = null;
+    for (const listener of repainters) listener();
+  });
+}
+
+function paintNow(): void {
+  if (paintHandle !== null) cancelAnimationFrame(paintHandle);
+  paintHandle = null;
+  for (const listener of repainters) listener();
 }
 
 function subscribe(listener: () => void): () => void {
@@ -150,8 +253,12 @@ export function getState(): State {
   return published;
 }
 
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function fail(error: unknown): void {
-  state.error = error instanceof Error ? error.message : String(error);
+  state.error = messageOf(error);
   state.status = state.error;
   emit();
 }
@@ -172,47 +279,236 @@ function requireEngine(): Engine {
 }
 
 export function activeScene(film: Film): Scene {
-  const scene = film.scenes.find((candidate) => candidate.id === film.settings.activeScene);
-  return scene ?? film.scenes[0]!;
+  const chosen = film.scenes.find((candidate) => candidate.id === state.scene);
+  return (
+    chosen ??
+    film.scenes.find((candidate) => candidate.id === film.settings.activeScene) ??
+    film.scenes[0]!
+  );
 }
 
-export function activePlane(film: Film) {
+export function activePlane(film: Film): Plane {
   const scene = activeScene(film);
-  return scene.planes.find((plane) => plane.id === film.settings.activePlane) ?? scene.planes[0]!;
+  return scene.planes.find((plane) => plane.id === state.plane) ?? scene.planes[0]!;
 }
 
 /** The drawing shown on the current frame of the active plane. */
 export function currentDrawing(): number | null {
   const film = state.film;
-  if (!film || !engine) return null;
-  const scene = activeScene(film);
-  const plane = activePlane(film);
-  return engine.drawingAt(scene.id, plane.id, state.frame);
+  if (!film) return null;
+  return runAt(exposureRuns(activePlane(film)), state.frame)?.drawing ?? null;
 }
 
-function refresh(): void {
+/** The name a drawing is written under on the exposure sheet. */
+export function drawingName(film: Film | null, id: number | null): string {
+  if (film === null || id === null) return "";
+  return film.drawings.find((drawing) => drawing.id === id)?.name ?? String(id);
+}
+
+function syncActive(film: Film): void {
+  if (film.scenes.length === 0) return;
+  if (!film.scenes.some((candidate) => candidate.id === state.scene)) {
+    state.scene =
+      film.scenes.find((candidate) => candidate.id === film.settings.activeScene)?.id ??
+      film.scenes[0]!.id;
+  }
+  const scene = activeScene(film);
+  if (!scene.planes.some((candidate) => candidate.id === state.plane)) {
+    state.plane =
+      scene.planes.find((candidate) => candidate.id === film.settings.activePlane)?.id ??
+      scene.planes[0]?.id ??
+      null;
+  }
+}
+
+function autosaveFailed(error: unknown): void {
+  state.error = `Autosave failed: ${messageOf(error)}. Use Save to keep a copy.`;
+  state.status = state.error;
+  emit();
+}
+
+function persistJournal(): void {
+  if (!engine || !state.ready) return;
+  if (sessionCleared) {
+    // A manual Save cleared the browser copy; the first change since then has to start a new
+    // full session, or a reload would lose the work that came after the file was written. A
+    // stroke is not finished yet, so wait for its last sample.
+    if (!state.painting) writeFullSession();
+    return;
+  }
+  const entries = engine.journal();
+  state.journalEntries = entries.length;
+  void ensureWriter()
+    .enqueue(undefined, entries)
+    .catch(autosaveFailed);
+}
+
+function updateHistory(): void {
   if (!engine) return;
-  state.film = engine.film();
   state.canUndo = engine.canUndo();
   state.canRedo = engine.canRedo();
   state.undoLabel = engine.undoLabel();
   state.redoLabel = engine.redoLabel();
   state.entitlements = engine.entitlements();
-  const length = activeScene(state.film).length;
+}
+
+/**
+ * A structural change: drawings, exposures, scenes, planes or cues. Only here is the whole film
+ * fetched and parsed, because only here does its shape change.
+ */
+function refreshFilm(): void {
+  if (!engine) return;
+  lastAtlas = null;
+  state.atlasReady = false;
+  state.film = engine.film();
+  updateHistory();
+  const film = state.film;
+  syncActive(film);
+  const length = activeScene(film).length;
   if (state.frame >= length) state.frame = Math.max(0, length - 1);
+  for (const drawing of thumbnailCache.keys()) {
+    if (!film.drawings.some((candidate) => candidate.id === drawing)) {
+      thumbnailCache.delete(drawing);
+    }
+  }
   engine.drainEvents();
+  state.thumbRevision += 1;
+  persistJournal();
+  emit();
+  paintNow();
+}
+
+/**
+ * A pixel change or a history change: no film serialisation. The document's shape is the same,
+ * so the interface already has what it needs; only the canvas and the thumbnail change.
+ */
+function refreshLight(): void {
+  if (!engine) return;
+  lastAtlas = null;
+  state.atlasReady = false;
+  updateHistory();
+  engine.drainEvents();
+  state.thumbRevision += 1;
+  persistJournal();
+  emit();
+  paintNow();
+}
+
+function ensureWriter(): SessionWriter {
+  if (!writer) {
+    writer = new SessionWriter(writeSession, (auto, at) => {
+      state.autosave = auto;
+      if (at !== null) state.autosaveAt = at;
+      if (auto === "error") {
+        state.error = storageAvailable()
+          ? "The autosave could not be written. Use Save to keep a copy."
+          : "This browser does not offer IndexedDB, so autosave is off. Use Save to keep a copy.";
+        state.status = state.error;
+      }
+      emit();
+    });
+  }
+  return writer;
+}
+
+/**
+ * Write the whole project and clear the journal in the same transaction. The engine checkpoint
+ * happens first: if the tab dies before the write lands, the old project and its matching old
+ * journal are still on disk and still agree.
+ */
+function writeFullSession(): void {
+  if (!engine) return;
+  try {
+    const bytes = engine.save();
+    engine.checkpoint();
+    state.journalEntries = 0;
+    sessionCleared = false;
+    state.sessionCleared = false;
+    void ensureWriter()
+      .enqueue(bytes, [])
+      .catch(autosaveFailed);
+  } catch (error) {
+    fail(error);
+  }
+}
+
+/** The thirty-second autosave. A manual Save pauses it until the next change. */
+export function autosaveNow(): void {
+  if (!engine || !state.ready || sessionCleared) return;
+  writeFullSession();
+}
+
+const FIRST_RUN_KEY = "pegbar.firstRunDone";
+
+function firstRunSeen(): boolean {
+  try {
+    return window.localStorage.getItem(FIRST_RUN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markFirstRunSeen(): void {
+  state.firstRun = false;
+  try {
+    window.localStorage.setItem(FIRST_RUN_KEY, "1");
+  } catch {
+    // Storage can be off; the card will simply appear again next time.
+  }
+}
+
+/** The first-run note has been read or the first mark has been made. */
+export function dismissFirstRun(): void {
+  markFirstRunSeen();
+  state.status = "Pencil in hand. Draw the first line.";
   emit();
 }
 
-/** Load the engine and start a film. */
+/** Load the engine and open the last session, or start a new film. */
 export async function init(): Promise<void> {
+  if (initStarted) return;
+  initStarted = true;
   try {
     await loadEngine();
-    // A film starts as one sheet of paper: sheets are added as they are drawn.
-    engine = Engine.create(24, 1, 1920, 1080, 1);
+    let restored = false;
+    let recovered = 0;
+    try {
+      const saved = await readSession();
+      if (saved) {
+        engine = Engine.fromProject(saved.project);
+        restored = true;
+        if (saved.journal.length > 0) {
+          try {
+            recovered = engine.replayJournal(saved.journal);
+          } catch (error) {
+            state.error = `Your last session opened, but ${messageOf(error)}. Save a copy now.`;
+          }
+        }
+      }
+    } catch (error) {
+      engine = null;
+      state.error = `The last session could not be opened (${messageOf(error)}), so the studio started a new film.`;
+    }
+    if (!engine) engine = Engine.create(24, 1, 1920, 1080, 1);
+
+    state.recovered = recovered;
+    state.firstRun = !restored && !firstRunSeen();
     state.ready = true;
-    state.status = "Ready";
-    refresh();
+    state.onionSkin = { ...engine.film().settings.onion };
+    if (restored) {
+      state.scene = engine.film().settings.activeScene;
+      state.plane = engine.film().settings.activePlane;
+    }
+    state.status = restored
+      ? recovered > 0
+        ? `Recovered your last session: ${recovered} ${recovered === 1 ? "step" : "steps"} replayed`
+        : "Your last session is open"
+      : "Ready";
+
+    ensureWriter();
+    refreshFilm();
+    // Establish a full save straight away, so the first stroke has a project to sit on top of.
+    autosaveNow();
   } catch (error) {
     fail(error);
   }
@@ -232,6 +528,15 @@ function sampleFrom(x: number, y: number, event: PointerEvent): Sample {
   };
 }
 
+function ensureDrawing(scene: Scene, plane: Plane): { drawing: number; created: boolean } {
+  const engine_ = requireEngine();
+  const current = runAt(exposureRuns(plane), state.frame)?.drawing ?? null;
+  if (current !== null) return { drawing: current, created: false };
+  const drawing = engine_.newDrawing();
+  engine_.setExposure(scene.id, plane.id, state.frame, 1, drawing);
+  return { drawing, created: true };
+}
+
 /** Begin a stroke at a point in film pixels. */
 export function strokeStart(x: number, y: number, event: PointerEvent): void {
   guard(() => {
@@ -243,14 +548,17 @@ export function strokeStart(x: number, y: number, event: PointerEvent): void {
     strokeStarted = event.timeStamp;
 
     if (state.tool === "fill") {
-      let drawing = engine_.drawingAt(scene.id, plane.id, state.frame);
-      if (drawing === null) {
-        drawing = engine_.newDrawing();
-        engine_.setExposure(scene.id, plane.id, state.frame, 1, drawing);
-      }
+      const { drawing, created } = ensureDrawing(scene, plane);
       engine_.ensureChannel(drawing, state.channel);
-      engine_.fill(
-        { drawing, channel: state.channel },
+      const run = runAt(exposureRuns(plane), state.frame);
+      engine_.fillRun(
+        {
+          scene: scene.id,
+          plane: plane.id,
+          frame: run ? run.start : state.frame,
+          frames: run ? run.len : 1,
+          channel: state.channel,
+        },
         { x, y } as Point,
         state.color,
         {
@@ -260,27 +568,30 @@ export function strokeStart(x: number, y: number, event: PointerEvent): void {
           sampleAllChannels: true,
           feather: 0,
           opacity: 1,
+          style: { kind: "solid" },
         },
       );
+      thumbnailCache.clear();
       state.status = "Filled";
-      refresh();
+      markFirstRunSeen();
+      if (created) refreshFilm();
+      else refreshLight();
       return;
     }
 
-    let drawing = engine_.drawingAt(scene.id, plane.id, state.frame);
-    if (drawing === null) {
-      drawing = engine_.newDrawing();
-      engine_.setExposure(scene.id, plane.id, state.frame, 1, drawing);
-    }
+    const { drawing, created } = ensureDrawing(scene, plane);
     engine_.ensureChannel(drawing, state.channel);
     const brush = state.tool === "eraser" ? state.eraser : state.brush;
+    state.painting = true;
+    strokeDrawing = drawing;
     stroke = engine_.strokeBegin(
       { drawing, channel: state.channel },
       brush,
       state.color,
       sampleFrom(x, y, event),
     );
-    refresh();
+    if (created) refreshFilm();
+    else refreshLight();
   });
 }
 
@@ -289,7 +600,8 @@ export function strokeMove(x: number, y: number, event: PointerEvent): void {
   if (stroke === null) return;
   guard(() => {
     requireEngine().strokeExtend(stroke as number, sampleFrom(x, y, event));
-    emit();
+    // The canvas repaints on the next frame; no React render and no film serialisation.
+    schedulePaint();
   });
 }
 
@@ -299,8 +611,14 @@ export function strokeEnd(): void {
   guard(() => {
     requireEngine().strokeEnd(stroke as number);
     stroke = null;
+    state.painting = false;
+    if (strokeDrawing !== null) thumbnailCache.delete(strokeDrawing);
+    strokeDrawing = null;
     state.status = "Drawn";
-    refresh();
+    // The first-run card stays put until the stroke ends, so the paper does not move under the
+    // pointer during the very first line.
+    markFirstRunSeen();
+    refreshLight();
   });
 }
 
@@ -310,8 +628,10 @@ export function strokeCancel(): void {
   guard(() => {
     requireEngine().strokeCancel(stroke as number);
     stroke = null;
+    state.painting = false;
+    strokeDrawing = null;
     state.status = "Stroke cancelled";
-    refresh();
+    refreshLight();
   });
 }
 
@@ -320,10 +640,8 @@ export function strokeCancel(): void {
 /** The exposure runs of the active plane. */
 export function exposures(): ExposureView[] {
   const film = state.film;
-  if (!film || !engine) return [];
-  const scene = activeScene(film);
-  const plane = activePlane(film);
-  return engine.exposures(scene.id, plane.id);
+  if (!film) return [];
+  return exposureRuns(activePlane(film));
 }
 
 /**
@@ -331,11 +649,8 @@ export function exposures(): ExposureView[] {
  * in. Inserting at `frame + 1` would split a held drawing instead of following it.
  */
 function runEnd(): number {
-  const film = state.film;
-  if (!film) return state.frame + 1;
-  const run = exposures().find(
-    (candidate) => state.frame >= candidate.start && state.frame < candidate.start + candidate.len,
-  );
+  const runs = exposures();
+  const run = runAt(runs, state.frame);
   return run ? run.start + run.len : state.frame + 1;
 }
 
@@ -352,7 +667,8 @@ export function newSheet(): void {
     engine_.insertFrames(scene.id, plane.id, at, 1, drawing);
     state.frame = at;
     state.status = "New sheet";
-    refresh();
+    markFirstRunSeen();
+    refreshFilm();
   });
 }
 
@@ -365,16 +681,17 @@ export function duplicateSheet(): void {
     const scene = activeScene(film);
     const plane = activePlane(film);
     const at = runEnd();
-    const current = engine_.drawingAt(scene.id, plane.id, state.frame);
+    const current = runAt(exposureRuns(plane), state.frame)?.drawing ?? null;
     const drawing = current === null ? engine_.newDrawing() : engine_.duplicateDrawing(current);
     engine_.insertFrames(scene.id, plane.id, at, 1, drawing);
     state.frame = at;
     state.status = "Sheet duplicated";
-    refresh();
+    markFirstRunSeen();
+    refreshFilm();
   });
 }
 
-/** Hold this drawing for `count` more frames. */
+/** Hold this drawing for `count` more frames, filling blank sheet before adding any. */
 export function holdFrames(count: number): void {
   guard(() => {
     const film = state.film;
@@ -382,10 +699,21 @@ export function holdFrames(count: number): void {
     const engine_ = requireEngine();
     const scene = activeScene(film);
     const plane = activePlane(film);
-    const current = engine_.drawingAt(scene.id, plane.id, state.frame);
-    engine_.insertFrames(scene.id, plane.id, runEnd(), count, current);
-    state.status = `Held for ${count} more frames`;
-    refresh();
+    const plan = planHold(exposureRuns(plane), state.frame, count, scene.length);
+    if (!plan) {
+      engine_.insertFrames(scene.id, plane.id, runEnd(), count, null);
+      state.status = `Held for ${count} more ${count === 1 ? "frame" : "frames"}`;
+      refreshFilm();
+      return;
+    }
+    if (plan.fill > 0) {
+      engine_.setExposure(scene.id, plane.id, plan.runEnd, plan.fill, plan.drawing);
+    }
+    if (plan.insert > 0) {
+      engine_.insertFrames(scene.id, plane.id, plan.insertAt, plan.insert, plan.drawing);
+    }
+    state.status = `Held for ${count} more ${count === 1 ? "frame" : "frames"}`;
+    refreshFilm();
   });
 }
 
@@ -397,8 +725,271 @@ export function deleteFrames(count: number): void {
     const engine_ = requireEngine();
     const scene = activeScene(film);
     engine_.removeFrames(scene.id, state.frame, count);
-    state.status = `Removed ${count} frames`;
-    refresh();
+    state.status = `Removed ${count} ${count === 1 ? "frame" : "frames"}`;
+    refreshFilm();
+  });
+}
+
+/** Slide the active plane's exposures by `by` frames. */
+export function slipPlane(by: number): void {
+  guard(() => {
+    const film = state.film;
+    if (!film || by === 0) return;
+    const scene = activeScene(film);
+    const plane = activePlane(film);
+    requireEngine().slipPlane(scene.id, plane.id, by);
+    state.status = `Slipped ${plane.name} ${by > 0 ? "later" : "earlier"} by ${Math.abs(by)}`;
+    refreshFilm();
+  });
+}
+
+/** Add a plane above the current one and make it the plane being drawn on. */
+export function addPlane(): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const scene = activeScene(film);
+    const engine_ = requireEngine();
+    const id = engine_.addPlane(scene.id, `Plane ${scene.planes.length + 1}`);
+    state.plane = id;
+    state.status = "Plane added; draw the background on it";
+    refreshFilm();
+  });
+}
+
+/** Remove the active plane. */
+export function removePlane(): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const scene = activeScene(film);
+    if (scene.planes.length <= 1) {
+      throw new EngineError("invalid", "a scene needs at least one plane");
+    }
+    const plane = activePlane(film);
+    requireEngine().removePlane(scene.id, plane.id);
+    state.plane = null;
+    state.status = `Removed ${plane.name}`;
+    refreshFilm();
+  });
+}
+
+/** Move the active plane one place earlier (back) or later (forward) in the stack. */
+export function movePlane(direction: -1 | 1): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const scene = activeScene(film);
+    const plane = activePlane(film);
+    const index = scene.planes.findIndex((candidate) => candidate.id === plane.id);
+    const target = index + direction;
+    if (target < 0 || target >= scene.planes.length) return;
+    requireEngine().movePlane(scene.id, plane.id, target);
+    state.status = `Moved ${plane.name} ${direction < 0 ? "back" : "forward"}`;
+    refreshFilm();
+  });
+}
+
+/** Number the active plane's drawings down the exposure sheet: A1, A2, A3. */
+export function renumberDrawings(): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const scene = activeScene(film);
+    const plane = activePlane(film);
+    requireEngine().renumberDrawings(scene.id, plane.id);
+    state.status = `Renumbered ${plane.name}`;
+    refreshFilm();
+  });
+}
+
+export function selectPlane(plane: number): void {
+  state.plane = plane;
+  emit();
+}
+
+// ------------------------------------------------------------------ scenes
+
+export function selectScene(scene: number): void {
+  const film = state.film;
+  if (!film) return;
+  if (state.playing) stopPlay();
+  state.scene = scene;
+  state.plane = null;
+  state.frame = 0;
+  syncActive(film);
+  state.status = `Scene: ${activeScene(film).name}`;
+  thumbnailCache.clear();
+  state.thumbRevision += 1;
+  emit();
+  paintNow();
+}
+
+export function addScene(): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const engine_ = requireEngine();
+    const current = activeScene(film);
+    const id = engine_.addScene(`Scene ${film.scenes.length + 1}`, current.length, current.id);
+    state.scene = id;
+    state.plane = null;
+    state.frame = 0;
+    state.status = "Scene added";
+    refreshFilm();
+  });
+}
+
+export function removeScene(): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    if (film.scenes.length <= 1) {
+      throw new EngineError("invalid", "a film needs at least one scene");
+    }
+    const scene = activeScene(film);
+    requireEngine().removeScene(scene.id);
+    state.scene = null;
+    state.plane = null;
+    state.frame = 0;
+    state.status = `Removed ${scene.name}`;
+    refreshFilm();
+  });
+}
+
+export function renameScene(name: string): void {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return;
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const scene = activeScene(film);
+    if (scene.name === trimmed) return;
+    requireEngine().renameScene(scene.id, trimmed);
+    state.status = `Scene renamed to ${trimmed}`;
+    refreshFilm();
+  });
+}
+
+// ------------------------------------------------------------------ cues
+
+/** Add a dialogue, sound or note cue at the current frame. */
+export function addCue(kind: CueKind, text: string): boolean {
+  return (
+    guard(() => {
+      const film = state.film;
+      if (!film) return false;
+      const trimmed = text.trim();
+      if (trimmed.length === 0) throw new EngineError("invalid", "write what the cue says first");
+      const scene = activeScene(film);
+      const cue: Cue = {
+        id: nextCueId(scene),
+        frame: state.frame,
+        kind,
+        text: trimmed,
+        viseme: null,
+      };
+      requireEngine().addCue(scene.id, cue);
+      state.status = `Cue added at frame ${state.frame + 1}`;
+      refreshFilm();
+      return true;
+    }) ?? false
+  );
+}
+
+export function removeCue(id: number): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const scene = activeScene(film);
+    requireEngine().removeCue(scene.id, id);
+    state.status = "Cue removed";
+    refreshFilm();
+  });
+}
+
+// ------------------------------------------------------------------ camera
+
+function cameraKeyAt(film: Film): CameraKey | null {
+  const scene = activeScene(film);
+  return scene.camera.keys.find((key) => key.frame === state.frame) ?? null;
+}
+
+/** Put a camera key on this frame where the camera already is, so adding one does not jump. */
+export function keyCamera(): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const scene = activeScene(film);
+    const engine_ = requireEngine();
+    const pose = engine_.poseAt(scene.id, state.frame);
+    engine_.setKey(scene.id, {
+      frame: state.frame,
+      x: pose.x,
+      y: pose.y,
+      zoom: pose.zoom,
+      rotation: pose.rotation,
+      ease: "inOutSine",
+    });
+    state.status = `Camera key at frame ${state.frame + 1}`;
+    refreshFilm();
+  });
+}
+
+export function removeCameraKey(): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const scene = activeScene(film);
+    requireEngine().removeKey(scene.id, state.frame);
+    state.status = "Camera key removed";
+    refreshFilm();
+  });
+}
+
+function writeCameraKey(change: Partial<CameraKey>): void {
+  const film = state.film;
+  if (!film) return;
+  const scene = activeScene(film);
+  const engine_ = requireEngine();
+  const pose = engine_.poseAt(scene.id, state.frame);
+  const existing = cameraKeyAt(film);
+  engine_.setKey(scene.id, {
+    frame: state.frame,
+    x: existing?.x ?? pose.x,
+    y: existing?.y ?? pose.y,
+    zoom: existing?.zoom ?? pose.zoom,
+    rotation: existing?.rotation ?? pose.rotation,
+    ease: existing?.ease ?? "inOutSine",
+    ...change,
+  });
+}
+
+export function setCameraZoom(zoom: number): void {
+  guard(() => {
+    writeCameraKey({ zoom: Math.min(4, Math.max(0.25, zoom)) });
+    state.status = `Camera zoom ${Math.round(zoom * 100)}%`;
+    refreshFilm();
+  });
+}
+
+export function setCameraRotation(degrees: number): void {
+  guard(() => {
+    writeCameraKey({ rotation: degrees });
+    state.status = `Camera rotation ${Math.round(degrees)}°`;
+    refreshFilm();
+  });
+}
+
+export function setCameraEase(ease: CameraKey["ease"]): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const scene = activeScene(film);
+    if (!cameraKeyAt(film)) return;
+    requireEngine().setEase(scene.id, state.frame, ease);
+    state.status = `Camera ease: ${ease}`;
+    refreshFilm();
   });
 }
 
@@ -407,9 +998,22 @@ export function deleteFrames(count: number): void {
 export function gotoFrame(frame: number): void {
   const film = state.film;
   if (!film) return;
+  if (state.playing) stopPlay();
   const length = activeScene(film).length;
   state.frame = Math.min(Math.max(0, frame), Math.max(0, length - 1));
   emit();
+  paintNow();
+}
+
+export function stepFrames(by: number): void {
+  gotoFrame(state.frame + by);
+}
+
+export function stepDrawings(direction: -1 | 1): void {
+  const film = state.film;
+  if (!film) return;
+  if (state.playing) stopPlay();
+  gotoFrame(stepDrawing(exposures(), state.frame, direction));
 }
 
 function stopPlay(): void {
@@ -418,16 +1022,39 @@ function stopPlay(): void {
   state.playing = false;
 }
 
+/**
+ * The scene's clock. `session.frameAt` follows the document's stored active scene, which the
+ * studio keeps at the first scene while a person works in another; the studio's active scene is
+ * the one playing, so the clock is advanced from the film's own fps and the scene's length.
+ */
 function playTick(now: number): void {
   const film = state.film;
-  if (!film || !engine || !state.playing) return;
+  if (!film || !state.playing) return;
+  const scene = activeScene(film);
+  const fps = film.fps.num / film.fps.den;
   const elapsed = (now - playStarted) / 1000;
-  state.frame = engine.frameAt(elapsed, film.settings.loopPlayback);
-  emit();
+  const length = Math.max(1, scene.length);
+  const raw = Math.floor(elapsed * fps);
+  const looping = film.settings.loopPlayback;
+  const frame = looping ? raw % length : Math.min(raw, length - 1);
+  if (frame !== state.frame) {
+    state.frame = frame;
+    emit();
+    paintNow();
+  }
+  if (!looping && raw >= length - 1) {
+    stopPlay();
+    state.status = "End of scene";
+    emit();
+    paintNow();
+    return;
+  }
   playHandle = requestAnimationFrame(playTick);
 }
 
 export function togglePlay(): void {
+  const film = state.film;
+  if (!film) return;
   if (state.playing) {
     stopPlay();
     state.status = "Stopped";
@@ -447,7 +1074,12 @@ export function undo(): void {
   guard(() => {
     const label = requireEngine().undo();
     state.status = label ? `Undid ${label}` : "Nothing to undo";
-    refresh();
+    if (label === null) refreshLight();
+    else if (label === "Draw") {
+      // A pixel edit does not change the document's shape; only the drawings' thumbnails.
+      thumbnailCache.clear();
+      refreshLight();
+    } else refreshFilm();
   });
 }
 
@@ -455,7 +1087,11 @@ export function redo(): void {
   guard(() => {
     const label = requireEngine().redo();
     state.status = label ? `Redid ${label}` : "Nothing to redo";
-    refresh();
+    if (label === null) refreshLight();
+    else if (label === "Draw") {
+      thumbnailCache.clear();
+      refreshLight();
+    } else refreshFilm();
   });
 }
 
@@ -463,7 +1099,7 @@ export function redo(): void {
 
 export function setTool(tool: Tool): void {
   state.tool = tool;
-  state.status = `Tool: ${tool}`;
+  state.status = tool === "fill" ? "Fill: click inside a shape" : `Tool: ${tool}`;
   emit();
 }
 
@@ -477,9 +1113,24 @@ export function setBrushSize(size: number): void {
   emit();
 }
 
+/** Change a field of the brush in hand. */
+export function setBrush(patch: Partial<Brush>): void {
+  if (state.tool === "eraser") state.eraser = { ...state.eraser, ...patch };
+  else state.brush = { ...state.brush, ...patch };
+  emit();
+}
+
 export function setColor(color: Color): void {
   state.color = color;
   emit();
+}
+
+/** Set the colour from a hex field; returns false when the text is not a colour. */
+export function setColourHex(text: string): boolean {
+  const color = hexToColor(text);
+  if (!color) return false;
+  setColor(color);
+  return true;
 }
 
 export function setChannel(channel: Channel): void {
@@ -491,6 +1142,88 @@ export function setChannel(channel: Channel): void {
 export function toggleOnion(): void {
   state.onion = !state.onion;
   state.status = state.onion ? "Light table on" : "Light table off";
+  emit();
+  paintNow();
+}
+
+export function setOnionSkin(patch: Partial<OnionSkin>): void {
+  state.onionSkin = { ...state.onionSkin, ...patch };
+  emit();
+  paintNow();
+}
+
+export function resetOnionSkin(): void {
+  const film = state.film;
+  state.onionSkin = film ? { ...film.settings.onion } : { ...ONION };
+  emit();
+  paintNow();
+}
+
+// ------------------------------------------------------------------ palette
+
+export function selectSwatch(index: number): void {
+  const film = state.film;
+  const swatch = film?.palette.swatches[index];
+  if (!swatch) return;
+  state.color = swatch.color;
+  state.status = `${swatch.name} in hand`;
+  emit();
+}
+
+export function addSwatch(): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const name = `Colour ${film.palette.swatches.length + 1}`;
+    requireEngine().addSwatch(name, state.color);
+    state.status = `${name} added to the palette`;
+    refreshFilm();
+  });
+}
+
+export function removeSwatch(index: number): void {
+  guard(() => {
+    const film = state.film;
+    const swatch = film?.palette.swatches[index];
+    if (!swatch) return;
+    requireEngine().removeSwatch(index);
+    state.status = `${swatch.name} removed`;
+    refreshFilm();
+  });
+}
+
+// ------------------------------------------------------------------ licence
+
+/** Verify a licence key against the embedded public key and apply what it allows. */
+export function applyLicence(key: string): void {
+  try {
+    const trimmed = key.trim();
+    if (trimmed.length === 0) {
+      throw new EngineError("licence", "Paste the key from your receipt first");
+    }
+    const entitlements = requireEngine().setLicence(
+      trimmed,
+      LICENCE_PUBLIC_KEY_BYTES,
+      Math.floor(Date.now() / 1000),
+    );
+    state.entitlements = entitlements;
+    state.licenceError = null;
+    state.error = null;
+    state.status = `Licence accepted: ${entitlements.tier}`;
+    emit();
+  } catch (error) {
+    const message = messageOf(error);
+    state.licenceError = message;
+    state.status = message;
+    emit();
+  }
+}
+
+export function clearLicence(): void {
+  requireEngine().clearLicence();
+  state.entitlements = requireEngine().entitlements();
+  state.licenceError = null;
+  state.status = "Licence removed; the studio is on the free tier";
   emit();
 }
 
@@ -516,23 +1249,44 @@ function fileStem(film: Film): string {
   return title.length > 0 ? title : "film";
 }
 
-export function saveProject(): void {
-  guard(() => {
-    const film = state.film;
-    if (!film) return;
-    const bytes = requireEngine().save();
+/**
+ * Save the project as a file, and clear the browser copy.
+ *
+ * A manual Save is the moment the person has the work in their own hands. The file is written
+ * first; the IndexedDB session is then cleared in the same queue as the autosaves, so a reload
+ * after saving starts a new film and the file is opened from Open. The first change after the
+ * save writes a fresh full session, so autosave and crash recovery resume immediately.
+ */
+export async function saveProject(): Promise<void> {
+  const film = state.film;
+  if (!engine || !film) return;
+  try {
+    const bytes = engine.save();
+    engine.checkpoint();
+    state.journalEntries = 0;
+    sessionCleared = true;
+    state.sessionCleared = true;
+    await ensureWriter().enqueue(null, []);
     download(bytes, `${fileStem(film)}.pegbar`, "application/octet-stream");
-    state.status = `Saved ${bytes.length} bytes`;
+    state.status = `Saved ${bytes.length} bytes. Open the file to come back to it.`;
     emit();
-  });
+  } catch (error) {
+    fail(error);
+  }
 }
 
 export function openProject(bytes: Uint8Array): void {
   guard(() => {
     const warnings = requireEngine().open(bytes);
     state.frame = 0;
+    state.scene = null;
+    state.plane = null;
+    markFirstRunSeen();
+    state.onionSkin = { ...requireEngine().film().settings.onion };
     state.status = warnings.length > 0 ? `Opened with ${warnings.length} warnings` : "Opened";
-    refresh();
+    // Opening a file is not a journal entry; write the whole opened film as the new session.
+    sessionCleared = true;
+    refreshFilm();
   });
 }
 
@@ -550,7 +1304,7 @@ function exportOpts(format: string, overrides: Record<string, unknown> = {}): Re
     height,
     fps: null,
     loops: null,
-    transparent: false,
+    transparent: state.exportTransparent,
     quality: 90,
     watermark: false,
     sound: true,
@@ -566,51 +1320,129 @@ export function setExportScale(scale: number): void {
   emit();
 }
 
+/** Choose what the general Export button makes. */
+export function setExportFormat(format: State["exportFormat"]): void {
+  state.exportFormat = format;
+  emit();
+}
+
+export function setExportTransparent(transparent: boolean): void {
+  state.exportTransparent = transparent;
+  state.status = transparent ? "Exports will have a transparent background" : "Exports will have a paper background";
+  emit();
+}
+
 export function exportFilm(format: "gif" | "pngSequence" | "spriteSheet" | "pegbar"): void {
   guard(() => {
     const film = state.film;
     if (!film) return;
+    // A sprite sheet's atlas is a second file. The first click writes the sheet and keeps its
+    // atlas; the next click writes the atlas, so the two files never race each other in the
+    // browser's download queue.
+    if (format === "spriteSheet" && lastAtlas) {
+      const atlas = lastAtlas;
+      lastAtlas = null;
+      state.atlasReady = false;
+      download(new TextEncoder().encode(atlas), `${fileStem(film)}.json`, "application/json");
+      state.status = "Atlas JSON downloaded";
+      emit();
+      return;
+    }
     const { bytes, report } = requireEngine().export(exportOpts(format));
     const extension = format === "pngSequence" ? "zip" : format === "spriteSheet" ? "png" : format;
     download(bytes, `${fileStem(film)}.${extension}`, "application/octet-stream");
-    if (report.atlasJson) {
-      download(
-        new TextEncoder().encode(report.atlasJson),
-        `${fileStem(film)}.json`,
-        "application/json",
-      );
+    if (format === "spriteSheet" && report.atlasJson) {
+      lastAtlas = report.atlasJson;
+      state.atlasReady = true;
+      state.status = `Exported ${report.frames} frames. Click again for the atlas.`;
+    } else {
+      state.status = `Exported ${report.frames} frames`;
     }
-    state.status = `Exported ${report.frames} frames`;
     emit();
   });
 }
 
+/** Write the atlas of the sprite sheet last exported, without exporting the sheet again. */
+export function exportAtlas(): void {
+  const film = state.film;
+  if (!film || !lastAtlas) return;
+  download(new TextEncoder().encode(lastAtlas), `${fileStem(film)}.json`, "application/json");
+  state.status = "Atlas JSON downloaded";
+  emit();
+}
+
 export function importFile(bytes: Uint8Array, kind: ImportOpts["kind"], name: string): void {
   guard(() => {
-    const report = requireEngine().importInto(bytes, {
+    const film = state.film;
+    if (!film) return;
+    const engine_ = requireEngine();
+    const scene = activeScene(film);
+    const start = state.frame;
+    const hold = 2;
+    const before = new Set(film.drawings.map((drawing) => drawing.id));
+    const planes = new Set(scene.planes.map((plane) => plane.id));
+
+    const report = engine_.importInto(bytes, {
       kind,
-      scene: null,
+      scene: scene.id,
       plane: null,
-      startFrame: state.frame,
-      hold: 2,
+      startFrame: start,
+      hold,
       channel: state.channel,
       name,
     });
-    state.status = `Imported ${String(report["drawings"] ?? 0)} drawings`;
-    refresh();
+
+    // A sequence import is placed on a new plane. The importer clips each image to the scene
+    // length it found before the import, so a twelve-scan zip into a one-frame film would keep
+    // one exposure and throw the rest away. Grow the scene to the run the import describes and
+    // place every imported drawing at its hold; when the engine already did this, the calls are
+    // the same ones it made.
+    const importedKinds: ImportOpts["kind"][] = ["pngSequence", "image", "gif"];
+    const after = engine_.film();
+    const afterScene = after.scenes.find((candidate) => candidate.id === scene.id) ?? after.scenes[0];
+    const imported = after.drawings.filter((drawing) => !before.has(drawing.id));
+    if (afterScene && imported.length > 0 && importedKinds.includes(kind)) {
+      const frames = Number(report["frames"] ?? 0) || imported.length * hold;
+      const target = Math.max(afterScene.length, start + frames);
+      if (target > afterScene.length) engine_.setSceneLength(scene.id, target);
+      const targetPlane =
+        afterScene.planes.find((plane) => !planes.has(plane.id)) ??
+        afterScene.planes[afterScene.planes.length - 1];
+      if (targetPlane) {
+        imported.forEach((drawing, index) => {
+          engine_.setExposure(scene.id, targetPlane.id, start + index * hold, hold, drawing.id);
+        });
+      }
+    }
+
+    state.status = `Imported ${String(report["drawings"] ?? imported.length)} drawings`;
+    // The importer is not journalled; write the whole film so a reload keeps what came in.
+    sessionCleared = true;
+    refreshFilm();
   });
 }
 
 // ------------------------------------------------------------------ rendering
 
-/** How the editor renders a frame: overlays on, and the light table when it is switched on. */
-export function editorRenderOpts(film: Film): RenderOpts {
+/** The colour of the paper the light table sits under; the screen render is opaque paper. */
+const TABLE_PAPER: Color = { r: 242, g: 236, b: 221, a: 255 };
+
+/**
+ * How the editor renders a frame: paper behind everything, overlays on, and the light table when
+ * it is switched on. The screen render is opaque, so the engine's premultiplied pixels are also
+ * straight alpha and need no per-pixel conversion before they reach the canvas.
+ */
+function editorRenderOpts(
+  film: Film,
+  width = film.field.w,
+  height = film.field.h,
+): RenderOpts {
   return {
-    width: film.field.w,
-    height: film.field.h,
-    background: null,
-    paper: false,
-    onion: state.onion ? film.settings.onion : null,
+    width,
+    height,
+    background: TABLE_PAPER,
+    paper: true,
+    onion: state.onion ? { ...state.onionSkin } : null,
     channels: { pencil: true, ink: true, paint: true },
     reference: false,
     guides: true,
@@ -619,34 +1451,61 @@ export function editorRenderOpts(film: Film): RenderOpts {
   };
 }
 
-/** Render the current frame into a canvas. */
-export function paint(canvas: HTMLCanvasElement): void {
-  const film = state.film;
-  if (!film || !engine) return;
-  const scene = activeScene(film);
-  const pixels = engine.renderFrame(scene.id, state.frame, editorRenderOpts(film));
-  const [width, height] = engine.frameSize();
+/** Write an opaque RGBA8 frame into a canvas without walking the pixels in JavaScript. */
+function putPixels(
+  canvas: HTMLCanvasElement,
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+): void {
   if (width === 0 || height === 0) return;
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
   const context = canvas.getContext("2d");
   if (!context) return;
-  const image = context.createImageData(width, height);
-  const out = image.data;
-  // The engine hands over premultiplied pixels; a canvas wants straight alpha.
-  for (let i = 0; i < pixels.length; i += 4) {
-    const alpha = pixels[i + 3] ?? 0;
-    if (alpha === 0) {
-      out[i] = 0;
-      out[i + 1] = 0;
-      out[i + 2] = 0;
-      out[i + 3] = 0;
-      continue;
-    }
-    out[i] = Math.min(255, Math.round(((pixels[i] ?? 0) * 255) / alpha));
-    out[i + 1] = Math.min(255, Math.round(((pixels[i + 1] ?? 0) * 255) / alpha));
-    out[i + 2] = Math.min(255, Math.round(((pixels[i + 2] ?? 0) * 255) / alpha));
-    out[i + 3] = alpha;
-  }
+  // `new Uint8ClampedArray(pixels)` copies in native code; ImageData takes it as is. The frame
+  // is opaque, so premultiplied and straight alpha are the same values.
+  const image = new ImageData(new Uint8ClampedArray(pixels), width, height);
   context.putImageData(image, 0, 0);
+}
+
+/**
+ * Render the current frame into a canvas at the film's own resolution. The canvas is scaled down
+ * by CSS to fit the light table, but the pixels stay in film coordinates: the journeys and the
+ * measuring tools read them the way the film is written.
+ */
+export function paint(canvas: HTMLCanvasElement): void {
+  const film = state.film;
+  if (!film || !engine) return;
+  const scene = activeScene(film);
+  if (state.frame >= scene.length) return;
+  const width = film.field.w;
+  const height = film.field.h;
+  const pixels = engine.renderFrame(scene.id, state.frame, editorRenderOpts(film, width, height));
+  putPixels(canvas, pixels, width, height);
+}
+
+/** A small picture of a drawing, as a data URL, for the film strip. */
+export function thumbnailUrl(scene: number, frame: number, drawing: number | null): string {
+  const film = state.film;
+  if (!film || !engine || drawing === null) return "";
+  const hit = thumbnailCache.get(drawing);
+  if (hit !== undefined) return hit;
+  try {
+    const width = 144;
+    const height = Math.max(1, Math.round((width * film.field.h) / film.field.w));
+    const pixels = engine.renderFrame(
+      scene,
+      frame,
+      editorRenderOpts(film, width, height),
+    );
+    const canvas = document.createElement("canvas");
+    putPixels(canvas, pixels, width, height);
+    const url = canvas.toDataURL("image/png");
+    thumbnailCache.set(drawing, url);
+    return url;
+  } catch {
+    // A thumbnail is an aid; a frame that cannot be drawn small must not stop the studio.
+    return "";
+  }
 }

@@ -1,22 +1,49 @@
 /**
- * The studio: the light table, the tools beside it and the film strip under it.
+ * The studio: the light table in the middle, the tools on the left, the exposure sheet on the
+ * right, the scene list and the film strip along the bottom.
+ *
+ * Keys are handled here, from the same shortcut table the keyboard dialog renders.
  */
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { CameraLane } from "./CameraLane";
+import { ExposureSheet } from "./ExposureSheet";
+import { FirstRun } from "./FirstRun";
 import { LightTable } from "./LightTable";
+import { SceneList } from "./SceneList";
 import { SheetStrip } from "./SheetStrip";
+import { Shortcuts } from "./Shortcuts";
 import { Tools } from "./Tools";
-import { getState, gotoFrame, init, redo, togglePlay, undo, useStore } from "./store";
+import { isTypingTarget, shortcutFor } from "./shortcuts";
+import {
+  autosaveNow,
+  duplicateSheet,
+  getState,
+  holdFrames,
+  init,
+  newSheet,
+  redo,
+  setChannel,
+  setTool,
+  stepDrawings,
+  stepFrames,
+  toggleOnion,
+  togglePlay,
+  undo,
+  useStore,
+  type State,
+} from "./store";
 
 declare global {
   interface Window {
     /** A read-only view of the application state, for automated journeys to assert on. */
-    __pegbar?: { state: () => ReturnType<typeof getState> };
+    __pegbar?: { state: () => State };
   }
 }
 
 export function App() {
   const state = useStore();
+  const [keysOpen, setKeysOpen] = useState(false);
 
   useEffect(() => {
     window.__pegbar = { state: getState };
@@ -24,49 +51,189 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!state.ready) return;
+    const handle = window.setInterval(autosaveNow, 30_000);
+    return () => window.clearInterval(handle);
+  }, [state.ready]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      // A modal owns the keyboard while it is open (Escape closes it in the dialog itself).
+      if (document.querySelector("dialog[open]")) return;
+      if (isTypingTarget(event.target)) return;
       const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
-      if (event.key === " ") {
-        event.preventDefault();
-        togglePlay();
-      } else if (event.key === "ArrowRight") {
-        event.preventDefault();
-        gotoFrame(getState().frame + 1);
-      } else if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        gotoFrame(getState().frame - 1);
-      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
-        event.preventDefault();
-        if (event.shiftKey) redo();
-        else undo();
-      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") {
-        event.preventDefault();
-        redo();
+      if (
+        target instanceof HTMLInputElement &&
+        (event.key === " " || event.key.startsWith("Arrow"))
+      ) {
+        return;
+      }
+      if (target instanceof HTMLButtonElement && (event.key === " " || event.key === "Enter")) {
+        return;
+      }
+      const action = shortcutFor(event);
+      if (!action) return;
+      event.preventDefault();
+      switch (action) {
+        case "play":
+          togglePlay();
+          break;
+        case "prevFrame":
+          stepFrames(-1);
+          break;
+        case "nextFrame":
+          stepFrames(1);
+          break;
+        case "prevDrawing":
+          stepDrawings(-1);
+          break;
+        case "nextDrawing":
+          stepDrawings(1);
+          break;
+        case "undo":
+          undo();
+          break;
+        case "redo":
+          redo();
+          break;
+        case "newSheet":
+          newSheet();
+          break;
+        case "duplicateSheet":
+          duplicateSheet();
+          break;
+        case "hold":
+          holdFrames(1);
+          break;
+        case "pencil":
+          setTool("pencil");
+          break;
+        case "eraser":
+          setTool("eraser");
+          break;
+        case "fill":
+          setTool("fill");
+          break;
+        case "channelPencil":
+          setChannel("pencil");
+          break;
+        case "channelInk":
+          setChannel("ink");
+          break;
+        case "channelPaint":
+          setChannel("paint");
+          break;
+        case "lightTable":
+          toggleOnion();
+          break;
+        case "shortcuts":
+          setKeysOpen((open) => !open);
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const scene = state.film
+    ? (state.film.scenes.find((candidate) => candidate.id === state.scene) ??
+      state.film.scenes[0])
+    : null;
+  const autosave = state.sessionCleared
+    ? "Saved to file"
+    : !state.ready
+      ? "Autosave ready"
+      : state.autosave === "writing"
+        ? "Saving…"
+        : state.autosave === "error"
+          ? "Autosave off"
+          : state.autosaveAt !== null
+            ? `Autosaved ${new Date(state.autosaveAt).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+              })}`
+            : "Autosave ready";
+
   return (
     <div className="studio">
+      <a className="skip-link" href="#light-table">
+        Skip to the light table
+      </a>
+
       <header className="studio__head">
-        <h1>Pegbar</h1>
-        <p className="studio__status" data-testid="status" role="status">
-          {state.status}
-        </p>
+        <div className="wordmark">
+          <span className="wordmark__pegs" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
+          <h1>Pegbar</h1>
+        </div>
+        <p className="studio__tagline">Draw on paper. Time it on the sheet.</p>
+        <div className="studio__meta">
+          {state.film ? <span className="studio__film">{state.film.meta.title}</span> : null}
+          {scene ? (
+            <span className="studio__film">
+              {scene.name} · {scene.length} {scene.length === 1 ? "frame" : "frames"}
+            </span>
+          ) : null}
+          {state.recovered > 0 ? (
+            <span className="studio__recovered">
+              {state.recovered} {state.recovered === 1 ? "step" : "steps"} recovered
+            </span>
+          ) : null}
+          <p className={`save-chip save-chip--${state.autosave}`} title="Written to this browser after every step">
+            {autosave}
+          </p>
+          <p className="studio__status" data-testid="status" role="status" aria-live="polite">
+            {state.status}
+          </p>
+          <button type="button" className="button" onClick={() => setKeysOpen(true)}>
+            Keyboard <kbd>?</kbd>
+          </button>
+        </div>
       </header>
+
       {state.error ? (
-        <p className="studio__error" data-testid="error" role="alert">
-          {state.error}
-        </p>
+        <div className="studio__error" data-testid="error" role="alert">
+          <span>{state.error}</span>
+          <button
+            type="button"
+            className="button button--small"
+            onClick={() => window.location.reload()}
+          >
+            Reload the studio
+          </button>
+        </div>
       ) : null}
+
       <main className="studio__body">
         <Tools />
-        <LightTable />
+        <section className="stage" aria-label="Light table and camera">
+          {state.firstRun && state.ready ? <FirstRun onShowKeys={() => setKeysOpen(true)} /> : null}
+          <LightTable />
+          <CameraLane />
+        </section>
+        <ExposureSheet />
       </main>
-      <SheetStrip />
+
+      <footer className="studio__foot">
+        <SceneList />
+        <section className="strip-wrap" aria-labelledby="strip-title">
+          <header className="strip-head">
+            <h2 id="strip-title">Film strip</h2>
+            <p>
+              {scene ? `${scene.planes.length} ${scene.planes.length === 1 ? "plane" : "planes"}` : ""}
+              {" · "}click a frame to flip to it
+            </p>
+          </header>
+          <SheetStrip />
+        </section>
+      </footer>
+
+      <Shortcuts open={keysOpen} onClose={() => setKeysOpen(false)} />
     </div>
   );
 }
