@@ -2,6 +2,39 @@
 
 use pegbar_core::prelude::*;
 
+/// The thickest a cleanup will make a line. Heavier than this is a brush stroke, not a cleaned
+/// line, and it keeps the pass bounded when a script passes a silly number.
+const MAX_DILATE: f32 = 32.0;
+
+/// The smoothing amount, safe for a hostile or absent value.
+fn smooth_amount(opts: &CleanOpts) -> f32 {
+    if opts.smooth.is_finite() {
+        opts.smooth.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// The dilation amount, safe for a hostile or absent value.
+fn dilate_amount(opts: &CleanOpts) -> f32 {
+    if opts.dilate.is_finite() {
+        opts.dilate.clamp(0.0, MAX_DILATE)
+    } else {
+        0.0
+    }
+}
+
+/// How far a cleanup's kernels reach from the pigment they touch, in pixels.
+pub(crate) fn kernel_reach(opts: &CleanOpts) -> u32 {
+    let smooth = smooth_amount(opts);
+    let blur = if smooth > 0.0 {
+        (smooth * 2.0).round().max(1.0) as u32
+    } else {
+        0
+    };
+    blur + dilate_amount(opts).ceil() as u32
+}
+
 /// Threshold, smooth, thicken and recolour a channel's pixels.
 ///
 /// The order is the one the artist asks for: faint graphite goes first, the survivor's jaggies are
@@ -20,7 +53,7 @@ pub(crate) fn cleaned(before: &[u8], size: Size, opts: &CleanOpts) -> Vec<u8> {
 
     // 2. Smooth. A blur blended in by `smooth` takes the stair-steps off a hand-drawn edge without
     // moving the line's centre.
-    let smooth = opts.smooth.clamp(0.0, 1.0);
+    let smooth = smooth_amount(opts);
     if smooth > 0.0 {
         let radius = (smooth * 2.0).round().max(1.0) as i32;
         let blurred = box_blur(&work, size, radius);
@@ -35,7 +68,7 @@ pub(crate) fn cleaned(before: &[u8], size: Size, opts: &CleanOpts) -> Vec<u8> {
 
     // 3. Dilate. `dilate` is in pixels and may be fractional; the coverage ramp keeps the new edge
     // soft instead of stair-stepped.
-    let mut out = soft_dilate(&work, size, opts.dilate);
+    let mut out = soft_dilate(&work, size, dilate_amount(opts));
 
     // 4. Recolour. One ink colour, multiplied by each pixel's coverage.
     let ink = opts.color;

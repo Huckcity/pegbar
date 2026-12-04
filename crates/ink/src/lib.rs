@@ -9,6 +9,11 @@
 //! region between two lines stays fillable, and the bridge itself is painted by the fill so no
 //! hairline of paper is left showing through the flat.
 //!
+//! Cleanup, grain and recolour read and write a raster's dirty region rather than the whole field.
+//! A tiled canvas allocates nothing for paper that was never drawn, so those passes take the union
+//! of the rectangles written to the raster (falling back to the whole canvas if a caller has taken
+//! them) and never carry empty tiles into a buffer.
+//!
 //! With [`FillOpts::sample_all_channels`] (the default) the drawing is read as one picture: the
 //! ink of one channel stops a flat painted on another. Two colour models are kept: a fill's
 //! tolerance stays a per-channel difference in premultiplied RGBA, because that is what a paint
@@ -196,24 +201,35 @@ pub enum FillStyle {
     },
 }
 
-impl FillStyle {
-    /// The colour to lay down at a pixel.
-    fn colour_at(self, base: Color, x: u32, y: u32, origin: (f32, f32)) -> Color {
-        match self {
-            FillStyle::Solid => base,
-            FillStyle::Gradient { to, angle, extent } => {
-                let dx = x as f32 + 0.5 - origin.0;
-                let dy = y as f32 + 0.5 - origin.1;
-                let span = extent.max(1.0);
-                let t = ((dx * angle.cos() + dy * angle.sin()) / span).clamp(0.0, 1.0);
-                lerp_colour(base, to, t)
-            }
-            FillStyle::Texture { texture, strength } => {
-                let factor = grain::grain_multiplier(x, y, texture, strength);
-                let channel =
-                    |value: u8| (f32::from(value) * factor).round().clamp(0.0, 255.0) as u8;
-                Color::rgba(channel(base.r), channel(base.g), channel(base.b), base.a)
-            }
+/// The colour a fill lays down at one pixel of its region.
+///
+/// This is a free function rather than a method so the style type can move to the contract without
+/// taking the drawing code with it.
+pub(crate) fn fill_colour(
+    style: FillStyle,
+    base: Color,
+    x: u32,
+    y: u32,
+    origin: (f32, f32),
+) -> Color {
+    match style {
+        FillStyle::Solid => base,
+        FillStyle::Gradient { to, angle, extent } => {
+            let dx = x as f32 + 0.5 - origin.0;
+            let dy = y as f32 + 0.5 - origin.1;
+            let angle = if angle.is_finite() { angle } else { 0.0 };
+            let span = if extent.is_finite() {
+                extent.max(1.0)
+            } else {
+                1.0
+            };
+            let t = ((dx * angle.cos() + dy * angle.sin()) / span).clamp(0.0, 1.0);
+            lerp_colour(base, to, t)
+        }
+        FillStyle::Texture { texture, strength } => {
+            let factor = grain::grain_multiplier(x, y, texture, strength);
+            let channel = |value: u8| (f32::from(value) * factor).round().clamp(0.0, 255.0) as u8;
+            Color::rgba(channel(base.r), channel(base.g), channel(base.b), base.a)
         }
     }
 }
@@ -233,10 +249,49 @@ fn lerp_colour(from: Color, to: Color, t: f32) -> Color {
     )
 }
 
+/// The whole raster, for the flood fill, which may cross the canvas.
 fn read_all(raster: &dyn Raster) -> Result<Vec<u8>> {
     let mut out = vec![0u8; raster.size().area() as usize * 4];
     raster.read_rect(raster.size().as_rect(), &mut out)?;
     Ok(out)
+}
+
+/// Read one rectangle of a raster.
+pub(crate) fn read_rect(raster: &dyn Raster, rect: Rect) -> Result<Vec<u8>> {
+    let mut out = vec![0u8; rect.area() as usize * 4];
+    raster.read_rect(rect, &mut out)?;
+    Ok(out)
+}
+
+/// The region of a raster that can hold pigment: everything written to it.
+///
+/// A tiled canvas allocates nothing for a region that was never drawn, so a pass that walked the
+/// whole field would carry every empty tile. The dirty rectangles are the record of what was
+/// written; when a caller has taken them, fall back to the whole canvas rather than miss pigment.
+pub(crate) fn content_rect(raster: &dyn Raster) -> Option<Rect> {
+    let size = raster.size();
+    let mut union: Option<Rect> = None;
+    for rect in raster.dirty() {
+        let Some(rect) = rect.clamp_to(size) else {
+            continue;
+        };
+        union = Some(union.map_or(rect, |union| union.union(rect)));
+    }
+    match union {
+        Some(rect) => Some(rect),
+        None if !raster.is_blank() => Some(size.as_rect()),
+        None => None,
+    }
+}
+
+/// `rect` grown by `margin` pixels on every side and clamped to the canvas.
+pub(crate) fn grow(rect: Rect, margin: u32, size: Size) -> Rect {
+    let margin = margin as i32;
+    let x = (rect.x - margin).max(0);
+    let y = (rect.y - margin).max(0);
+    let right = (rect.right() + margin).min(size.w as i32);
+    let bottom = (rect.bottom() + margin).min(size.h as i32);
+    Rect::new(x, y, (right - x).max(0) as u32, (bottom - y).max(0) as u32)
 }
 
 /// How far a pixel is from the seed colour, as the largest channel difference.
@@ -257,15 +312,16 @@ pub(crate) fn line_mask(data: &[u8], size: Size) -> Vec<bool> {
     mask
 }
 
-/// The rectangle that covers every changed pixel, or `None` when nothing changed.
-fn changed_bounds(before: &[u8], after: &[u8], size: Size) -> Option<Rect> {
+/// The rectangle that covers every changed pixel of a `w` by `h` buffer, or `None` when nothing
+/// changed.
+fn changed_bounds(before: &[u8], after: &[u8], w: u32, h: u32) -> Option<Rect> {
     let mut min_x = u32::MAX;
     let mut min_y = u32::MAX;
     let mut max_x = 0u32;
     let mut max_y = 0u32;
-    for y in 0..size.h {
-        for x in 0..size.w {
-            let i = (y as usize * size.w as usize + x as usize) * 4;
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y as usize * w as usize + x as usize) * 4;
             if before[i..i + 4] != after[i..i + 4] {
                 min_x = min_x.min(x);
                 min_y = min_y.min(y);
@@ -284,33 +340,35 @@ fn changed_bounds(before: &[u8], after: &[u8], size: Size) -> Option<Rect> {
     })
 }
 
-fn rect_bytes(data: &[u8], size: Size, rect: Rect) -> Vec<u8> {
+/// Copy one rectangle out of a buffer `row_width` pixels wide.
+fn rect_bytes(data: &[u8], row_width: u32, rect: Rect) -> Vec<u8> {
     let mut out = vec![0u8; rect.area() as usize * 4];
     let row = rect.w as usize * 4;
     for y in 0..rect.h as usize {
-        let from = ((rect.y as usize + y) * size.w as usize + rect.x as usize) * 4;
+        let from = ((rect.y as usize + y) * row_width as usize + rect.x as usize) * 4;
         out[y * row..(y + 1) * row].copy_from_slice(&data[from..from + row]);
     }
     out
 }
 
-/// Write the changed pixels of a raster and return the op that reverts them.
-fn commit(
+/// Write the changed pixels of one rectangle and return the op that reverts them.
+pub(crate) fn commit(
     rasters: &mut dyn RasterStore,
     target: RasterTarget,
-    size: Size,
+    rect: Rect,
     before: &[u8],
     after: &[u8],
 ) -> Result<Op> {
     let mut patch = RasterPatch::new(target.drawing, target.channel);
-    if let Some(rect) = changed_bounds(before, after, size) {
-        let before_rect = rect_bytes(before, size, rect);
-        let after_rect = rect_bytes(after, size, rect);
+    if let Some(changed) = changed_bounds(before, after, rect.w, rect.h) {
+        let absolute = Rect::new(rect.x + changed.x, rect.y + changed.y, changed.w, changed.h);
+        let before_rect = rect_bytes(before, rect.w, changed);
+        let after_rect = rect_bytes(after, rect.w, changed);
         let raster = rasters
             .raster_mut(target.drawing, target.channel)
             .ok_or(PegbarError::NoSuchDrawing(target.drawing))?;
-        raster.write_rect(rect, &after_rect)?;
-        patch.push(rect, &before_rect, &after_rect)?;
+        raster.write_rect(absolute, &after_rect)?;
+        patch.push(absolute, &before_rect, &after_rect)?;
     }
     Ok(Op::RasterPatch(patch))
 }
@@ -344,14 +402,25 @@ impl Ink for Painter {
         target: RasterTarget,
         opts: &CleanOpts,
     ) -> Result<Op> {
-        let (size, before) = {
+        let (rect, before) = {
             let raster = rasters
                 .raster(target.drawing, target.channel)
                 .ok_or(PegbarError::NoSuchDrawing(target.drawing))?;
-            (raster.size(), read_all(raster)?)
+            let Some(content) = content_rect(raster) else {
+                return Ok(Op::RasterPatch(RasterPatch::new(
+                    target.drawing,
+                    target.channel,
+                )));
+            };
+            // The smoothing and dilation kernels reach a few pixels past the pigment; read that
+            // margin so the pass sees what it needs and writes back only what changed.
+            let reach = lines::kernel_reach(opts);
+            let rect = grow(content, reach.saturating_mul(2), raster.size());
+            let before = read_rect(raster, rect)?;
+            (rect, before)
         };
-        let after = lines::cleaned(&before, size, opts);
-        commit(rasters, target, size, &before, &after)
+        let after = lines::cleaned(&before, Size::new(rect.w, rect.h), opts);
+        commit(rasters, target, rect, &before, &after)
     }
 
     fn apply_grain(
@@ -361,14 +430,21 @@ impl Ink for Painter {
         texture: TextureId,
         strength: f32,
     ) -> Result<Op> {
-        let (size, before) = {
+        let (rect, before) = {
             let raster = rasters
                 .raster(target.drawing, target.channel)
                 .ok_or(PegbarError::NoSuchDrawing(target.drawing))?;
-            (raster.size(), read_all(raster)?)
+            let Some(content) = content_rect(raster) else {
+                return Ok(Op::RasterPatch(RasterPatch::new(
+                    target.drawing,
+                    target.channel,
+                )));
+            };
+            let before = read_rect(raster, content)?;
+            (content, before)
         };
-        let after = grain::grained(&before, size, texture, strength);
-        commit(rasters, target, size, &before, &after)
+        let after = grain::grained(&before, Size::new(rect.w, rect.h), texture, strength);
+        commit(rasters, target, rect, &before, &after)
     }
 
     fn set_palette(&mut self, film: &mut Film, palette: Palette) -> Result<Op> {
@@ -1276,5 +1352,129 @@ mod tests {
                 RecolourScope::Channel(DRAWING, Channel::Paint),
             )
             .is_err());
+    }
+    #[test]
+    fn cleanup_grain_and_recolour_read_only_the_dirty_region() {
+        let size = Size::new(64, 64);
+        let mut store = FlatStore::new();
+        store
+            .create(DRAWING, Channel::Pencil, size)
+            .expect("create");
+        // A stroke written through the raster: this is the drawing's dirty region.
+        let mut stroke = vec![0u8; 8 * 8 * 4];
+        for px in stroke.chunks_exact_mut(4) {
+            px.copy_from_slice(&[170, 170, 170, 255]);
+        }
+        store
+            .raster_of_mut(DRAWING, Channel::Pencil)
+            .expect("canvas")
+            .write_rect(Rect::new(10, 10, 8, 8), &stroke)
+            .expect("write");
+        // Pigment outside the dirty region, planted behind the raster's back. A pass that walked
+        // the whole field would carry it; a pass that reads the dirty region does not see it.
+        let outside = (50 * 64 + 50) * 4;
+        store
+            .raster_of_mut(DRAWING, Channel::Pencil)
+            .expect("canvas")
+            .pixels_mut()[outside..outside + 4]
+            .copy_from_slice(&[200, 200, 200, 40]);
+
+        let mut painter = Painter::new();
+        painter
+            .clean_lines(
+                &mut store,
+                RasterTarget {
+                    drawing: DRAWING,
+                    channel: Channel::Pencil,
+                },
+                &CleanOpts {
+                    threshold: 96,
+                    smooth: 0.0,
+                    dilate: 1.0,
+                    color: Color::BLACK,
+                },
+            )
+            .expect("clean");
+        {
+            let pixels = store
+                .raster_of(DRAWING, Channel::Pencil)
+                .expect("canvas")
+                .pixels();
+            assert_eq!(
+                &pixels[outside..outside + 4],
+                &[200, 200, 200, 40],
+                "clean_lines read outside the dirty region"
+            );
+            assert_eq!(
+                pixels[(12 * 64 + 12) * 4 + 3],
+                255,
+                "the stroke in the dirty region was not cleaned"
+            );
+        }
+
+        painter
+            .apply_grain(
+                &mut store,
+                RasterTarget {
+                    drawing: DRAWING,
+                    channel: Channel::Pencil,
+                },
+                TextureId(0),
+                1.0,
+            )
+            .expect("grain");
+        {
+            let pixels = store
+                .raster_of(DRAWING, Channel::Pencil)
+                .expect("canvas")
+                .pixels();
+            assert_eq!(
+                &pixels[outside..outside + 4],
+                &[200, 200, 200, 40],
+                "grain read outside the dirty region"
+            );
+        }
+
+        // The same for a recolour on a channel with a small dirty flat.
+        let mut store = FlatStore::new();
+        store.create(DRAWING, Channel::Paint, size).expect("create");
+        let mut flat = [255u8, 0, 0, 255].repeat(8 * 8);
+        store
+            .raster_of_mut(DRAWING, Channel::Paint)
+            .expect("canvas")
+            .write_rect(Rect::new(10, 10, 8, 8), &flat)
+            .expect("write");
+        let red = (50 * 64 + 50) * 4;
+        store
+            .raster_of_mut(DRAWING, Channel::Paint)
+            .expect("canvas")
+            .pixels_mut()[red..red + 4]
+            .copy_from_slice(&[255, 0, 0, 255]);
+        flat.clear();
+        let mut film = Film::new("t", Fps::new(24, 1), Field::new(64, 64, 96.0), 1);
+        painter
+            .recolour_near(
+                &mut film,
+                &mut store,
+                Color::rgb(255, 0, 0),
+                Color::rgb(0, 200, 0),
+                10.0,
+                RecolourScope::Channel(DRAWING, Channel::Paint),
+            )
+            .expect("recolour");
+        let pixels = store
+            .raster_of(DRAWING, Channel::Paint)
+            .expect("canvas")
+            .pixels();
+        assert_eq!(
+            &pixels[(12 * 64 + 12) * 4..(12 * 64 + 12) * 4 + 4],
+            &[0, 200, 0, 255],
+            "the flat in the dirty region was not recoloured"
+        );
+        assert_eq!(
+            &pixels[red..red + 4],
+            &[255, 0, 0, 255],
+            "recolour read outside the dirty region"
+        );
     }
 }

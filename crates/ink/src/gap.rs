@@ -35,6 +35,9 @@ pub(crate) fn close_gaps(mask: &[bool], size: Size, gap_close: u32) -> Closed {
         barrier: mask.to_vec(),
         bridge: vec![false; mask.len()],
     };
+    // A gap two dozen pixels wide is a shape, not a drawing error, and the scan is quadratic in
+    // the reach; stop well before it can be asked to walk the whole field.
+    let gap_close = gap_close.min(8);
     if gap_close == 0 || size.w < 3 || size.h < 3 {
         return closed;
     }

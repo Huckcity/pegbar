@@ -27,12 +27,21 @@ pub(crate) fn grain_at(x: u32, y: u32, texture: TextureId) -> f32 {
 
 /// The multiplier the paper applies to a pixel at `strength`, in `0..=1`.
 pub(crate) fn grain_multiplier(x: u32, y: u32, texture: TextureId, strength: f32) -> f32 {
-    1.0 - strength.clamp(0.0, 1.0) * (1.0 - grain_at(x, y, texture)) * GRAIN_DEPTH
+    let strength = if strength.is_finite() {
+        strength.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    1.0 - strength * (1.0 - grain_at(x, y, texture)) * GRAIN_DEPTH
 }
 
 /// Multiply the grain over the opaque pixels of `before`.
 pub(crate) fn grained(before: &[u8], size: Size, texture: TextureId, strength: f32) -> Vec<u8> {
-    let strength = strength.clamp(0.0, 1.0);
+    let strength = if strength.is_finite() {
+        strength.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let mut after = before.to_vec();
     if strength == 0.0 {
         return after;

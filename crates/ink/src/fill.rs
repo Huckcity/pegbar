@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use pegbar_core::prelude::*;
 
 use crate::gap::close_gaps;
-use crate::{commit, distance, line_mask, read_all, FillStyle, LINE_ALPHA};
+use crate::{commit, distance, fill_colour, line_mask, read_all, FillStyle, LINE_ALPHA};
 
 /// Flood a region of `target` with a colour and return the op that reverts it.
 pub(crate) fn fill(
@@ -105,7 +105,11 @@ pub(crate) fn fill(
     // paper showing through the flat.
     plug(&closed.bridge, &mut filled, size);
 
-    let opacity = opts.opacity.clamp(0.0, 1.0);
+    let opacity = if opts.opacity.is_finite() {
+        opts.opacity.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     let feather = opts.feather.max(0.0);
     let weights = if feather > 0.0 {
         Some(feather_weights(&filled, size, feather))
@@ -126,16 +130,15 @@ pub(crate) fn fill(
         }
         let x = (index % size.w as usize) as u32;
         let y = (index / size.w as usize) as u32;
-        let paint = style
-            .colour_at(color, x, y, (x0 as f32 + 0.5, y0 as f32 + 0.5))
-            .premultiplied();
+        let paint =
+            fill_colour(*style, color, x, y, (x0 as f32 + 0.5, y0 as f32 + 0.5)).premultiplied();
         for (c, target_byte) in px.iter_mut().enumerate() {
             *target_byte = (f32::from(paint[c]) * alpha + f32::from(*target_byte) * (1.0 - alpha))
                 .round()
                 .clamp(0.0, 255.0) as u8;
         }
     }
-    commit(rasters, target, size, &before, &after)
+    commit(rasters, target, size.as_rect(), &before, &after)
 }
 
 /// The four-connected region of pixels within `tolerance` of `seed` that the barrier does not cut

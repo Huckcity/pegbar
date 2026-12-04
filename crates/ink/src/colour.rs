@@ -8,7 +8,7 @@
 
 use pegbar_core::prelude::*;
 
-use crate::{commit, read_all};
+use crate::{commit, content_rect, read_rect};
 
 /// The perceptual distance between two colours, CIE76 ΔE in CIELAB (0 is identical, 100 is
 /// opposite).
@@ -53,14 +53,15 @@ pub(crate) fn recolour(
 ) -> Result<Op> {
     let mut ops = Vec::new();
     for (drawing, channel) in targets(film, rasters, scope)? {
-        let size = rasters
-            .size(drawing, channel)
-            .ok_or(PegbarError::NoSuchDrawing(drawing))?;
-        let before = {
+        let (rect, before) = {
             let raster = rasters
                 .raster(drawing, channel)
                 .ok_or(PegbarError::NoSuchDrawing(drawing))?;
-            read_all(raster)?
+            let Some(content) = content_rect(raster) else {
+                continue;
+            };
+            let before = read_rect(raster, content)?;
+            (content, before)
         };
         let mut after = before.clone();
         for (index, px) in after.chunks_exact_mut(4).enumerate() {
@@ -78,7 +79,7 @@ pub(crate) fn recolour(
         let op = commit(
             rasters,
             RasterTarget { drawing, channel },
-            size,
+            rect,
             &before,
             &after,
         )?;
