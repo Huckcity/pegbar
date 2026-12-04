@@ -7,6 +7,9 @@ export const PRODUCT = {
   url: 'https://pegbar.app',
   support: 'support@pegbar.app',
   appPath: '/app/',
+  // The gallery of films made in Pegbar, on the films Worker. It moves to the product domain
+  // when the operator registers one.
+  gallery: 'https://pegbar-films.adam-p-gibbons.workers.dev/gallery',
   // The sandbox payment link from the publish workstream. It is Stripe-hosted, so the buy button
   // works with nothing running on our side. Replace it with the live link when Adam approves
   // live Stripe objects.

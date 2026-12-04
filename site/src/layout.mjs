@@ -57,7 +57,7 @@ ${jsonld.map(ld).join('\n')}${jsonld.length ? '\n' : ''}<script src="/err.js" de
 <header class="bar">
   <div class="wrap bar__inner">
     <a class="brand" href="/">${mark()}<span>${esc(PRODUCT.name)}</span></a>
-    <nav class="bar__nav" aria-label="Site">${navLinks(path)}<a href="/#prices">Prices</a></nav>
+    <nav class="bar__nav" aria-label="Site">${navLinks(path)}<a href="/#prices">Prices</a><a href="${esc(PRODUCT.gallery)}">Gallery</a></nav>
     <a class="buy buy--small" href="${esc(PRODUCT.proLink)}">Buy Pro, ${esc(PRODUCT.prices.pro)}</a>
   </div>
 </header>
@@ -74,7 +74,7 @@ ${body}
       <a href="/start/">Getting started</a>
       <a href="/manual/">Manual</a>
       <a href="/switch/">Moving from Harmony or Animate</a>
-      <a href="/#prices">Prices</a>
+      <a href="/#prices">Prices</a><a href="${esc(PRODUCT.gallery)}">Gallery</a>
       <a href="/terms/">Terms</a>
       <a href="/privacy/">Privacy</a>
       <a href="mailto:${esc(PRODUCT.support)}">${esc(PRODUCT.support)}</a>
