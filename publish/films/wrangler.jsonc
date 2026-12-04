@@ -19,7 +19,16 @@
       "bucket_name": "pegbar-films"
     }
   ],
+  // The pages' fonts and icon. The Worker answers every request first and passes on
+  // only the files it lists (STATIC_FILES in src/index.js), under its own headers.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
   "vars": {
-    "PUBLIC_ORIGIN": "https://pegbar-films.adam-p-gibbons.workers.dev"
+    "PUBLIC_ORIGIN": "https://pegbar-films.adam-p-gibbons.workers.dev",
+    // The product site the pages link back to; its studio is at /app/.
+    "SITE_ORIGIN": "https://pegbar-site.adam-p-gibbons.workers.dev"
   }
 }

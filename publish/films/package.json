@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "wrangler dev --local --port 8788",
     "test": "node --test test/*.test.mjs",
-    "check": "node --check src/index.js && node --check src/db.js && node --check src/pages.js && node --check src/player-script.js && node --check src/util.js && node --check test/world.mjs && node --check test/upload.test.mjs && node --check test/pages.test.mjs && node --check test/limits.test.mjs && node --check test/manage.test.mjs"
+    "check": "node --check src/index.js && node --check src/db.js && node --check src/pages.js && node --check src/player-script.js && node --check src/styles.js && node --check src/util.js && node --check test/world.mjs && node --check test/upload.test.mjs && node --check test/pages.test.mjs && node --check test/limits.test.mjs && node --check test/manage.test.mjs && node --check test/identity.test.mjs && node --check tools/preview.mjs && node --check tools/shoot.mjs",
+    "preview": "node tools/preview.mjs",
+    "shoot": "node tools/shoot.mjs"
   }
 }
