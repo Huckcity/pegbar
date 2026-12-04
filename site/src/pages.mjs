@@ -462,7 +462,7 @@ const manualSections = [
     title: 'Licence and tiers',
     body: `<p>The whole studio is free: every tool, sound, the camera, reference planes, lip-sync, every export format, templates, the library and publishing. Free exports are up to ${FREE_LINES} pixels high, which is Two-thirds on the standard field, and carry a small “Made with Pegbar” mark in the corner.</p>
 <p>Pro is ${PRODUCT.prices.pro} once. It takes the mark off and raises exports to ${PRO_LINES} pixels high, which adds Field size and Double. The key arrives by email after checkout. Paste it into the Licence panel in the Film tab. The studio checks it in the browser and remembers it.</p>
-<p>Studio, at ${PRODUCT.prices.studio} per seat per month, is planned and not on sale yet. Accounts with films synced across devices, review comments pinned to a frame, the desktop app and scripting are planned too, and none of them is in the studio today. The Licence panel has lines for the desktop app, scripting and Studio features. They describe the licence, and those features are not in the studio yet.</p>`,
+<p>Studio, at ${PRODUCT.prices.studio} per seat per month, is planned and not on sale yet. Accounts with films synced across devices, review comments pinned to a frame, the desktop app and scripting are planned too, and none of them is in the studio today.</p>`,
   },
   {
     id: 'keyboard',
