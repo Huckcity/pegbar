@@ -11,7 +11,7 @@ const WWW = `www.${APEX}`;
 // Worker replaces the header for the studio's paths, so exactly one policy applies there.
 const STUDIO_CSP =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
-  "img-src 'self' data: blob:; connect-src 'self' blob:; worker-src 'self' blob:; font-src 'self'; " +
+  "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; font-src 'self'; " +
   "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 export default {
@@ -32,6 +32,9 @@ export default {
     if (url.pathname.startsWith('/app/')) {
       out.headers.delete('Content-Security-Policy');
       out.headers.set('Content-Security-Policy', STUDIO_CSP);
+      // The studio records sound with the microphone, so its own paths allow it; the rest of the
+      // site has no use for one and stays shut.
+      out.headers.set('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
     }
     return out;
   },

@@ -225,8 +225,27 @@ test('the app has its own CSP and the site policy stays strict', () => {
   assert.ok(headers.includes('/app/*'));
   assert.ok(headers.includes("script-src 'self' 'wasm-unsafe-eval'"));
   assert.ok(headers.includes("style-src 'self' 'unsafe-inline'"));
+  assert.ok(headers.includes("media-src 'self' blob:"));
   assert.ok(headers.includes("connect-src 'self' blob:"));
   assert.ok(headers.includes("object-src 'none'"));
+});
+
+test("the studio's own paths allow blob media and the microphone, and the site does not", async () => {
+  const env = {
+    ASSETS: {
+      fetch: async () => new Response('<html>studio</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+    },
+  };
+  // A video imported onto a reference plane is a blob: media element, and a sound take is the
+  // microphone. The site-wide policy refuses both, so the Worker has to say otherwise for the
+  // studio's paths or those two features are dead on the deployed site and alive everywhere else.
+  const studio = await worker.fetch(new Request('https://pegbar.app/app/'), env);
+  assert.match(studio.headers.get('content-security-policy'), /media-src 'self' blob:/);
+  assert.equal(studio.headers.get('permissions-policy'), 'camera=(), microphone=(self), geolocation=()');
+
+  const site = await worker.fetch(new Request('https://pegbar.app/'), env);
+  assert.equal(site.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
+  assert.equal(site.headers.get('content-security-policy'), null);
 });
 
 test('the Worker config has observability and the lookout tail consumer', () => {
