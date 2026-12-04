@@ -83,11 +83,18 @@ Test ids to provide: `sound-panel`, `track-add`, `track-remove`, `clip-add`, `re
 1. MP4 export: encode each rendered frame with WebCodecs `VideoEncoder` (H.264), collect the
    chunks, and hand them to `WasmMp4Muxer` with the `avcC` description from the first chunk's
    metadata. Audio goes through `AudioEncoder` (AAC) when the film has sound.
+   **Codecs:** the journey rig drives Playwright's bundled Chromium, which has no H.264 or AAC
+   encoder. Ask `VideoEncoder.isConfigSupported` and `AudioEncoder.isConfigSupported`: use H.264
+   and AAC when both are there, and otherwise VP9 video and Opus audio in the same MP4 container,
+   which `WasmMp4Muxer` also takes. The MP4 journey launches the installed Chrome
+   (`channel: "chrome"`) so the H.264 path is the one proven.
 2. WebM with alpha: encode the colour frames and the alpha frames as two VP9 streams and hand both
    to `WasmWebmMuxer.addFrameWithAlpha`.
 3. Video reference import: decode a video file in the browser to frames, add a reference plane
    with `engine.addReferencePlane`, and import the frames onto it as a sequence. A reference is
-   drawn under the working plane and never in an export.
+   drawn under the working plane and never in an export. The rig's fixture is
+   `journeys/fixtures/rotoscope.webm` (VP9, 320×180, 12 fps, 24 frames): Chromium decodes VP9
+   without proprietary codecs, so that journey needs no special browser.
 4. The export panel offers `mp4` and `webm`; the import panel accepts a video file.
 
 Test ids to provide: `export-format` values `mp4` and `webm`, `import-video`,
