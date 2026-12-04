@@ -1,5 +1,5 @@
 // The pages. Copy is plain and complete; every price and capability comes from docs/CHARTER.md.
-import { PRODUCT, LEGAL_SELLER, LEGAL_ADDRESS } from './config.mjs';
+import { PRODUCT, MAKES, LEGAL_SELLER, LEGAL_ADDRESS } from './config.mjs';
 import { TIERS } from './tiers.mjs';
 import { bounceSheet } from './layout.mjs';
 
@@ -49,9 +49,26 @@ function exposureTable() {
 </div>`;
 }
 
+function makes() {
+  return `<section class="section wrap" id="make" aria-labelledby="make-title">
+  <div class="section__number">03</div>
+  <div class="section__body">
+    <h2 id="make-title">What you can make</h2>
+    <p class="lede">Each of these has a page of its own, with the steps in the studio and something that was made that way.</p>
+    <ul class="makes">${MAKES.map(
+      (m, i) => `<li><a href="${m.path}">
+        <span class="makes__n">${String(i + 1).padStart(2, '0')}</span>
+        <span class="makes__name">${m.nav}</span>
+        <span class="makes__text">${m.text}</span>
+      </a></li>`,
+    ).join('')}</ul>
+  </div>
+</section>`;
+}
+
 function pricing() {
   return `<section class="section wrap" id="prices" aria-labelledby="prices-title">
-  <div class="section__number">05</div>
+  <div class="section__number">06</div>
   <div class="section__body">
     <h2 id="prices-title">Prices</h2>
     <p class="lede">Free is a working studio, Pro is one payment, and Studio is for a team.</p>
@@ -168,8 +185,9 @@ export function home() {
     </div>
   </div>
 </section>
+${makes()}
 <section class="section wrap" id="film" aria-labelledby="film-title">
-  <div class="section__number">03</div>
+  <div class="section__number">04</div>
   <div class="section__body">
     <h2 id="film-title">A film is a stack of sheets</h2>
     <div class="two-col two-col--wide">
@@ -183,7 +201,7 @@ export function home() {
   </div>
 </section>
 <section class="section wrap" id="who" aria-labelledby="who-title">
-  <div class="section__number">04</div>
+  <div class="section__number">05</div>
   <div class="section__body">
     <h2 id="who-title">Who it is for</h2>
     <div class="three-col">
@@ -204,7 +222,7 @@ export function home() {
 </section>
 ${pricing()}
 <section class="section section--last wrap" id="start" aria-labelledby="start-title">
-  <div class="section__number">06</div>
+  <div class="section__number">07</div>
   <div class="section__body">
     <div class="closing">
       <div>
@@ -395,13 +413,32 @@ const mapping = [
   ['Tween', 'Motion tween', 'Not carried across'],
 ];
 
+// What the two applications cost, from the price pages read for docs/PICK.md.
+const costs = [
+  ['Adobe Animate', 'US$22.99 a month, billed annually', 'In maintenance mode, with no new features. Windows and macOS.'],
+  ['Toon Boom Harmony', 'Essentials £25 a month or £207 a year. Advanced £63 a month or £484 a year. Premium £114 a month or £926 a year.', 'Subscription only, with no free tier.'],
+  ['Pegbar', `Free to use. Pro is ${PRODUCT.prices.pro} once.`, 'Runs in a browser tab, in Chrome or Chromium.'],
+];
+
 export function switching() {
   return `<section class="page-head wrap">
-  <p class="kicker">Moving from another studio</p>
-  <h1>Harmony and Animate, piece by piece</h1>
-  <p class="lede">Pegbar is built from paper and pegs. The work you draw is the same; the names change. This page maps the parts and gives the export path for each application.</p>
+  <p class="kicker">An Adobe Animate alternative</p>
+  <h1>Moving from Adobe Animate or Toon Boom Harmony to Pegbar</h1>
+  <p class="lede">Pegbar is a hand-drawn animation studio that runs in a browser tab, built from paper and pegs. If your work in Animate or Harmony is drawn frame by frame, the drawings move across and the names change. This page gives the prices, maps the parts and shows how to bring the drawings in.</p>
+  <div class="actions"><a class="buy" href="${PRODUCT.appPath}">Open the studio</a><a class="link-arrow" href="#bring">Bring the drawings across</a></div>
 </section>
 <div class="wrap prose-page">
+  <section aria-labelledby="cost-title">
+    <h2 id="cost-title">What each one costs</h2>
+    <div class="table-wrap">
+      <table class="map map--costs">
+        <thead><tr><th scope="col">Application</th><th scope="col">Price</th><th scope="col">Worth knowing</th></tr></thead>
+        <tbody>${costs.map(([name, price, note]) => `<tr><td data-label="Application">${name}</td><td data-label="Price">${price}</td><td data-label="Worth knowing">${note}</td></tr>`).join('')}</tbody>
+      </table>
+    </div>
+    <p class="exposure-note"><span class="pencil-tick"></span> <span>Adobe’s and Toon Boom’s prices are from their own price pages, <a href="https://www.adobe.com/products/animate.html">adobe.com</a> and <a href="https://shop.toonboom.com/en/products/harmony">shop.toonboom.com</a>, in December 2026. Adobe’s <a href="https://helpx.adobe.com/animate/desktop/kb/maintenance-mode.html">maintenance mode notice</a> is on its help site.</span></p>
+    <p>Pegbar is for drawing every frame. Symbols, motion tweens and rigs have no counterpart in it, so a film built from tweened symbols comes across as finished frames. A film that was drawn frame by frame comes across as the drawings it is made of.</p>
+  </section>
   <section aria-labelledby="map-title">
     <h2 id="map-title">What maps to what</h2>
     <div class="table-wrap">
@@ -412,7 +449,7 @@ export function switching() {
     </div>
     <p class="exposure-note"><span class="pencil-tick"></span> The first three rows are the ones to learn. A plane is a stack of drawings, and the exposure sheet is where the drawings are timed.</p>
   </section>
-  <section aria-labelledby="bring-title">
+  <section id="bring" aria-labelledby="bring-title">
     <h2 id="bring-title">Bring the drawings across</h2>
     <div class="two-col">
       <div>
@@ -421,8 +458,8 @@ export function switching() {
           <li>Open the scene and choose File, then Export, then Movie.</li>
           <li>Choose PNG Sequence. Turn on a transparent background if the artwork needs it.</li>
           <li>Write the frames to a folder at 1920 by 1080 pixels.</li>
-          <li>In Pegbar, open the studio and choose Import PNG. The image lands on the current frame with a two-frame hold.</li>
-          <li>Move to the next frame and import the next drawing. Rebuild the timing with Hold 1 and Hold 2.</li>
+          <li>Put the PNG files into one <code>.zip</code> file.</li>
+          <li>In Pegbar, choose Import sequence in the Film panel and pick the zip. Each PNG becomes a drawing, in file-name order, held for two frames.</li>
         </ol>
       </div>
       <div>
@@ -431,12 +468,13 @@ export function switching() {
           <li>Choose File, then Export, then Export Movie.</li>
           <li>Choose PNG Sequence and a folder for the frames.</li>
           <li>Export at 1920 by 1080 if the document allows it. Resize the PNGs before import if it does not.</li>
-          <li>In Pegbar, choose Import PNG for each drawing you need.</li>
-          <li>Rebuild the holds on the film strip. A drawing held for two frames is the same number in two cells.</li>
+          <li>Put the PNG files into one <code>.zip</code> file.</li>
+          <li>In Pegbar, choose Import sequence and pick the zip. For a single drawing, Import image takes one PNG.</li>
         </ol>
       </div>
     </div>
-    <p>Pixels come across as PNG. Timing comes across when you rebuild it on the film strip. Rigs, symbols, tweens and camera moves are not read from a Harmony or Animate project file.</p>
+    <p>Then rebuild the timing on the exposure sheet. <kbd>H</kbd> holds a drawing for one more frame, the Add frames box takes any number, and Delete frame takes one away.</p>
+    <p>Pixels come across as PNG. Timing comes across when you rebuild it on the exposure sheet. Rigs, symbols, tweens and camera moves are not read from a Harmony or Animate project file.</p>
   </section>
   <section aria-labelledby="keep-title">
     <h2 id="keep-title">Keep the original</h2>
@@ -445,9 +483,9 @@ export function switching() {
   </section>
   <div class="next-links">
     <div>
-      <h2>The import steps</h2>
-      <p>The manual covers Import PNG and the exposure sheet in full.</p>
-      <p><a class="link-arrow" href="/manual/#importing">Read the import steps</a></p>
+      <h2>What the studio does</h2>
+      <p>The frame-by-frame page goes through the light table, the exposure sheet, the brushes, the planes and the camera.</p>
+      <p><a class="link-arrow" href="/frame-by-frame-animation/">Frame-by-frame animation</a></p>
     </div>
     <div>
       <h2>Start with a clean sheet</h2>
