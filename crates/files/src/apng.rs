@@ -135,6 +135,50 @@ mod tests {
         assert!(reader.next_frame(&mut buffer).is_err(), "only three frames");
     }
 
+    fn frame_delays(bytes: &[u8]) -> Vec<(u16, u16)> {
+        let mut delays = Vec::new();
+        let mut pos = 8usize;
+        while pos + 12 <= bytes.len() {
+            let length =
+                u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+                    as usize;
+            let kind = &bytes[pos + 4..pos + 8];
+            let start = pos + 8;
+            let end = start + length;
+            if end > bytes.len() {
+                break;
+            }
+            if kind == b"fcTL" && length >= 24 {
+                let num = u16::from_be_bytes([bytes[start + 20], bytes[start + 21]]);
+                let den = u16::from_be_bytes([bytes[start + 22], bytes[start + 23]]);
+                delays.push((num, den));
+            }
+            pos = end + 4;
+        }
+        delays
+    }
+
+    #[test]
+    fn apng_frame_delays_keep_the_film_duration() {
+        for fps in [12u32, 24, 25, 30] {
+            let bytes = write(4, 4, 24, Fps::new(fps, 1), None, |_| {
+                Ok(frame(4, 4, [0, 0, 0, 255]))
+            })
+            .expect("apng");
+            let delays = frame_delays(&bytes);
+            assert_eq!(delays.len(), 24, "one fcTL per frame");
+            let seconds: f64 = delays
+                .iter()
+                .map(|(num, den)| f64::from(*num) / f64::from((*den).max(1)))
+                .sum();
+            let truth = 24.0 / f64::from(fps);
+            assert!(
+                (seconds - truth).abs() < 0.010,
+                "{fps} fps: {seconds} seconds, truth {truth}"
+            );
+        }
+    }
+
     #[test]
     fn no_frames_is_an_error() {
         assert!(write(4, 4, 0, Fps::new(12, 1), None, |_| {

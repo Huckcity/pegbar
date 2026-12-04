@@ -180,6 +180,34 @@ mod tests {
     }
 
     #[test]
+    fn webp_frame_delays_keep_the_film_duration() {
+        for fps in [12u32, 24, 25, 30] {
+            let bytes = write(2, 2, 24, Fps::new(fps, 1), None, |_| {
+                Ok(frame(2, 2, [0, 0, 0, 255]))
+            })
+            .expect("webp");
+            let mut decoder = image_webp::WebPDecoder::new(Cursor::new(&bytes)).expect("decode");
+            let total = decoder.loop_duration() as f64;
+            let truth = 24.0 * 1000.0 / f64::from(fps);
+            assert!(
+                (total - truth).abs() < 10.0,
+                "{fps} fps: {total} ms, truth {truth}"
+            );
+            if fps == 24 {
+                let mut buffer = vec![0u8; decoder.output_buffer_size().expect("size")];
+                let mut durations = Vec::new();
+                for _ in 0..24 {
+                    durations.push(decoder.read_frame(&mut buffer).expect("frame"));
+                }
+                assert!(
+                    durations.windows(2).any(|pair| pair[0] != pair[1]),
+                    "24 fps needs more than one delay: {durations:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_zero_sized_webp_is_refused() {
         assert!(write(0, 4, 1, Fps::new(12, 1), None, |_| Ok(Frame::new(0, 4))).is_err());
     }

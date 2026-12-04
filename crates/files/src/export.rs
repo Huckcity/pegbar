@@ -32,6 +32,73 @@ fn frame_list(film: &Film, opts: &ExportOpts) -> Vec<(SceneId, u32)> {
     out
 }
 
+/// One cell of a sprite sheet: the first frame of a run of identical poses and how many film
+/// frames the run covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SpriteCell {
+    scene: SceneId,
+    frame: u32,
+    frames: u32,
+}
+
+/// The drawing on every plane a sprite-sheet render actually draws. Hidden planes and reference
+/// planes do not change the picture, so their exposure changes do not need a new cell.
+fn exposure_signature(film: &Film, scene: SceneId, frame: u32) -> Vec<Option<DrawingId>> {
+    film.scene(scene)
+        .map(|scene| {
+            scene
+                .planes
+                .iter()
+                .filter(|plane| plane.visible && plane.kind != PlaneKind::Reference)
+                .map(|plane| plane.drawing_at(frame))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The cells a sprite sheet writes: one per run of frames showing the same pose under a still
+/// camera. A camera with keys, or an explicit frame range, keeps one cell per frame.
+fn sprite_cells(film: &Film, opts: &ExportOpts) -> Vec<SpriteCell> {
+    let mut cells: Vec<SpriteCell> = Vec::new();
+    let mut last_signature: Option<Vec<Option<DrawingId>>> = None;
+    for (scene, frame) in frame_list(film, opts) {
+        let still_camera = film
+            .scene(scene)
+            .is_none_or(|scene| scene.camera.keys.len() <= 1);
+        let grouping = opts.range.is_none() && still_camera;
+        let signature = grouping.then(|| exposure_signature(film, scene, frame));
+        let same_run = grouping
+            && cells
+                .last()
+                .is_some_and(|cell| cell.scene == scene && last_signature == signature);
+        if same_run {
+            if let Some(cell) = cells.last_mut() {
+                cell.frames += 1;
+            }
+        } else {
+            cells.push(SpriteCell {
+                scene,
+                frame,
+                frames: 1,
+            });
+        }
+        last_signature = signature;
+    }
+    cells
+}
+
+/// The delay in hundredths of a second for frame `index`, chosen so the running total stays
+/// within one centisecond of `frames / fps`. GIF delays are whole centiseconds, so 24 fps
+/// cannot use one delay for every frame without making the film short.
+fn gif_delay(fps: Fps, index: u32) -> u16 {
+    let num = u128::from(fps.num.max(1));
+    let den = u128::from(fps.den.max(1));
+    let at = |frame: u128| -> u128 { (frame * 100 * den + num / 2) / num };
+    let start = at(u128::from(index));
+    let end = at(u128::from(index) + 1);
+    end.saturating_sub(start).clamp(1, 65_535) as u16
+}
+
 /// How a frame is rendered for an export: no overlays, and a background unless transparency
 /// was asked for.
 fn render_opts(film: &Film, scene: SceneId, opts: &ExportOpts) -> RenderOpts {
@@ -170,7 +237,6 @@ impl Files {
         }
         let frames = frame_list(film, opts);
         let fps = opts.fps.unwrap_or(film.fps);
-        let delay = (100.0 / fps.as_f64()).round().clamp(2.0, 65_535.0) as u16;
         let mut out = Vec::new();
         {
             let mut encoder =
@@ -182,7 +248,7 @@ impl Files {
                     Some(n) => gif::Repeat::Finite(n),
                 })
                 .map_err(|e| PegbarError::io(format!("could not set the GIF loop: {e}")))?;
-            for (scene, frame) in &frames {
+            for (index, (scene, frame)) in frames.iter().enumerate() {
                 let rendered = self.render_export_frame(film, rasters, *scene, *frame, opts)?;
                 let (palette, indices, transparent) = quantise(&rendered, opts.transparent);
                 let mut gif_frame = gif::Frame::from_palette_pixels(
@@ -192,7 +258,7 @@ impl Files {
                     palette,
                     transparent,
                 );
-                gif_frame.delay = delay;
+                gif_frame.delay = gif_delay(fps, index as u32);
                 encoder
                     .write_frame(&gif_frame)
                     .map_err(|e| PegbarError::io(format!("could not write a GIF frame: {e}")))?;
@@ -205,8 +271,10 @@ impl Files {
             frames: frames.len() as u32,
             bytes: out.len() as u64,
             notes: vec![format!(
-                "GIF frame delay is {delay} hundredths of a second, so the playback rate is {:.1} frames a second",
-                100.0 / f64::from(delay)
+                "GIF delays follow the film's {:.2} frames a second; {} frames last {:.3} seconds",
+                fps.as_f64(),
+                frames.len(),
+                frames.len() as f64 / fps.as_f64().max(1e-9)
             )],
             atlas_json: None,
         })
@@ -251,16 +319,16 @@ impl Files {
         opts: &ExportOpts,
         sink: &mut dyn ByteSink,
     ) -> Result<ExportReport> {
-        let frames = frame_list(film, opts);
-        if frames.is_empty() {
+        let cells = sprite_cells(film, opts);
+        if cells.is_empty() {
             return Err(PegbarError::invalid("there are no frames to lay out"));
         }
-        let count = frames.len() as u32;
+        let count = cells.len() as u32;
         let columns = opts
             .atlas
             .columns
             .unwrap_or_else(|| (count as f64).sqrt().ceil() as u32)
-            .max(1);
+            .clamp(1, count);
         let rows = count.div_ceil(columns);
         let pad = opts.atlas.padding;
         let cell_w = opts.width.max(1);
@@ -273,8 +341,8 @@ impl Files {
         }
         let mut sheet = Frame::new(sheet_w, sheet_h);
         let mut entries = Vec::new();
-        for (index, (scene, frame)) in frames.iter().enumerate() {
-            let rendered = self.render_export_frame(film, rasters, *scene, *frame, opts)?;
+        for (index, cell) in cells.iter().enumerate() {
+            let rendered = self.render_export_frame(film, rasters, cell.scene, cell.frame, opts)?;
             let column = index as u32 % columns;
             let row = index as u32 / columns;
             let x = pad + column * (cell_w + pad);
@@ -287,8 +355,9 @@ impl Files {
             }
             entries.push(serde_json::json!({
                 "index": index,
-                "scene": scene.0,
-                "frame": frame,
+                "scene": cell.scene.0,
+                "frame": cell.frame,
+                "frames": cell.frames,
                 "x": x,
                 "y": y,
                 "w": cell_w,
@@ -804,6 +873,46 @@ mod tests {
         assert!(corner(&marked) > 0, "the mark is in the corner");
     }
 
+    fn gif_delays(bytes: &[u8]) -> Vec<u16> {
+        let mut options = gif::DecodeOptions::new();
+        options.set_color_output(gif::ColorOutput::Indexed);
+        let mut decoder = options.read_info(Cursor::new(bytes)).expect("gif");
+        let mut delays = Vec::new();
+        while let Some(frame) = decoder.read_next_frame().expect("frame") {
+            delays.push(frame.delay);
+        }
+        delays
+    }
+
+    #[test]
+    fn gif_delays_keep_the_film_duration() {
+        let (film, store) = crate::tests::poses(12, 2);
+        assert_eq!(film.total_frames(), 24);
+        for fps in [12, 24, 25, 30] {
+            let opts = ExportOpts {
+                fps: Some(Fps::new(fps, 1)),
+                ..ExportOpts::new(ExportFormat::Gif, 48, 48)
+            };
+            let mut files = Files::new();
+            let (bytes, _) =
+                export_to_buffer(&mut files, &film, &store, &mut silence(), &opts).expect("gif");
+            let delays = gif_delays(&bytes);
+            assert_eq!(delays.len(), 24);
+            let seconds: f64 = delays.iter().map(|delay| f64::from(*delay) / 100.0).sum();
+            let truth = 24.0 / f64::from(fps);
+            assert!(
+                (seconds - truth).abs() < 1e-9,
+                "{fps} fps: {seconds} seconds, truth {truth}"
+            );
+            if fps == 24 {
+                assert!(
+                    delays.windows(2).any(|pair| pair[0] != pair[1]),
+                    "24 fps needs more than one delay: {delays:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_png_sequence_is_a_zip_of_one_png_per_frame() {
         let (film, store) = world();
@@ -825,7 +934,7 @@ mod tests {
 
     #[test]
     fn a_sprite_sheet_lays_frames_out_and_reports_an_atlas() {
-        let (film, store) = world();
+        let (film, store) = crate::tests::poses(6, 1);
         let mut files = Files::new();
         let opts = ExportOpts {
             atlas: AtlasOpts {
@@ -850,8 +959,92 @@ mod tests {
     }
 
     #[test]
+    fn a_film_on_twos_has_one_cell_per_pose() {
+        let (film, store) = crate::tests::poses(6, 2);
+        let mut files = Files::new();
+        let opts = ExportOpts::new(ExportFormat::SpriteSheet, 48, 48);
+        let (_, report) =
+            export_to_buffer(&mut files, &film, &store, &mut silence(), &opts).expect("sheet");
+        assert_eq!(report.frames, 6, "six poses, not twelve frames");
+        let atlas: serde_json::Value =
+            serde_json::from_str(report.atlas_json.as_deref().expect("atlas")).expect("json");
+        let entries = atlas["frames"].as_array().expect("frames");
+        assert_eq!(entries.len(), 6);
+        for (index, entry) in entries.iter().enumerate() {
+            assert_eq!(entry["index"], index);
+            assert_eq!(
+                entry["frame"],
+                index as u64 * 2,
+                "the first frame of the run"
+            );
+            assert_eq!(entry["frames"], 2, "each cell stands for two film frames");
+        }
+        assert_eq!(
+            atlas["width"],
+            3 * 48,
+            "columns are clamped to the cell count"
+        );
+        assert_eq!(atlas["height"], 2 * 48);
+    }
+
+    #[test]
+    fn a_twenty_four_frame_film_on_twos_has_twelve_cells() {
+        let (film, store) = crate::tests::poses(12, 2);
+        assert_eq!(film.total_frames(), 24);
+        let mut files = Files::new();
+        let opts = ExportOpts::new(ExportFormat::SpriteSheet, 48, 48);
+        let (_, report) =
+            export_to_buffer(&mut files, &film, &store, &mut silence(), &opts).expect("sheet");
+        assert_eq!(report.frames, 12);
+        let atlas: serde_json::Value =
+            serde_json::from_str(report.atlas_json.as_deref().expect("atlas")).expect("json");
+        let entries = atlas["frames"].as_array().expect("frames");
+        assert_eq!(entries.len(), 12);
+        assert!(entries.iter().all(|entry| entry["frames"] == 2));
+    }
+
+    #[test]
+    fn a_camera_move_keeps_one_cell_per_frame() {
+        let (mut film, store) = crate::tests::poses(2, 2);
+        let field = film.field;
+        film.scenes[0].camera.keys.push(CameraKey::home(3, field));
+        assert_eq!(film.scenes[0].camera.keys.len(), 2);
+        let mut files = Files::new();
+        let opts = ExportOpts::new(ExportFormat::SpriteSheet, 48, 48);
+        let (_, report) =
+            export_to_buffer(&mut files, &film, &store, &mut silence(), &opts).expect("sheet");
+        assert_eq!(report.frames, 4, "a moving camera needs every frame");
+        let atlas: serde_json::Value =
+            serde_json::from_str(report.atlas_json.as_deref().expect("atlas")).expect("json");
+        let entries = atlas["frames"].as_array().expect("frames");
+        assert_eq!(entries.len(), 4);
+        assert!(entries.iter().all(|entry| entry["frames"] == 1));
+    }
+
+    #[test]
+    fn an_explicit_range_keeps_one_cell_per_frame() {
+        let (film, store) = crate::tests::poses(2, 2);
+        let mut files = Files::new();
+        let opts = ExportOpts {
+            range: Some((0, 3)),
+            ..ExportOpts::new(ExportFormat::SpriteSheet, 48, 48)
+        };
+        let (_, report) =
+            export_to_buffer(&mut files, &film, &store, &mut silence(), &opts).expect("sheet");
+        assert_eq!(report.frames, 4);
+        let atlas: serde_json::Value =
+            serde_json::from_str(report.atlas_json.as_deref().expect("atlas")).expect("json");
+        assert_eq!(atlas["frames"].as_array().expect("frames").len(), 4);
+        assert!(atlas["frames"]
+            .as_array()
+            .expect("frames")
+            .iter()
+            .all(|entry| entry["frames"] == 1));
+    }
+
+    #[test]
     fn a_sprite_sheet_can_round_up_to_a_power_of_two() {
-        let (film, store) = world();
+        let (film, store) = crate::tests::poses(3, 1);
         let mut files = Files::new();
         let opts = ExportOpts {
             atlas: AtlasOpts {

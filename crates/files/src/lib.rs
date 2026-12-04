@@ -211,6 +211,35 @@ pub(crate) mod tests {
         (film, store)
     }
 
+    /// A film with `count` drawings on one plane, each held for `hold` frames.
+    pub fn poses(count: u32, hold: u32) -> (Film, Store) {
+        let length = count * hold.max(1);
+        let mut film = Film::new("Poses", Fps::new(12, 1), Field::new(48, 48, 96.0), length);
+        let mut store = Store::new();
+        for index in 0..count {
+            let id = film.next_drawing_id();
+            film.drawings
+                .push(Drawing::new(id, format!("Pose {index}"), film.field.size()));
+            store
+                .create(id, Channel::Pencil, film.field.size())
+                .expect("create");
+            let rect = Rect::new(4, 4, 8, 8);
+            let colour = [index as u8 * 20, 60, 90, 255];
+            let mut pixels = vec![0u8; rect.area() as usize * 4];
+            for px in pixels.chunks_exact_mut(4) {
+                px.copy_from_slice(&colour);
+            }
+            store
+                .canvas_mut(id, Channel::Pencil)
+                .expect("canvas")
+                .write_rect(rect, &pixels)
+                .expect("write");
+            film.scenes[0].planes[0].splice(index * hold.max(1), hold.max(1), Some(id));
+        }
+        film.scenes[0].planes[0].normalise(length);
+        (film, store)
+    }
+
     /// A silent sound engine for exports that do not carry sound.
     pub fn silence() -> pegbar_core::testing::NoSound {
         pegbar_core::testing::NoSound
