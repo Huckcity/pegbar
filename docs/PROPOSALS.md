@@ -3,21 +3,18 @@
 Changes a subsystem needs in `crates/pegbar-core`, `crates/pegbar-wasm` or `crates/session`, with
 the signature it needs. The orchestrator applies them; the workstream keeps working underneath.
 
-Each proposal names the crate that asked, what it needs, why, and the exact code. Where the crate
-already carries a working implementation, it is named so the orchestrator can wire it rather than
-rewrite it.
+Each proposal names the crate that asked, what it needs, why, and the exact code.
 
 ## ink
 
-### 1. `FillStyle` on `FillOpts`
+### 1. `FillStyle` on `FillOpts` — applied
 
-**Needs:** a field on `FillOpts` in `crates/pegbar-core/src/traits.rs`.
+Applied on `contract/ink` (`ff5397b`) as proposed. `crates/ink` implements it: `Ink::fill` reads
+`opts.style` instead of a fixed solid colour.
 
 **Why:** a paint bucket that lays one solid colour cannot make the shading in showcase piece 3 (a
 coloured sticker) or the painted background of piece 12 (a paper cut-out scene). The model already
 carries textures for brushes (`Brush.texture`), so a texture fill has somewhere to point.
-
-**Code:**
 
 ```rust
 /// How a fill's colour varies across the region it fills.
@@ -53,63 +50,29 @@ pub struct FillOpts {
 }
 ```
 
-`FillStyle` is `Copy`, so `FillOpts` stays `Copy`. `#[serde(default)]` and `Default for FillStyle`
-keep every existing project file and every existing call site valid. `Ink::fill` then passes
-`&opts.style` to the engine instead of `&FillStyle::Solid`.
+### 2. A palette per plane — deferred
 
-**Already implemented:** `ink::FillStyle` (`crates/ink/src/lib.rs`) and
-`ink::Painter::fill_styled`, which is `Ink::fill` with the style supplied by the caller. Ten lines
-of wiring.
+Deferred by the orchestrator: it changes the document model for pieces 12 and 25, which are later
+work, and everything in flight is built against the model as it stands. The orchestrator leans
+towards `Plane.palette: Option<PaletteId>` with `Film.palettes: Vec<Palette>`, so a palette is
+stored once rather than copied per plane. `crates/ink` holds no palette state of its own; nothing
+is implemented ahead of the model.
 
-### 2. A palette per plane
+**Why it is needed:** `Film.palette` is one colour model for the whole film. A cut-out background
+painted once and held (piece 12), and a film brought in from another product (piece 25), keep a
+character and a background on different palettes in the same scene. The ink crate cannot hold the
+maps itself: an undo op is replayed against `Cx`, which owns the `Film` and the rasters but not the
+painter, so any palette kept outside the model could not be undone.
 
-**Needs:** a field on `Plane` and a method on `Ink`, in `crates/pegbar-core/src/model.rs` and
-`crates/pegbar-core/src/traits.rs`.
+### 3. Painting a run (on twos and any other hold) — applied
 
-**Why:** `Film.palette` is one colour model for the whole film. A cut-out background painted once
-and held (piece 12), and a film brought in from another product (piece 25), keep a character and a
-background on different palettes in the same scene. The ink crate cannot hold the maps itself: an
-undo op is replayed against `Cx`, which owns the `Film` and the rasters but not the painter, so any
-palette kept outside the model could not be undone.
-
-**Code:**
-
-```rust
-pub struct Plane {
-    // Every existing field is unchanged.
-    /// The palette this plane paints from, or `None` to use the film's.
-    pub palette: Option<Palette>,
-}
-
-pub trait Ink: Send {
-    // Every existing method is unchanged.
-    /// Give one plane its own palette, or `None` to fall back to the film's.
-    fn set_plane_palette(
-        &mut self,
-        film: &mut Film,
-        scene: SceneId,
-        plane: PlaneId,
-        palette: Option<Palette>,
-    ) -> Result<Op>;
-}
-```
-
-`Op::Plane { scene, before, after }` already stores the whole plane on both sides, so the undo op
-exists and no new variant is needed. `Film.palette` stays the film's palette and the default for
-planes without one. If the orchestrator would rather keep a palette library than a copy per plane,
-`Plane.palette: Option<PaletteId>` plus `Film.palettes: Vec<Palette>` is the other shape; the ink
-crate does not depend on which, but it does need to reach the palette from the plane.
-
-### 3. Painting a run (on twos and any other hold)
-
-**Needs:** a method on `Ink`, in `crates/pegbar-core/src/traits.rs`.
+Applied on `contract/ink` (`ff5397b`). `crates/ink` implements it: `Ink::fill_run` paints every
+distinct drawing an exposure run shows and keeps painting when a drawing's hand-drawn difference
+puts the seed on a line.
 
 **Why:** `Ink::fill` takes a `RasterTarget` and no `Film`, so it cannot see the exposure sheet and
 cannot know that the click belongs to a run of drawings. Painting on twos means one click lands on
-every distinct drawing the run shows, so a flat painted at frame 3 is not missing at frame 4. The
-same call paints a scene's drawings across a hold of any length.
-
-**Code:**
+every distinct drawing the run shows, so a flat painted at frame 3 is not missing at frame 4.
 
 ```rust
 /// A run of frames on one plane to paint.
@@ -129,7 +92,6 @@ pub struct FillRun {
 }
 
 pub trait Ink: Send {
-    // Every existing method is unchanged.
     /// Fill the same point on every distinct drawing exposed on a plane over a run of frames.
     fn fill_run(
         &mut self,
@@ -143,22 +105,18 @@ pub trait Ink: Send {
 }
 ```
 
-**Already implemented:** `ink::FillRun` and `ink::Painter::fill_run` with this signature.
+### 4. A tolerance for recolouring — applied
 
-### 4. A tolerance for recolouring
+Applied on `contract/ink` (`ff5397b`). `crates/ink` implements it: `Ink::recolour_near` takes the
+tolerance, and `Ink::recolour` delegates to it at 8 ΔE.
 
-**Needs:** a method on `Ink`, in `crates/pegbar-core/src/traits.rs`.
-
-**Why:** `Ink::recolour` has no tolerance, so the engine hard-codes one. Replacing a flat with a
+**Why:** `Ink::recolour` had no tolerance, so the engine hard-coded one. Replacing a flat with a
 neighbouring palette colour should catch the anti-aliased edge and the colour variants the artist
-actually used, and how near is "near" is the artist's call. The comparison is now CIE76 ΔE in
-CIELAB; the tolerance is in the same 0 to 100 units.
-
-**Code:**
+actually used, and how near is "near" is the artist's call. The comparison is CIE76 ΔE in CIELAB;
+the tolerance is in the same 0 to 100 units.
 
 ```rust
 pub trait Ink: Send {
-    // Every existing method is unchanged.
     /// Replace every colour within `tolerance` ΔE of `from` with `to`.
     fn recolour_near(
         &mut self,
@@ -172,17 +130,10 @@ pub trait Ink: Send {
 }
 ```
 
-`Ink::recolour` stays as it is and calls this with a default tolerance of 8 ΔE, so no existing
-caller breaks. Changing `recolour`'s own signature to take a `RecolourOpts` struct would break
-`crates/session` and `crates/pegbar-wasm`, which the orchestrator owns; this proposal does not ask
-for that.
-
-**Already implemented:** `ink::Painter::recolour_near`.
-
 ### 5. Note: `apply_grain` and texture ids
 
 No change needed now. `Ink::apply_grain` takes a `TextureId` but the contract has no texture store,
 so the ink crate generates the paper from the id: `TextureId(0)` is the default paper and any other
-id is a repeatable variation of it. The library workstream will own scanned stock; when it lands,
-either the grain sampling moves behind a texture source or `apply_grain` takes
-`Option<TextureId>`. The crate's behaviour is documented at `crates/ink/src/grain.rs`.
+id is a repeatable variation of it. The library workstream owns scanned stock; when it lands,
+either the grain sampling moves behind a texture source or `apply_grain` takes `Option<TextureId>`.
+The crate's behaviour is documented at `crates/ink/src/grain.rs`.

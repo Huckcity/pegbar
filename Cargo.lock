@@ -507,7 +507,6 @@ name = "pegbar-ink"
 version = "0.1.0"
 dependencies = [
  "pegbar-core",
- "serde",
 ]
 
 [[package]]

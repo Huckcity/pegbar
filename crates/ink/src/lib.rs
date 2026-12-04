@@ -3,11 +3,11 @@
 //! The fill is the heart of cel painting. It reads the channel, treats pixels with enough alpha as
 //! line art, closes gaps in that line, and floods the region under the pointer.
 //!
-//! The gap closer follows the contour of the line rather than dilating the mask: the line art is
-//! thinned to a skeleton, the ends of every stroke are found, and two ends that face each other
-//! across a narrow gap are bridged with one pixel. A one-pixel line keeps its weight, a narrow
-//! region between two lines stays fillable, and the bridge itself is painted by the fill so no
-//! hairline of paper is left showing through the flat.
+//! The gap closer follows the line rather than dilating the mask: every pair of line pixels close
+//! enough to be the two sides of a gap is considered, the run between them must be empty, and each
+//! pixel must end a stroke. Two ends that face each other get a one-pixel bridge. A one-pixel line
+//! keeps its weight, a narrow region between two lines stays fillable, and the bridge itself is
+//! painted by the fill so no hairline of paper is left showing through the flat.
 //!
 //! Cleanup, grain and recolour read and write a raster's dirty region rather than the whole field.
 //! A tiled canvas allocates nothing for paper that was never drawn, so those passes take the union
@@ -20,13 +20,12 @@
 //! bucket means, while recolouring compares CIELAB ΔE, because replacing a palette colour is a
 //! judgement about what the eye calls the same colour.
 //!
-//! # Contract extensions this crate is ready for
+//! # Contract extensions
 //!
-//! The frozen [`FillOpts`] has no field for a gradient or texture fill, and [`Ink`] has no method
-//! that paints a run of drawings or takes a recolour tolerance. The working implementations are
-//! [`Painter::fill_styled`], [`Painter::fill_run`] and [`Painter::recolour_near`]; the signatures
-//! they need in `crates/pegbar-core` are written up in `docs/PROPOSALS.md`. A palette per plane
-//! needs a model field, so it is proposed there and not implemented here.
+//! [`FillOpts::style`] carries a [`FillStyle`], so [`Ink::fill`] can lay down a gradient or a paper
+//! texture; [`Ink::fill_run`] paints a whole hold in one call; and [`Ink::recolour_near`] takes its
+//! tolerance. A palette per plane still needs a field on the document model: it is proposed in
+//! `docs/PROPOSALS.md` and deferred until piece 12.
 
 #![warn(missing_docs)]
 
@@ -36,9 +35,8 @@ mod gap;
 mod grain;
 mod lines;
 
-use serde::{Deserialize, Serialize};
-
 use pegbar_core::prelude::*;
+use pegbar_core::traits::{FillRun, FillStyle};
 
 /// Alpha at or above this counts as line art for a fill.
 pub(crate) const LINE_ALPHA: u8 = 96;
@@ -55,150 +53,6 @@ impl Painter {
     pub fn new() -> Self {
         Painter
     }
-
-    /// Flood a region with a gradient or a texture.
-    ///
-    /// This is [`Ink::fill`] with the styles the contract cannot carry yet, as proposed in
-    /// `docs/PROPOSALS.md`: the region is found exactly as the solid fill finds it, and only the
-    /// colour laid down varies across it.
-    pub fn fill_styled(
-        &mut self,
-        rasters: &mut dyn RasterStore,
-        target: RasterTarget,
-        at: Point,
-        color: Color,
-        opts: &FillOpts,
-        style: FillStyle,
-    ) -> Result<Op> {
-        fill::fill(rasters, target, at, color, opts, &style)
-    }
-
-    /// Replace every colour within `tolerance` ΔE of `from` with `to`.
-    ///
-    /// [`Ink::recolour`] calls this with a fixed tolerance to keep the frozen signature; the
-    /// contract extension proposed in `docs/PROPOSALS.md` exposes the tolerance itself.
-    pub fn recolour_near(
-        &mut self,
-        film: &mut Film,
-        rasters: &mut dyn RasterStore,
-        from: Color,
-        to: Color,
-        tolerance: f32,
-        scope: RecolourScope,
-    ) -> Result<Op> {
-        colour::recolour(film, rasters, from, to, tolerance, scope)
-    }
-
-    /// Fill the same point on every drawing exposed on a plane over a run of frames.
-    ///
-    /// This is painting on twos, or any other hold: the artist clicks once inside the shape and
-    /// every distinct drawing the run shows gets the fill, so a flat painted at frame 3 is not
-    /// missing from frame 4 because the drawing changes there. Drawings in the run that have no
-    /// raster in the channel are skipped.
-    pub fn fill_run(
-        &mut self,
-        film: &Film,
-        rasters: &mut dyn RasterStore,
-        run: &FillRun,
-        at: Point,
-        color: Color,
-        opts: &FillOpts,
-    ) -> Result<Op> {
-        let plane = film
-            .plane(run.scene, run.plane)
-            .ok_or(PegbarError::NoSuchPlane(run.plane))?;
-        let end = run.frame.saturating_add(run.frames.max(1));
-        let mut drawings: Vec<DrawingId> = Vec::new();
-        for exposure in &plane.exposures {
-            if exposure.end() <= run.frame || exposure.start >= end {
-                continue;
-            }
-            if let Some(drawing) = exposure.drawing {
-                if !drawings.contains(&drawing) {
-                    drawings.push(drawing);
-                }
-            }
-        }
-        let mut painted = 0;
-        let mut first_error = None;
-        let mut ops = Vec::new();
-        for drawing in drawings {
-            if !rasters.contains(drawing, run.channel) {
-                continue;
-            }
-            // Hand-drawn drawings in a run differ: the seed may land on a line in one of them and
-            // inside the shape in the next. Paint the ones it fits and keep the rest of the run.
-            match fill::fill(
-                rasters,
-                RasterTarget {
-                    drawing,
-                    channel: run.channel,
-                },
-                at,
-                color,
-                opts,
-                &FillStyle::Solid,
-            ) {
-                Ok(op) => {
-                    painted += 1;
-                    if let Op::RasterPatch(patch) = &op {
-                        if !patch.is_empty() {
-                            ops.push(op);
-                        }
-                    }
-                }
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
-        }
-        if painted == 0 {
-            return Err(first_error.unwrap_or_else(|| {
-                PegbarError::invalid("there is no drawing with that channel over the run")
-            }));
-        }
-        Ok(Op::Compound(ops))
-    }
-}
-
-/// A run of frames on one plane to paint.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FillRun {
-    /// The scene.
-    pub scene: SceneId,
-    /// The plane whose exposure sheet defines the run.
-    pub plane: PlaneId,
-    /// The first frame of the run.
-    pub frame: u32,
-    /// How many frames the run covers.
-    pub frames: u32,
-    /// The channel to paint.
-    pub channel: Channel,
-}
-
-/// How a fill's colour varies across the region it fills.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum FillStyle {
-    /// One colour across the whole region.
-    #[default]
-    Solid,
-    /// A linear gradient from the seed point.
-    Gradient {
-        /// The colour at the far end of the gradient.
-        to: Color,
-        /// Direction in radians; 0 runs left to right.
-        angle: f32,
-        /// Distance in pixels over which the gradient reaches `to`.
-        extent: f32,
-    },
-    /// A paper texture multiplied over the fill.
-    Texture {
-        /// The texture. `TextureId(0)` is the default paper.
-        texture: TextureId,
-        /// How strongly the texture darkens the fill, 0 to 1.
-        strength: f32,
-    },
 }
 
 /// The colour a fill lays down at one pixel of its region.
@@ -382,7 +236,78 @@ impl Ink for Painter {
         color: Color,
         opts: &FillOpts,
     ) -> Result<Op> {
-        fill::fill(rasters, target, at, color, opts, &FillStyle::Solid)
+        fill::fill(rasters, target, at, color, opts, &opts.style)
+    }
+
+    /// Fill the same point on every drawing exposed on a plane over a run of frames.
+    ///
+    /// This is painting on twos, or any other hold: the artist clicks once inside the shape and
+    /// every distinct drawing the run shows gets the fill, so a flat painted at frame 3 is not
+    /// missing from frame 4 because the drawing changes there. Drawings in the run that have no
+    /// raster in the channel are skipped.
+    fn fill_run(
+        &mut self,
+        film: &Film,
+        rasters: &mut dyn RasterStore,
+        run: &FillRun,
+        at: Point,
+        color: Color,
+        opts: &FillOpts,
+    ) -> Result<Op> {
+        let plane = film
+            .plane(run.scene, run.plane)
+            .ok_or(PegbarError::NoSuchPlane(run.plane))?;
+        let end = run.frame.saturating_add(run.frames.max(1));
+        let mut drawings: Vec<DrawingId> = Vec::new();
+        for exposure in &plane.exposures {
+            if exposure.end() <= run.frame || exposure.start >= end {
+                continue;
+            }
+            if let Some(drawing) = exposure.drawing {
+                if !drawings.contains(&drawing) {
+                    drawings.push(drawing);
+                }
+            }
+        }
+        let mut painted = 0;
+        let mut first_error = None;
+        let mut ops = Vec::new();
+        for drawing in drawings {
+            if !rasters.contains(drawing, run.channel) {
+                continue;
+            }
+            // Hand-drawn drawings in a run differ: the seed may land on a line in one of them and
+            // inside the shape in the next. Paint the ones it fits and keep the rest of the run.
+            match fill::fill(
+                rasters,
+                RasterTarget {
+                    drawing,
+                    channel: run.channel,
+                },
+                at,
+                color,
+                opts,
+                &opts.style,
+            ) {
+                Ok(op) => {
+                    painted += 1;
+                    if let Op::RasterPatch(patch) = &op {
+                        if !patch.is_empty() {
+                            ops.push(op);
+                        }
+                    }
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        if painted == 0 {
+            return Err(first_error.unwrap_or_else(|| {
+                PegbarError::invalid("there is no drawing with that channel over the run")
+            }));
+        }
+        Ok(Op::Compound(ops))
     }
 
     fn recolour(
@@ -394,6 +319,18 @@ impl Ink for Painter {
         scope: RecolourScope,
     ) -> Result<Op> {
         colour::recolour(film, rasters, from, to, DEFAULT_RECOLOUR_TOLERANCE, scope)
+    }
+
+    fn recolour_near(
+        &mut self,
+        film: &mut Film,
+        rasters: &mut dyn RasterStore,
+        from: Color,
+        to: Color,
+        tolerance: f32,
+        scope: RecolourScope,
+    ) -> Result<Op> {
+        colour::recolour(film, rasters, from, to, tolerance, scope)
     }
 
     fn clean_lines(
@@ -897,7 +834,7 @@ mod tests {
         store.create(DRAWING, Channel::Paint, size).expect("create");
         let mut painter = Painter::new();
         painter
-            .fill_styled(
+            .fill(
                 &mut store,
                 RasterTarget {
                     drawing: DRAWING,
@@ -905,11 +842,13 @@ mod tests {
                 },
                 Point::new(10.0, 6.0),
                 Color::WHITE,
-                &FillOpts::default(),
-                FillStyle::Gradient {
-                    to: Color::BLACK,
-                    angle: 0.0,
-                    extent: 10.0,
+                &FillOpts {
+                    style: FillStyle::Gradient {
+                        to: Color::BLACK,
+                        angle: 0.0,
+                        extent: 10.0,
+                    },
+                    ..FillOpts::default()
                 },
             )
             .expect("fill");
@@ -932,7 +871,7 @@ mod tests {
         store.create(DRAWING, Channel::Paint, size).expect("create");
         let mut painter = Painter::new();
         painter
-            .fill_styled(
+            .fill(
                 &mut store,
                 RasterTarget {
                     drawing: DRAWING,
@@ -940,10 +879,12 @@ mod tests {
                 },
                 Point::new(16.0, 16.0),
                 Color::rgb(200, 200, 200),
-                &FillOpts::default(),
-                FillStyle::Texture {
-                    texture: TextureId(3),
-                    strength: 0.6,
+                &FillOpts {
+                    style: FillStyle::Texture {
+                        texture: TextureId(3),
+                        strength: 0.6,
+                    },
+                    ..FillOpts::default()
                 },
             )
             .expect("fill");
