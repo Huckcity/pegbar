@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build the engine for the browser: cargo for wasm32, then wasm-bindgen for the JavaScript
 # bindings. The output lands in app/static/wasm, which is gitignored and served as-is.
+#
+# The module is built with WebAssembly SIMD, which .cargo/config.toml turns on for this target.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
