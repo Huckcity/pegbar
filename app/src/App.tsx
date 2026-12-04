@@ -221,8 +221,35 @@ export function App() {
           </button>
           {state.exporting ? (
             <div className="export-bar" role="status" data-testid="export-progress">
-              <span className="export-bar__pulse" aria-hidden="true" />
-              <span>Exporting the film… the studio still works.</span>
+              {state.exportProgress ? (
+                <div
+                  className="export-bar__meter"
+                  role="progressbar"
+                  aria-label="Export progress"
+                  aria-valuemin={0}
+                  aria-valuemax={Math.max(1, state.exportProgress.total)}
+                  aria-valuenow={state.exportProgress.done}
+                >
+                  <span
+                    className="export-bar__fill"
+                    style={{
+                      width: `${Math.round(
+                        (100 * state.exportProgress.done) /
+                          Math.max(1, state.exportProgress.total),
+                      )}%`,
+                    }}
+                  />
+                </div>
+              ) : (
+                <span className="export-bar__pulse" aria-hidden="true" />
+              )}
+              <span>
+                {state.exportProgress
+                  ? state.exportProgress.phase === "sound"
+                    ? "Mixing the sound…"
+                    : `Encoding frame ${state.exportProgress.done} of ${state.exportProgress.total}…`
+                  : "Exporting the film… the studio still works."}
+              </span>
               <button
                 type="button"
                 className="button button--small"

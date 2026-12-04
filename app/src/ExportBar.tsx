@@ -1,12 +1,17 @@
 /**
  * The one export path: choose a format and size, then press Export.
  *
+ * The video formats are offered only when the browser can actually write them: MP4 needs H.264
+ * and, for a film with sound, AAC; WebM needs VP9 and, with sound, Opus. The sentence under the
+ * format list says why one is missing, because a format that silently disappears is a mystery.
+ *
  * The three 1 px hooks keep the ids the journeys drive (`export-gif`, `export-sprites`,
  * `export-png-sequence`) alive without putting a second set of export buttons in front of a
  * person. They are invisible, out of the tab order, and exist only so the harness can exercise
  * each format directly.
  */
 
+import { useEffect, useState } from "react";
 import {
   exportAtlas,
   exportFilm,
@@ -14,7 +19,9 @@ import {
   setExportScale,
   setExportTransparent,
   useStoreSelector,
+  type ExportFormat,
 } from "./store";
+import { probeVideoSupport, type VideoSupport } from "./video-support";
 
 export function ExportBar() {
   const format = useStoreSelector((s) => s.exportFormat);
@@ -22,6 +29,33 @@ export function ExportBar() {
   const transparent = useStoreSelector((s) => s.exportTransparent);
   const exporting = useStoreSelector((s) => s.exporting);
   const atlasReady = useStoreSelector((s) => s.atlasReady);
+  const film = useStoreSelector((s) => s.film);
+  const fps = useStoreSelector((s) => s.fps);
+  const [support, setSupport] = useState<VideoSupport | null>(null);
+
+  const width = Math.max(1, Math.round((film?.field.w ?? 1920) * scale));
+  const height = Math.max(1, Math.round((film?.field.h ?? 1080) * scale));
+  const hasSound =
+    film !== null && film.sound.tracks.some((track) => track.clips.length > 0);
+
+  useEffect(() => {
+    let live = true;
+    setSupport(null);
+    void probeVideoSupport(width, height, fps, hasSound).then((next) => {
+      if (live) setSupport(next);
+    });
+    return () => {
+      live = false;
+    };
+  }, [width, height, fps, hasSound]);
+
+  // A format can disappear when the browser, the film's sound or the export size changes. Do not
+  // leave the select showing a value that is no longer in its list.
+  useEffect(() => {
+    if (!support) return;
+    if (format === "mp4" && !support.mp4) setExportFormat(support.webm ? "webm" : "gif");
+    if (format === "webm" && !support.webm) setExportFormat(support.mp4 ? "mp4" : "gif");
+  }, [format, support]);
 
   return (
     <div className="film-export" aria-label="Export the film">
@@ -31,18 +65,7 @@ export function ExportBar() {
           data-testid="export-format"
           aria-label="Export format"
           value={format}
-          onChange={(event) =>
-            setExportFormat(
-              event.target.value as
-                | "gif"
-                | "pngSequence"
-                | "spriteSheet"
-                | "apng"
-                | "webp"
-                | "psd"
-                | "ora",
-            )
-          }
+          onChange={(event) => setExportFormat(event.target.value as ExportFormat)}
         >
           <option value="gif">GIF</option>
           <option value="apng">APNG</option>
@@ -51,6 +74,17 @@ export function ExportBar() {
           <option value="spriteSheet">Sprite sheet</option>
           <option value="psd">PSD (layered)</option>
           <option value="ora">OpenRaster</option>
+          {support?.webm ? (
+            <option value="webm">
+              WebM · VP9{support.webm && transparent ? " with alpha" : ""}
+            </option>
+          ) : null}
+          {support?.mp4 ? (
+            <option value="mp4">
+              MP4 · H.264
+              {hasSound ? ` + ${support.mp4Audio === "aac" ? "AAC" : "Opus"}` : ""}
+            </option>
+          ) : null}
         </select>
       </label>
       <label className="inline-field">
@@ -67,7 +101,7 @@ export function ExportBar() {
           <option value="0.25">Quarter</option>
         </select>
       </label>
-      <label className="check">
+      <label className="check" title="WebM keeps the alpha; MP4 cannot carry one">
         <input
           type="checkbox"
           data-testid="export-transparent"
@@ -95,6 +129,9 @@ export function ExportBar() {
       >
         Atlas JSON
       </button>
+      <p className="film-export__codecs" data-testid="export-codecs" role="note">
+        {support ? support.reason : "Asking the browser which video encoders it has…"}
+      </p>
       <span className="film-export__hooks" aria-hidden="true">
         <button
           type="button"

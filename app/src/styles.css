@@ -355,6 +355,7 @@ kbd {
 .export-bar {
   flex: 1 0 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   padding: 0.28rem 0.5rem;
@@ -363,6 +364,33 @@ kbd {
   background: #2a2119;
   color: var(--text);
   font-size: 0.78rem;
+}
+
+.export-bar__meter {
+  flex: 0 1 9rem;
+  height: 0.44rem;
+  min-width: 4rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--ink);
+  overflow: hidden;
+}
+
+.export-bar__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 140ms linear;
+}
+
+.film-export__codecs {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--dim);
+  font-size: 0.68rem;
+  line-height: 1.35;
+  min-width: 0;
 }
 
 .export-bar__pulse {
@@ -387,6 +415,10 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   .export-bar__pulse {
     animation: none;
+  }
+
+  .export-bar__fill {
+    transition: none;
   }
 }
 
