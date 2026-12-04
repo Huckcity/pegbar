@@ -5,9 +5,12 @@
 //! frame as a plane at depth 1, which is what a multiplane stand does. Zoom and rotation apply to
 //! every plane equally, because the camera moves toward the glass rather than toward one plane.
 //!
-//! Rendering reads only the tiles a frame needs, keeps the tiles it read per drawing channel, and
-//! keeps the sampled output of each tile per drawing channel and camera pose. A held drawing with
-//! a held camera is therefore composited from cache on every frame, and a frame whose whole
+//! Rendering reads only the tiles a frame needs and keeps the tiles it read per drawing channel.
+//! Before a frame is drawn the compositor works out where solid paint hides what is behind it,
+//! and nothing is sampled there: a painted background costs its own pixels and no more, and the
+//! ghosts of the light table cost nothing under it. What is left is sampled straight into the
+//! frame. A camera that has stopped also keeps the sampled output of each tile, so the planes
+//! that hold still while one is being drawn on are composited from cache, and a frame whose whole
 //! exposure stack and pose repeat is served whole.
 
 #![warn(missing_docs)]
@@ -18,14 +21,17 @@ use pegbar_core::prelude::*;
 
 mod cache;
 mod draw;
+mod sample;
 mod track;
 
 pub use track::Track;
 
 use cache::{
-    rendered_cache, ByteCache, RenderedKey, RenderedTile, TileCaches, TransformBits, TILE,
+    rendered_cache, ByteCache, RenderedKey, RenderedTile, TileCaches, TileRange, TransformBits,
+    BLANK, SOLID, TILE,
 };
-use draw::{build_rendered, composite_rect, composite_tile, draw_guides, draw_pegbar, tint_rect};
+use draw::{composite_ghost, composite_tile, draw_guides, draw_pegbar, draw_tile, Ink};
+use sample::{render_tile, Sampler, Scratch};
 
 /// How many frames the compositor keeps.
 const DEFAULT_CAPACITY: usize = 96;
@@ -35,6 +41,16 @@ const DEFAULT_FRAME_BYTES: usize = 48 * 1024 * 1024;
 const DEFAULT_RENDERED_BYTES: usize = 64 * 1024 * 1024;
 /// How many bytes of source tiles the compositor keeps.
 const DEFAULT_SOURCE_BYTES: usize = 24 * 1024 * 1024;
+/// The side of one cell of the grid on which the compositor works out what is hidden, in output
+/// pixels. Half a source tile at the film's own size: fine enough to follow a ridge line, coarse
+/// enough that the grid of a 1080p frame is two thousand cells.
+const CELL: u32 = 32;
+/// How many frames back the compositor remembers the transforms it drew through. A transform
+/// that comes round again this soon belongs to a camera that is holding still, and only then is
+/// it worth keeping what was sampled through it: under a moving camera every frame has
+/// transforms of its own, and keeping its tiles would fill the cache with pixels nothing asks
+/// for again.
+const POSE_FRAMES: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct CacheKey {
@@ -67,8 +83,20 @@ pub struct Compositor {
     misses: u64,
     /// A reusable whole-frame buffer for onion ghosts.
     ghost: Frame,
+    /// The part of `ghost` the last ghost drew into, which is all that has to be cleared for
+    /// the next one.
+    ghost_drawn: Option<Rect>,
     tiles: TileCaches,
     rendered: ByteCache<RenderedKey, RenderedTile>,
+    /// The transforms the last [`POSE_FRAMES`] frames were sampled through, newest first.
+    poses: [Vec<TransformBits>; POSE_FRAMES],
+    scratch: Scratch,
+    /// The pixel buffer of a frame that left the cache, for the next frame that enters it.
+    spare: Vec<u8>,
+    /// Whether hidden tiles are skipped. Only a test turns this off, to check that skipping
+    /// them changes no pixel.
+    #[cfg(test)]
+    cull: bool,
     /// Scenes whose camera or guides changed; their frames are pruned against the new film the
     /// next time one of their frames is rendered.
     pending_camera: Vec<SceneId>,
@@ -107,10 +135,26 @@ impl Compositor {
             hits: 0,
             misses: 0,
             ghost: Frame::new(0, 0),
+            ghost_drawn: None,
             tiles: TileCaches::new(source_bytes.max(1)),
             rendered: rendered_cache(rendered_bytes.max(1)),
+            poses: Default::default(),
+            scratch: Scratch::default(),
+            spare: Vec::new(),
+            #[cfg(test)]
+            cull: true,
             pending_camera: Vec::new(),
         }
+    }
+
+    /// Where solid paint hides what is behind it: [`solid_front`], unless a test has asked for
+    /// nothing to be left out.
+    fn front_of(&self, layers: &[Layer<'_>], samplers: &Samplers, cells: Cells) -> Vec<u16> {
+        #[cfg(test)]
+        if !self.cull {
+            return vec![0; cells.count()];
+        }
+        solid_front(layers, samplers, cells)
     }
 
     fn compose(
@@ -124,11 +168,30 @@ impl Compositor {
     ) -> Result<Vec<DrawingId>> {
         let width = opts.width.max(1);
         let height = opts.height.max(1);
-        resize_frame(out, width, height);
-        if let Some(background) = opts.background {
-            fill_frame(out, background.premultiplied());
-        }
-        let mut drawings = Vec::new();
+        reset_frame(
+            out,
+            width,
+            height,
+            opts.background.map(Color::premultiplied),
+        );
+        let size = out.size();
+        let cells = Cells::new(size);
+        let mut samplers = Vec::new();
+        // The frame's own planes are planned first, because where they are solid paint nothing
+        // under them is drawn: not the planes behind, and not the ghosts.
+        let (current, mut drawings) = plan_layers(
+            &mut self.tiles,
+            &mut samplers,
+            &self.poses,
+            film,
+            rasters,
+            scene_id,
+            frame,
+            frame,
+            opts,
+            size,
+        )?;
+        let front = self.front_of(&current, &samplers, cells);
         // The light table shows the sheets around this one through the paper, so the ghosts go
         // down first and the drawing being worked on goes on top.
         if let Some(onion) = opts.onion {
@@ -162,39 +225,61 @@ impl Compositor {
                 if opacity <= 0.0 {
                     continue;
                 }
-                resize_frame(&mut self.ghost, width, height);
-                let (ghost_drawings, bounds) = compose_planes(
+                let (layers, ghost_drawings) = plan_layers(
                     &mut self.tiles,
-                    &mut self.rendered,
+                    &mut samplers,
+                    &self.poses,
                     film,
                     rasters,
                     scene_id,
                     at,
                     frame,
                     &ghost_opts,
-                    &mut self.ghost,
+                    size,
                 )?;
                 drawings.extend(ghost_drawings);
+                let ghost_front = self.front_of(&layers, &samplers, cells);
+                clear_sheet(&mut self.ghost, size, self.ghost_drawn.take());
+                let bounds = draw_layers(
+                    &mut self.tiles,
+                    &mut self.rendered,
+                    &mut self.scratch,
+                    scene_id,
+                    &layers,
+                    &samplers,
+                    cells,
+                    &ghost_front,
+                    Some(&front),
+                    &mut self.ghost,
+                )?;
                 if let Some(bounds) = bounds {
-                    tint_rect(&mut self.ghost, bounds, colour);
-                    composite_rect(&self.ghost, bounds, opacity, Blend::Normal, out);
+                    composite_ghost(&self.ghost, bounds, colour, opacity, out);
                 }
+                self.ghost_drawn = bounds;
             }
         }
-        let (current, _) = compose_planes(
+        draw_layers(
             &mut self.tiles,
             &mut self.rendered,
-            film,
-            rasters,
+            &mut self.scratch,
             scene_id,
-            frame,
-            frame,
-            opts,
+            &current,
+            &samplers,
+            cells,
+            &front,
+            None,
             out,
         )?;
-        drawings.extend(current);
         drawings.sort_unstable();
         drawings.dedup();
+        // Remember the transforms this frame was sampled through, for the frames that follow.
+        self.poses.rotate_right(1);
+        self.poses[0].clear();
+        for (transform, _, sampler) in &samplers {
+            if !sampler.copies() && !self.poses[0].contains(transform) {
+                self.poses[0].push(*transform);
+            }
+        }
 
         let scene = film
             .scene(scene_id)
@@ -224,6 +309,9 @@ impl Compositor {
             };
             if let Some(old) = self.cache.remove(&oldest) {
                 self.frame_bytes = self.frame_bytes.saturating_sub(old.frame.rgba.len());
+                // Hand the buffer to the next frame that is cached: a frame of 1080p is eight
+                // megabytes, and fresh memory of that size costs as much as a plane to map in.
+                self.spare = old.frame.rgba;
             }
         }
     }
@@ -288,47 +376,137 @@ impl Compositor {
     }
 }
 
-fn resize_frame(frame: &mut Frame, width: u32, height: u32) {
+/// Make `frame` a frame of `width` by `height` filled with `pixel`, or transparent.
+fn reset_frame(frame: &mut Frame, width: u32, height: u32, pixel: Option<[u8; 4]>) {
     frame.width = width;
     frame.height = height;
     let bytes = width as usize * height as usize * 4;
-    if frame.rgba.len() != bytes {
-        frame.rgba.clear();
-        frame.rgba.resize(bytes, 0);
-    } else {
-        frame.rgba.fill(0);
+    frame.rgba.clear();
+    match pixel {
+        Some(pixel) if pixel != [0; 4] => {
+            frame.rgba.resize(bytes, 0);
+            for chunk in frame.rgba.chunks_exact_mut(4) {
+                chunk.copy_from_slice(&pixel);
+            }
+        }
+        _ => frame.rgba.resize(bytes, 0),
     }
 }
 
-fn fill_frame(frame: &mut Frame, pixel: [u8; 4]) {
-    for chunk in frame.rgba.chunks_exact_mut(4) {
-        chunk.copy_from_slice(&pixel);
+/// Make the ghost sheet transparent again. A sheet that keeps its size only has pixels where the
+/// last ghost drew, so only that rectangle is cleared.
+fn clear_sheet(sheet: &mut Frame, size: Size, drawn: Option<Rect>) {
+    if sheet.size() != size {
+        reset_frame(sheet, size.w, size.h, None);
+        return;
+    }
+    let Some(rect) = drawn.and_then(|rect| rect.clamp_to(size)) else {
+        return;
+    };
+    let width = size.w as usize;
+    for y in rect.y as usize..rect.bottom() as usize {
+        let from = (y * width + rect.x as usize) * 4;
+        sheet.rgba[from..from + rect.w as usize * 4].fill(0);
     }
 }
 
-/// Draw every visible plane of a frame into `out`, returning the drawings shown and the rectangle
-/// that received any pixels.
+/// The output cut into square cells, on which the compositor records where solid paint hides
+/// what is behind it.
+#[derive(Clone, Copy, Debug)]
+struct Cells {
+    size: Size,
+    cols: u32,
+    rows: u32,
+}
+
+impl Cells {
+    fn new(size: Size) -> Self {
+        Cells {
+            size,
+            cols: size.w.div_ceil(CELL),
+            rows: size.h.div_ceil(CELL),
+        }
+    }
+
+    fn count(self) -> usize {
+        self.cols as usize * self.rows as usize
+    }
+
+    /// The output pixels of cell `(cx, cy)`.
+    fn rect(self, cx: u32, cy: u32) -> Rect {
+        let x = cx * CELL;
+        let y = cy * CELL;
+        Rect::new(
+            x as i32,
+            y as i32,
+            CELL.min(self.size.w - x),
+            CELL.min(self.size.h - y),
+        )
+    }
+
+    /// True when `hidden` holds for every cell an output rectangle touches.
+    fn all(self, rect: Rect, mut hidden: impl FnMut(usize) -> bool) -> bool {
+        let Some(rect) = rect.clamp_to(self.size) else {
+            return true;
+        };
+        let (cx0, cy0) = (rect.x as u32 / CELL, rect.y as u32 / CELL);
+        let (cx1, cy1) = (
+            (rect.right() as u32 - 1) / CELL,
+            (rect.bottom() as u32 - 1) / CELL,
+        );
+        (cy0..=cy1).all(|cy| {
+            let row = cy as usize * self.cols as usize;
+            (cx0..=cx1).all(|cx| hidden(row + cx as usize))
+        })
+    }
+}
+
+/// One drawing channel on its way into a frame: what it is, how it is sampled, and which of its
+/// tiles the output can see.
+struct Layer<'a> {
+    drawing: DrawingId,
+    channel: Channel,
+    raster: &'a dyn Raster,
+    /// Which of the frame's samplers draws it.
+    sampler: usize,
+    transform: TransformBits,
+    ink: Ink,
+    /// Whether an earlier frame was drawn through the same transform, so the sampled tiles are
+    /// worth keeping.
+    held: bool,
+    /// The source tiles the output can see.
+    range: TileRange,
+    /// What each tile of `range` holds, row by row.
+    states: Vec<u8>,
+}
+
+/// The samplers of one frame. Every channel of a drawing shares its plane's transform, and so
+/// does every ghost of the plane, so a sampler is made once and found again by its transform.
+type Samplers = Vec<(TransformBits, Size, Sampler)>;
+
+/// Work out what a frame's visible planes put into the output, back to front, reading the source
+/// tiles that have not been read before. Returns the layers and the drawings shown.
 #[allow(clippy::too_many_arguments)]
-fn compose_planes(
+fn plan_layers<'a>(
     tiles: &mut TileCaches,
-    rendered: &mut ByteCache<RenderedKey, RenderedTile>,
+    samplers: &mut Samplers,
+    poses: &[Vec<TransformBits>],
     film: &Film,
-    rasters: &dyn RasterStore,
+    rasters: &'a dyn RasterStore,
     scene_id: SceneId,
     frame: u32,
     pose_frame: u32,
     opts: &RenderOpts,
-    out: &mut Frame,
-) -> Result<(Vec<DrawingId>, Option<Rect>)> {
+    out_size: Size,
+) -> Result<(Vec<Layer<'a>>, Vec<DrawingId>)> {
     let scene = film
         .scene(scene_id)
         .ok_or(PegbarError::NoSuchScene(scene_id))?;
-    let out_size = out.size();
     // The sheets are stacked under one camera, so a ghost is seen through the pose of the frame
     // being worked on, not through the pose of its own frame.
     let pose = scene.camera.pose_at(pose_frame);
     let mut drawings = Vec::new();
-    let mut bounds: Option<Rect> = None;
+    let mut layers = Vec::new();
     for plane in &scene.planes {
         if !plane.visible
             || plane.opacity <= 0.0
@@ -348,11 +526,19 @@ fn compose_planes(
         // The plane shows this drawing whether or not a requested channel has pixels yet, so a
         // stroke that creates the channel will invalidate the frame.
         drawings.push(drawing_id);
+        let ink = Ink::new(plane.opacity, plane.blend);
+        if ink.is_clear() {
+            continue;
+        }
         let mut transform = Track::transform_at_depth_with_pose(film, pose, plane.depth, out_size);
         let offset = crate::track::drawing_offset(plane, drawing);
         if offset.x != 0.0 || offset.y != 0.0 {
             transform = Transform::translate(offset.x, offset.y).then(transform);
         }
+        let Some(inverse) = transform.invert() else {
+            continue;
+        };
+        let bits = TransformBits::from(transform);
         // Paint sits under the ink line, and the pencil line over both.
         for channel in [Channel::Paint, Channel::Ink, Channel::Pencil] {
             if !opts.channels.has(channel) {
@@ -361,96 +547,178 @@ fn compose_planes(
             let Some(raster) = rasters.raster(drawing_id, channel) else {
                 continue;
             };
-            if let Some(rect) = blit_channel(
-                tiles,
-                rendered,
-                scene_id,
-                drawing_id,
+            let source_size = raster.size();
+            if source_size.w == 0 || source_size.h == 0 {
+                continue;
+            }
+            let Some(source_rect) = visible_source_rect(inverse, out_size, source_size) else {
+                continue;
+            };
+            let found = samplers
+                .iter()
+                .position(|(key, size, _)| *key == bits && *size == source_size);
+            let sampler = match found {
+                Some(index) => index,
+                None => {
+                    let Some(sampler) = Sampler::new(transform, out_size, source_size) else {
+                        continue;
+                    };
+                    samplers.push((bits, source_size, sampler));
+                    samplers.len() - 1
+                }
+            };
+            let range = TileRange::of(source_rect);
+            let mut states = Vec::new();
+            tiles.classify(raster, drawing_id, channel, range, &mut states)?;
+            if states.iter().all(|state| *state == BLANK) {
+                continue;
+            }
+            layers.push(Layer {
+                drawing: drawing_id,
                 channel,
                 raster,
-                &transform,
-                out,
-                plane.opacity,
-                plane.blend,
-            )? {
-                bounds = Some(match bounds {
-                    None => rect,
-                    Some(b) => b.union(rect),
+                sampler,
+                transform: bits,
+                ink,
+                held: poses.iter().any(|frame| frame.contains(&bits)),
+                range,
+                states,
+            });
+        }
+    }
+    Ok((layers, drawings))
+}
+
+/// Where solid paint hides what is behind it. For every cell of the output this is how many of
+/// `layers`, counted from the back, lie behind or at the front-most layer that is solid paint
+/// over the whole cell: zero when none is. Layer `i` is hidden in a cell that says more than
+/// `i + 1`.
+///
+/// A layer hides what is behind it in a cell when it is drawn at full strength with the normal
+/// blend and every output pixel of the cell is sampled from a solid source tile. Such a pixel
+/// comes out opaque whatever is under it, so leaving the layers behind undrawn changes nothing.
+fn solid_front(layers: &[Layer<'_>], samplers: &Samplers, cells: Cells) -> Vec<u16> {
+    let mut front = vec![0u16; cells.count()];
+    for (index, layer) in layers.iter().enumerate() {
+        if !layer.ink.covers() || !layer.states.contains(&SOLID) {
+            continue;
+        }
+        let Ok(mark) = u16::try_from(index + 1) else {
+            break;
+        };
+        let sampler = &samplers[layer.sampler].2;
+        let range = layer.range;
+        for cy in 0..cells.rows {
+            for cx in 0..cells.cols {
+                let Some(footprint) = sampler.footprint(cells.rect(cx, cy)) else {
+                    continue;
+                };
+                let touched = TileRange::of(footprint);
+                if !range.contains(touched.tx0, touched.ty0)
+                    || !range.contains(touched.tx1, touched.ty1)
+                {
+                    continue;
+                }
+                let solid = (touched.ty0..=touched.ty1).all(|ty| {
+                    (touched.tx0..=touched.tx1).all(|tx| layer.states[range.index(tx, ty)] == SOLID)
                 });
+                if solid {
+                    front[(cy * cells.cols + cx) as usize] = mark;
+                }
             }
         }
     }
-    Ok((drawings, bounds))
+    front
 }
 
-/// Sample one drawing channel through the camera, tile by tile, compositing each cached output
-/// tile over `out`. Returns the rectangle that received pixels.
+/// Draw layers over `out`, back to front, leaving out the tiles that solid paint hides: paint of
+/// a later layer, recorded in `front`, or of the frame these layers are a ghost under, recorded
+/// in `over`. Returns the rectangle that received pixels.
 #[allow(clippy::too_many_arguments)]
-fn blit_channel(
+fn draw_layers(
     tiles: &mut TileCaches,
     rendered: &mut ByteCache<RenderedKey, RenderedTile>,
+    scratch: &mut Scratch,
     scene: SceneId,
-    drawing: DrawingId,
-    channel: Channel,
-    raster: &dyn Raster,
-    transform: &Transform,
+    layers: &[Layer<'_>],
+    samplers: &Samplers,
+    cells: Cells,
+    front: &[u16],
+    over: Option<&[u16]>,
     out: &mut Frame,
-    opacity: f32,
-    blend: Blend,
 ) -> Result<Option<Rect>> {
-    if opacity <= 0.0 {
-        return Ok(None);
-    }
-    let source_size = raster.size();
-    if source_size.w == 0 || source_size.h == 0 {
-        return Ok(None);
-    }
-    let Some(inverse) = transform.invert() else {
-        return Ok(None);
-    };
-    let Some(source_rect) = visible_source_rect(inverse, out.size(), source_size) else {
-        return Ok(None);
-    };
-    let tx0 = source_rect.x as u32 / TILE;
-    let ty0 = source_rect.y as u32 / TILE;
-    let tx1 = (source_rect.right() as u32 - 1) / TILE;
-    let ty1 = (source_rect.bottom() as u32 - 1) / TILE;
-    let key_bits = TransformBits::from(*transform);
     let mut bounds: Option<Rect> = None;
-    for ty in ty0..=ty1 {
-        for tx in tx0..=tx1 {
-            if !tiles.ensure(raster, drawing, channel, tx, ty)? {
-                continue;
-            }
-            let key = RenderedKey {
-                scene,
-                drawing,
-                channel,
-                tx,
-                ty,
-                transform: key_bits,
-                width: out.width,
-                height: out.height,
-                source_width: source_size.w,
-                source_height: source_size.h,
-            };
-            if !rendered.contains_key(&key) {
-                let tile = tiles
-                    .source(drawing, channel, tx, ty)
-                    .and_then(|source| build_rendered(source, *transform, out.size()))
-                    .unwrap_or_else(RenderedTile::empty);
-                rendered.insert(key, tile);
-            }
-            if let Some(tile) = rendered.get(&key) {
-                if tile.w == 0 || tile.h == 0 {
+    let mut add = |rect: Rect| {
+        bounds = Some(match bounds {
+            None => rect,
+            Some(b) => b.union(rect),
+        });
+    };
+    for (index, layer) in layers.iter().enumerate() {
+        let sampler = &samplers[layer.sampler].2;
+        let source_size = layer.raster.size();
+        let range = layer.range;
+        for ty in range.ty0..=range.ty1 {
+            for tx in range.tx0..=range.tx1 {
+                if layer.states[range.index(tx, ty)] == BLANK {
                     continue;
                 }
-                composite_tile(out, tile, opacity, blend);
-                let rect = tile.rect();
-                bounds = Some(match bounds {
-                    None => rect,
-                    Some(b) => b.union(rect),
+                // Where the whole tile can reach is known without its pixels, which may have
+                // to be read again: an unseen tile costs nothing.
+                let x = tx * TILE;
+                let y = ty * TILE;
+                let whole = Rect::new(
+                    x as i32,
+                    y as i32,
+                    TILE.min(source_size.w - x),
+                    TILE.min(source_size.h - y),
+                );
+                let Some(reach) = sampler.reach(whole) else {
+                    continue;
+                };
+                let hidden = cells.all(reach, |cell| {
+                    usize::from(front[cell]) > index + 1 || over.is_some_and(|over| over[cell] > 0)
                 });
+                if hidden {
+                    continue;
+                }
+                if !layer.held || sampler.copies() {
+                    let source = tiles.tile(layer.raster, layer.drawing, layer.channel, tx, ty)?;
+                    if let Some(rect) = source
+                        .and_then(|source| draw_tile(out, sampler, source, layer.ink, scratch))
+                    {
+                        add(rect);
+                    }
+                    continue;
+                }
+                let key = RenderedKey {
+                    scene,
+                    drawing: layer.drawing,
+                    channel: layer.channel,
+                    tx,
+                    ty,
+                    transform: layer.transform,
+                    width: out.width,
+                    height: out.height,
+                    source_width: source_size.w,
+                    source_height: source_size.h,
+                };
+                if let Some(tile) = rendered.get(&key) {
+                    if tile.w > 0 && tile.h > 0 {
+                        composite_tile(out, tile, layer.ink, scratch.blender());
+                        add(tile.rect());
+                    }
+                    continue;
+                }
+                let tile = tiles
+                    .tile(layer.raster, layer.drawing, layer.channel, tx, ty)?
+                    .and_then(|source| render_tile(sampler, source, scratch))
+                    .unwrap_or_else(RenderedTile::empty);
+                if tile.w > 0 && tile.h > 0 {
+                    composite_tile(out, &tile, layer.ink, scratch.blender());
+                    add(tile.rect());
+                }
+                rendered.insert(key, tile);
             }
         }
     }
@@ -673,10 +941,17 @@ impl pegbar_core::traits::Compositor for Compositor {
         self.misses += 1;
         let drawings = self.compose(film, rasters, scene, frame, opts, out)?;
         let scene_signature = scene_signature(film, scene_ref, frame);
+        let mut rgba = std::mem::take(&mut self.spare);
+        rgba.clear();
+        rgba.extend_from_slice(&out.rgba);
         self.insert_frame(
             key,
             CachedFrame {
-                frame: out.clone(),
+                frame: Frame {
+                    width: out.width,
+                    height: out.height,
+                    rgba,
+                },
                 scene_signature,
                 drawings,
                 uses: vec![frame],
@@ -1120,7 +1395,7 @@ mod tests {
     }
 
     #[test]
-    fn a_held_drawing_is_not_read_or_sampled_again_when_another_plane_animates() {
+    fn a_held_drawing_is_not_read_again_when_another_plane_animates() {
         let (mut film, mut store, _engine, mut comp) = world();
         let held = square(&mut film, &mut store, (0, 0), 8);
         let moving_a = square(&mut film, &mut store, (20, 20), 8);
@@ -1138,7 +1413,6 @@ mod tests {
         let opts = RenderOpts::export(64, 64);
         comp.render(&film, &store, SCENE, 0, &opts).expect("first");
         let reads = comp.source_reads();
-        let tiles = comp.rendered_tiles();
         comp.render(&film, &store, SCENE, 4, &opts).expect("second");
         assert_eq!(
             comp.source_reads(),
@@ -1147,9 +1421,62 @@ mod tests {
         );
         assert_eq!(
             comp.rendered_tiles(),
-            tiles + 1,
+            0,
+            "a drawing shown pixel for pixel is copied from its own tiles, and nothing is sampled"
+        );
+    }
+
+    #[test]
+    fn under_a_camera_that_holds_still_a_held_drawing_is_sampled_once_and_kept() {
+        let (mut film, mut store, _engine, mut comp) = world();
+        let held = square(&mut film, &mut store, (8, 8), 8);
+        let moving = add_plane(&mut film, "Moving", PlaneKind::Character);
+        film.scenes[0].planes[0].splice(0, 8, Some(held));
+        for (run, at) in [(20, 20), (30, 30), (40, 40)].into_iter().enumerate() {
+            let id = square(&mut film, &mut store, at, 8);
+            film.scenes[0]
+                .plane_mut(moving)
+                .expect("plane")
+                .splice(run as u32 * 3, 3, Some(id));
+        }
+        // One key, closer than the field: every frame is seen through the same transform, and
+        // no pixel of a drawing lands on a pixel of the output.
+        film.scenes[0].camera.keys[0].zoom = 1.25;
+        let opts = RenderOpts::export(64, 64);
+        let first = comp.render(&film, &store, SCENE, 0, &opts).expect("first");
+        assert_eq!(
+            comp.rendered_tiles(),
+            0,
+            "the first frame through a pose is sampled straight into the frame"
+        );
+        let second = comp.render(&film, &store, SCENE, 3, &opts).expect("second");
+        assert_eq!(
+            comp.rendered_tiles(),
+            2,
+            "the pose has come round again, so what is sampled through it is kept"
+        );
+        let reads = comp.source_reads();
+        let third = comp.render(&film, &store, SCENE, 6, &opts).expect("third");
+        assert_eq!(
+            comp.rendered_tiles(),
+            3,
             "only the changed drawing's output tile is sampled"
         );
+        assert_eq!(
+            comp.source_reads(),
+            reads + 1,
+            "only the changed drawing's tile is read"
+        );
+        assert_eq!(alpha_at(&third, 32, 32), 0, "between the two squares");
+        for (index, frame) in [(0, first), (3, second), (6, third)] {
+            let fresh = Compositor::new(8)
+                .render(&film, &store, SCENE, index, &opts)
+                .expect("render");
+            assert!(
+                fresh == frame,
+                "frame {index} differs from a fresh compositor's"
+            );
+        }
     }
 
     #[test]
@@ -1556,42 +1883,347 @@ mod tests {
         assert_no_holes(&[(0, 960.0, 1.0, 0.0), (47, 980.0, 1.06, 4.0)], 1.0);
     }
 
-    #[test]
-    fn sampled_tiles_served_from_the_cache_match_a_fresh_render() {
-        let (film, store, frames) =
-            strip_move(&[(0, 960.0, 1.0, 0.0), (23, 975.0, 1.05, 1.5)], 1.0);
+    /// Render every frame of a strip move three times over, dropping the finished frame in
+    /// between so that only the tile caches carry over. The first render samples straight into
+    /// the frame, the second finds the pose has come round again and keeps what it samples, and
+    /// the third is composited from what was kept. All three must be the picture a fresh
+    /// compositor draws.
+    fn assert_kept_tiles_match(keys: &[(u32, f32, f32, f32)]) {
+        let (film, store, frames) = strip_move(keys, 1.0);
         let opts = RenderOpts::export(1920, 16);
-        // One frame of capacity: the second pass finds its sampled tiles in the cache, and has
-        // to composite them again because the finished frames are gone.
         let mut comp = Compositor::new(1);
-        let first: Vec<Frame> = (0..frames)
-            .map(|index| {
-                comp.render(&film, &store, SCENE, index, &opts)
-                    .expect("render")
-            })
-            .collect();
-        let sampled = comp.rendered_tiles();
-        for (index, expected) in first.iter().enumerate() {
-            let again = comp
-                .render(&film, &store, SCENE, index as u32, &opts)
-                .expect("render");
-            assert!(
-                again == *expected,
-                "frame {index} changed when it came from cached tiles"
+        for index in 0..frames {
+            let render = |comp: &mut Compositor| {
+                let frame = comp
+                    .render(&film, &store, SCENE, index, &opts)
+                    .expect("render");
+                comp.invalidate(&Invalidate::Frame(SCENE, index));
+                (frame, comp.rendered_tiles())
+            };
+            let before = comp.rendered_tiles();
+            let (direct, after_direct) = render(&mut comp);
+            let (kept, after_kept) = render(&mut comp);
+            let (cached, after_cached) = render(&mut comp);
+            assert_eq!(
+                after_direct, before,
+                "frame {index}: a pose seen for the first time keeps nothing"
+            );
+            // The move starts at home, where the strip is copied and never sampled.
+            if index > 0 {
+                assert!(
+                    after_kept > after_direct,
+                    "frame {index}: the second render kept no tiles"
+                );
+            }
+            assert_eq!(
+                after_cached, after_kept,
+                "frame {index}: the third render sampled nothing new"
             );
             let fresh = Compositor::new(1)
-                .render(&film, &store, SCENE, index as u32, &opts)
+                .render(&film, &store, SCENE, index, &opts)
                 .expect("render");
             assert!(
-                fresh == *expected,
-                "frame {index} differs from a fresh compositor's"
+                direct == fresh,
+                "frame {index} sampled straight into the frame differs from a fresh render"
+            );
+            assert!(
+                kept == fresh,
+                "frame {index} changed when its tiles were sampled to be kept"
+            );
+            assert!(
+                cached == fresh,
+                "frame {index} changed when it came from kept tiles"
             );
         }
-        assert_eq!(
-            comp.rendered_tiles(),
-            sampled,
-            "the second pass sampled nothing new"
+    }
+
+    #[test]
+    fn tiles_kept_under_a_zoom_and_pan_match_a_fresh_render() {
+        assert_kept_tiles_match(&[(0, 960.0, 1.0, 0.0), (23, 975.0, 1.05, 0.0)]);
+    }
+
+    #[test]
+    fn tiles_kept_under_a_rotating_camera_match_a_fresh_render() {
+        assert_kept_tiles_match(&[(0, 960.0, 1.0, 0.0), (23, 975.0, 1.05, 1.5)]);
+    }
+
+    /// Fill one channel of a new drawing, the size of the field, from a function of the pixel.
+    fn painted(
+        film: &mut Film,
+        store: &mut Store,
+        name: &str,
+        channel: Channel,
+        pixel: impl Fn(u32, u32) -> [u8; 4],
+    ) -> DrawingId {
+        let size = film.field.size();
+        let id = film.next_drawing_id();
+        film.drawings.push(Drawing::new(id, name, size));
+        store.create(id, channel, size).expect("create");
+        let mut pixels = vec![0u8; size.area() as usize * 4];
+        for (i, px) in pixels.chunks_exact_mut(4).enumerate() {
+            px.copy_from_slice(&pixel(i as u32 % size.w, i as u32 / size.w));
+        }
+        store
+            .canvas_mut(id, channel)
+            .expect("canvas")
+            .write_rect(size.as_rect(), &pixels)
+            .expect("write");
+        id
+    }
+
+    /// A premultiplied pixel that varies from place to place, so a pixel drawn from the wrong
+    /// spot or the wrong plane shows.
+    fn speckle(x: u32, y: u32, seed: u32, alpha: u32) -> [u8; 4] {
+        let mix = |salt: u32| {
+            let v = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663) ^ seed ^ salt)
+                .wrapping_mul(2_654_435_761);
+            (v >> 24) * alpha / 255
+        };
+        [mix(1) as u8, mix(2) as u8, mix(3) as u8, alpha as u8]
+    }
+
+    const FRAMES: u32 = 6;
+
+    /// A scene with something of everything the compositor can leave out or must not: solid
+    /// paint from edge to edge at the back, hills that are solid below a ridge line and change
+    /// on twos, a pencil line over them, mist at half strength that is solid along the top, a
+    /// shadow that multiplies, and a near plane that is solid over the right of the field. The
+    /// back plane is missing from the last two frames, so there the ghosts show through to the
+    /// paper.
+    fn layered_scene() -> (Film, Store) {
+        let mut film = Film::new(
+            "layers",
+            Fps::new(24, 1),
+            Field::new(256, 160, 96.0),
+            FRAMES,
         );
+        film.settings.show_field = false;
+        let mut store = Store::new();
+        let back = painted(&mut film, &mut store, "Back", Channel::Paint, |x, y| {
+            speckle(x, y, 1, 255)
+        });
+        film.scenes[0].planes[0].splice(0, FRAMES - 2, Some(back));
+        film.scenes[0].planes[0].depth = 3.0;
+
+        let hills = add_plane(&mut film, "Hills", PlaneKind::Background);
+        for run in 0..FRAMES / 2 {
+            let ridge = move |x: u32| 40 + (x + run * 23) % 70;
+            let id = painted(&mut film, &mut store, "Hills", Channel::Paint, |x, y| {
+                if y >= ridge(x) {
+                    speckle(x, y, 2 + run, 255)
+                } else if y + 3 >= ridge(x) {
+                    speckle(x, y, 2 + run, 90)
+                } else {
+                    [0; 4]
+                }
+            });
+            store
+                .create(id, Channel::Pencil, film.field.size())
+                .expect("create");
+            let line = [[20u8, 20, 20, 255]; 200].concat();
+            store
+                .canvas_mut(id, Channel::Pencil)
+                .expect("canvas")
+                .write_rect(Rect::new(30, 20 + run as i32 * 9, 200, 1), &line)
+                .expect("write");
+            let plane = film.scenes[0].plane_mut(hills).expect("plane");
+            plane.depth = 2.0;
+            plane.splice(run * 2, 2, Some(id));
+        }
+
+        let mist = add_plane(&mut film, "Mist", PlaneKind::Overlay);
+        let id = painted(&mut film, &mut store, "Mist", Channel::Paint, |x, y| {
+            if y < 70 || (x / 50 + y / 30) % 2 == 0 {
+                speckle(x, y, 9, 255)
+            } else {
+                speckle(x, y, 9, 128)
+            }
+        });
+        let plane = film.scenes[0].plane_mut(mist).expect("plane");
+        plane.opacity = 0.5;
+        plane.splice(0, FRAMES, Some(id));
+
+        let shadow = add_plane(&mut film, "Shadow", PlaneKind::Character);
+        let id = painted(&mut film, &mut store, "Shadow", Channel::Paint, |x, y| {
+            if (60..140).contains(&x) && (90..130).contains(&y) {
+                speckle(x, y, 11, 200)
+            } else {
+                [0; 4]
+            }
+        });
+        let plane = film.scenes[0].plane_mut(shadow).expect("plane");
+        plane.blend = Blend::Multiply;
+        plane.opacity = 0.55;
+        plane.splice(0, FRAMES, Some(id));
+
+        let near = add_plane(&mut film, "Near", PlaneKind::Overlay);
+        for run in 0..2 {
+            let id = painted(&mut film, &mut store, "Near", Channel::Paint, |x, y| {
+                if x >= 128 + run * 10 {
+                    speckle(x, y, 13 + run, 255)
+                } else {
+                    [0; 4]
+                }
+            });
+            let plane = film.scenes[0].plane_mut(near).expect("plane");
+            plane.depth = 0.8;
+            plane.splice(run * 3, 3, Some(id));
+        }
+        (film, store)
+    }
+
+    /// The cameras the compositor has a path for: at home, a zoom and pan, a rotation, and
+    /// pulled back so far that the field's edge is in frame.
+    fn cameras(field: Field) -> Vec<Vec<CameraKey>> {
+        let key = |frame: u32, x: f32, y: f32, zoom: f32, rotation: f32| CameraKey {
+            frame,
+            x,
+            y,
+            zoom,
+            rotation,
+            ease: Ease::InOutSine,
+        };
+        vec![
+            vec![CameraKey::home(0, field)],
+            vec![
+                key(0, 120.0, 84.0, 1.1, 0.0),
+                key(FRAMES - 1, 140.0, 70.0, 1.4, 0.0),
+            ],
+            vec![
+                key(0, 128.0, 80.0, 1.3, -3.0),
+                key(FRAMES - 1, 120.0, 86.0, 1.2, 8.0),
+            ],
+            vec![key(0, 150.0, 60.0, 0.7, 0.0)],
+            vec![key(0, 128.0, 80.0, 2.0, 0.0)],
+        ]
+    }
+
+    fn light_table(all_planes: bool) -> RenderOpts {
+        RenderOpts {
+            background: Some(Color::rgb(242, 236, 221)),
+            onion: Some(OnionSkin {
+                all_planes,
+                ..OnionSkin::default()
+            }),
+            ..RenderOpts::editor(256, 160)
+        }
+    }
+
+    #[test]
+    fn leaving_out_what_solid_paint_hides_changes_no_pixel() {
+        let (mut film, store) = layered_scene();
+        let hills = film.scenes[0].planes[1].id;
+        for keys in cameras(film.field) {
+            film.scenes[0].camera.keys = keys.clone();
+            for opts in [
+                RenderOpts::export(256, 160),
+                RenderOpts::export(200, 90),
+                light_table(true),
+                light_table(false),
+            ] {
+                film.settings.active_plane = hills;
+                let mut culling = Compositor::new(2);
+                let mut drawing_all = Compositor::new(2);
+                drawing_all.cull = false;
+                // Twice over the scene, so the second pass also takes the kept tiles of a
+                // camera that holds still and reuses the ghost sheet of another frame.
+                for index in (0..FRAMES).chain(0..FRAMES) {
+                    let got = culling
+                        .render(&film, &store, SCENE, index, &opts)
+                        .expect("render");
+                    let want = drawing_all
+                        .render(&film, &store, SCENE, index, &opts)
+                        .expect("render");
+                    assert!(
+                        got == want,
+                        "frame {index} through {keys:?} with {opts:?} lost pixels to culling"
+                    );
+                    let fresh = Compositor::new(2)
+                        .render(&film, &store, SCENE, index, &opts)
+                        .expect("render");
+                    assert!(
+                        got == fresh,
+                        "frame {index} through {keys:?} with {opts:?} depends on earlier frames"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn solid_paint_is_found_where_it_covers_a_cell_and_nowhere_else() {
+        let (mut film, store) = layered_scene();
+        let size = film.field.size();
+        let cells = Cells::new(size);
+        let opts = RenderOpts::export(size.w, size.h);
+        // At home every drawing is copied. The back is solid everywhere and is the first layer;
+        // the near plane is painted from x = 128 and is the last.
+        let mut tiles = TileCaches::new(1 << 24);
+        let mut samplers = Samplers::new();
+        let (layers, _) = plan_layers(
+            &mut tiles,
+            &mut samplers,
+            &[],
+            &film,
+            &store,
+            SCENE,
+            0,
+            0,
+            &opts,
+            size,
+        )
+        .expect("plan");
+        let front = solid_front(&layers, &samplers, cells);
+        let near = layers.len() as u16;
+        for cy in 0..cells.rows {
+            for cx in 0..cells.cols {
+                let cell = front[(cy * cells.cols + cx) as usize];
+                // A tile is read with the pixel beyond each edge, which a sample at the edge
+                // blends in, and is solid only if those are opaque too. The tile the near
+                // plane's paint starts in has clear pixels beside it, so the first solid one is
+                // the next along.
+                if cx * CELL >= 192 {
+                    assert_eq!(cell, near, "cell ({cx}, {cy}) is under the near plane");
+                } else {
+                    assert!(
+                        cell >= 1 && cell < near,
+                        "cell ({cx}, {cy}) is solid at the back and not at the front: {cell}"
+                    );
+                }
+            }
+        }
+        // Pulled back, the field's edge is in frame and nothing is solid out there.
+        film.scenes[0].camera.keys = vec![CameraKey {
+            zoom: 0.5,
+            ..CameraKey::home(0, film.field)
+        }];
+        let mut samplers = Samplers::new();
+        let (layers, _) = plan_layers(
+            &mut tiles,
+            &mut samplers,
+            &[],
+            &film,
+            &store,
+            SCENE,
+            0,
+            0,
+            &opts,
+            size,
+        )
+        .expect("plan");
+        let front = solid_front(&layers, &samplers, cells);
+        assert_eq!(front[0], 0, "the corner of the output is off the field");
+        assert!(
+            front[(2 * cells.cols + 4) as usize] > 0,
+            "the middle of the output is on the field"
+        );
+        // The mist is solid in places too, but at half strength it hides nothing: the layer
+        // that covers the left of the field is never the mist's.
+        let mist = layers
+            .iter()
+            .position(|layer| !layer.ink.covers() && layer.states.contains(&SOLID))
+            .expect("the mist has solid tiles");
+        assert!(front.iter().all(|cell| *cell != mist as u16 + 1));
     }
 
     // ------------------------------------------------------------------ benchmark

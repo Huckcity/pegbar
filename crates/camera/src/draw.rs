@@ -1,275 +1,278 @@
-//! Pixel work for the compositor: sampling a drawing through the camera, compositing it, and
-//! drawing the editor's overlays.
+//! Pixel work for the compositor: putting sampled drawings over the frame, and drawing the
+//! editor's overlays.
 
 use pegbar_core::prelude::*;
 
 use crate::cache::{RenderedTile, SourceTile};
+use crate::sample::{Sampler, Scratch, TileSampler};
 
-/// Sample one source tile through `transform` into the output tile it covers. Only pixels whose
-/// source point falls inside the tile's core are written, so neighbouring tiles do not overlap.
-pub fn build_rendered(
+/// A plane's opacity as the 0..=256 factor its pixels are scaled by.
+pub fn opacity_factor(opacity: f32) -> u32 {
+    (opacity.clamp(0.0, 1.0) * 256.0).round() as u32
+}
+
+/// How a plane's pixels go over the frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Ink {
+    opacity: f32,
+    factor: u32,
+    blend: Blend,
+}
+
+impl Ink {
+    /// A plane's opacity and blend mode.
+    pub fn new(opacity: f32, blend: Blend) -> Self {
+        Ink {
+            opacity,
+            factor: if opacity > 0.0 {
+                opacity_factor(opacity)
+            } else {
+                0
+            },
+            blend,
+        }
+    }
+
+    /// True when nothing of the plane shows.
+    pub fn is_clear(self) -> bool {
+        self.factor == 0
+    }
+
+    /// True when an opaque pixel of the plane replaces what is under it, so opaque runs can be
+    /// copied and solid paint hides the planes behind.
+    pub fn covers(self) -> bool {
+        self.factor == 256 && self.blend == Blend::Normal
+    }
+}
+
+/// Sample one source tile through the camera straight over `out`. Returns the output rectangle
+/// the tile can reach, or `None` when it is out of frame.
+pub fn draw_tile(
+    out: &mut Frame,
+    sampler: &Sampler,
     source: &SourceTile,
-    transform: Transform,
-    out: Size,
-) -> Option<RenderedTile> {
-    if source.core.is_empty() || out.w == 0 || out.h == 0 {
-        return None;
-    }
-    if let Some((dx, dy)) = integer_translation(transform) {
-        return translated(source, dx, dy, out);
-    }
-    let inverse = transform.invert()?;
-    let core = source.core;
-    let corners = [
-        Point::new(core.x as f32, core.y as f32),
-        Point::new(core.right() as f32, core.y as f32),
-        Point::new(core.x as f32, core.bottom() as f32),
-        Point::new(core.right() as f32, core.bottom() as f32),
-    ]
-    .map(|p| transform.apply(p));
-    let min_x = corners.iter().map(|p| p.x).fold(f32::MAX, f32::min);
-    let max_x = corners.iter().map(|p| p.x).fold(f32::MIN, f32::max);
-    let min_y = corners.iter().map(|p| p.y).fold(f32::MAX, f32::min);
-    let max_y = corners.iter().map(|p| p.y).fold(f32::MIN, f32::max);
-    let x0 = min_x.floor().max(0.0) as u32;
-    let y0 = min_y.floor().max(0.0) as u32;
-    let x1 = (max_x.ceil().max(0.0) as u32).min(out.w);
-    let y1 = (max_y.ceil().max(0.0) as u32).min(out.h);
-    if x1 <= x0 || y1 <= y0 {
-        return None;
-    }
-    let w = x1 - x0;
-    let h = y1 - y0;
-    let mut rgba = vec![0u8; w as usize * h as usize * 4];
-    let mut opaque = true;
-    let mut used: Option<(u32, u32, u32, u32)> = None;
-    for y in y0..y1 {
-        let (row_x, row_y) = source_row(inverse, y);
-        let row = (y - y0) as usize * w as usize * 4;
-        // Half-integer pixel centres are exact in f32, so counting them is the same as
-        // converting each column.
-        let mut px = x0 as f32 + 0.5;
-        for x in x0..x1 {
-            let at = source_point(inverse, row_x, row_y, px);
-            px += 1.0;
-            if at.x < core.x as f32
-                || at.x >= core.right() as f32
-                || at.y < core.y as f32
-                || at.y >= core.bottom() as f32
-            {
-                opaque = false;
-                continue;
-            }
-            let pixel = sample_tile(source, at);
-            if pixel[3] == 0 {
-                opaque = false;
-                continue;
-            }
-            if pixel[3] != 255 {
-                opaque = false;
-            }
-            let i = row + (x - x0) as usize * 4;
-            rgba[i..i + 4].copy_from_slice(&pixel);
-            used = Some(match used {
-                None => (x, y, x, y),
-                Some((ux0, uy0, ux1, uy1)) => (ux0.min(x), uy0.min(y), ux1.max(x), uy1.max(y)),
-            });
+    ink: Ink,
+    scratch: &mut Scratch,
+) -> Option<Rect> {
+    let reach = sampler.reach(source.core)?;
+    let width = out.width as usize;
+    let (mut walk, blend) = TileSampler::new(sampler, source, reach, scratch);
+    // Solid paint at full strength replaces what is under it: sample it into the frame itself.
+    let direct = source.solid && ink.covers();
+    for y in reach.y as u32..reach.bottom() as u32 {
+        let (from, to) = walk.span(y);
+        if from == to {
+            continue;
+        }
+        let start = (y as usize * width + from as usize) * 4;
+        let bytes = (to - from) as usize * 4;
+        let target = &mut out.rgba[start..start + bytes];
+        if direct {
+            walk.sample(y, from, to, target);
+        } else {
+            blend.row.resize(bytes, 0);
+            walk.sample(y, from, to, &mut blend.row);
+            composite_span(target, &blend.row, ink, &mut blend.blender);
         }
     }
-    let (ux0, uy0, ux1, uy1) = used?;
-    let used_w = ux1 - ux0 + 1;
-    let used_h = uy1 - uy0 + 1;
-    if (ux0, uy0, used_w, used_h) != (x0, y0, w, h) {
-        let mut tight = vec![0u8; used_w as usize * used_h as usize * 4];
-        for y in 0..used_h {
-            let from = ((uy0 - y0 + y) as usize * w as usize + (ux0 - x0) as usize) * 4;
-            let to = y as usize * used_w as usize * 4;
-            tight[to..to + used_w as usize * 4]
-                .copy_from_slice(&rgba[from..from + used_w as usize * 4]);
-        }
-        return Some(RenderedTile {
-            x: ux0,
-            y: uy0,
-            w: used_w,
-            h: used_h,
-            rgba: tight,
-            opaque: opaque && (ux0, uy0, used_w, used_h) == (x0, y0, w, h),
-        });
-    }
-    Some(RenderedTile {
-        x: x0,
-        y: y0,
-        w,
-        h,
-        rgba,
-        opaque,
-    })
-}
-
-/// The part of an output row's source point that does not depend on the column.
-#[inline(always)]
-fn source_row(inverse: Transform, y: u32) -> (f32, f32) {
-    let py = y as f32 + 0.5;
-    (inverse.c * py + inverse.tx, inverse.d * py + inverse.ty)
-}
-
-/// Where the centre of output pixel `x` on a row falls in the drawing.
-///
-/// The point is worked out from the pixel's own coordinates and never stepped along the row from
-/// wherever a tile happens to start. Every source tile therefore agrees, to the bit, on where an
-/// output pixel falls, and the tile cores split the drawing without overlap, so exactly one tile
-/// draws the pixel. Stepping would let the rounding error grow with the distance from a tile's
-/// first column, and two tiles that disagree about a pixel next to their shared edge either both
-/// leave it out, which is a transparent line through the plane, or both draw it.
-#[inline(always)]
-fn source_point(inverse: Transform, row_x: f32, row_y: f32, px: f32) -> Point {
-    Point::new(inverse.a * px + row_x, inverse.b * px + row_y)
-}
-
-/// True when the transform only moves a pixel by whole output pixels, so the drawing can be
-/// copied instead of sampled.
-fn integer_translation(t: Transform) -> Option<(i32, i32)> {
-    if (t.a - 1.0).abs() > 1e-4 || (t.d - 1.0).abs() > 1e-4 || t.b.abs() > 1e-4 || t.c.abs() > 1e-4
-    {
-        return None;
-    }
-    let dx = t.tx.round();
-    let dy = t.ty.round();
-    if (t.tx - dx).abs() > 1e-4 || (t.ty - dy).abs() > 1e-4 {
-        return None;
-    }
-    Some((dx as i32, dy as i32))
-}
-
-fn translated(source: &SourceTile, dx: i32, dy: i32, out: Size) -> Option<RenderedTile> {
-    let core = source.core;
-    let left = (core.x + dx).max(0);
-    let top = (core.y + dy).max(0);
-    let right = (core.right() + dx).min(out.w as i32);
-    let bottom = (core.bottom() + dy).min(out.h as i32);
-    if right <= left || bottom <= top {
-        return None;
-    }
-    let w = (right - left) as u32;
-    let h = (bottom - top) as u32;
-    let mut rgba = vec![0u8; w as usize * h as usize * 4];
-    let read_row = source.read.w as usize * 4;
-    let source_x = (left - dx - source.read.x) as usize * 4;
-    for y in 0..h {
-        let from_y = (top - dy - source.read.y) as usize + y as usize;
-        let from = from_y * read_row + source_x;
-        let to = y as usize * w as usize * 4;
-        rgba[to..to + w as usize * 4].copy_from_slice(&source.data[from..from + w as usize * 4]);
-    }
-    let opaque = rgba.chunks_exact(4).all(|p| p[3] == 255);
-    Some(RenderedTile {
-        x: left as u32,
-        y: top as u32,
-        w,
-        h,
-        rgba,
-        opaque,
-    })
-}
-
-/// Bilinear sample of a source tile at a point in drawing pixels. `at` is inside the tile's core,
-/// so the one-pixel border in `source.read` always holds the four taps (clamped at the canvas).
-fn sample_tile(source: &SourceTile, at: Point) -> [u8; 4] {
-    let data = &source.data;
-    let read = source.read;
-    let size = source.size;
-    let fx = at.x - 0.5;
-    let fy = at.y - 0.5;
-    let x0 = fx.floor() as i32;
-    let y0 = fy.floor() as i32;
-    let wx = ((fx - x0 as f32) * 256.0).round().clamp(0.0, 256.0) as u32;
-    let wy = ((fy - y0 as f32) * 256.0).round().clamp(0.0, 256.0) as u32;
-    let cx0 = x0.clamp(0, size.w as i32 - 1);
-    let cx1 = (x0 + 1).clamp(0, size.w as i32 - 1);
-    let cy0 = y0.clamp(0, size.h as i32 - 1);
-    let cy1 = (y0 + 1).clamp(0, size.h as i32 - 1);
-    let p00 = tile_pixel(data, read, cx0, cy0);
-    let p10 = tile_pixel(data, read, cx1, cy0);
-    let p01 = tile_pixel(data, read, cx0, cy1);
-    let p11 = tile_pixel(data, read, cx1, cy1);
-    let w00 = (256 - wx) * (256 - wy);
-    let w10 = wx * (256 - wy);
-    let w01 = (256 - wx) * wy;
-    let w11 = wx * wy;
-    let mut out = [0u8; 4];
-    for (c, value) in out.iter_mut().enumerate() {
-        let sum = u32::from(p00[c]) * w00
-            + u32::from(p10[c]) * w10
-            + u32::from(p01[c]) * w01
-            + u32::from(p11[c]) * w11
-            + 32_768;
-        *value = (sum >> 16) as u8;
-    }
-    out
-}
-
-#[inline(always)]
-fn tile_pixel(data: &[u8], read: Rect, x: i32, y: i32) -> [u8; 4] {
-    let i = ((y - read.y) as usize * read.w as usize + (x - read.x) as usize) * 4;
-    [data[i], data[i + 1], data[i + 2], data[i + 3]]
+    Some(reach)
 }
 
 /// Composite one sampled output tile over `out`.
-pub fn composite_tile(out: &mut Frame, tile: &RenderedTile, opacity: f32, blend: Blend) {
-    if tile.w == 0 || tile.h == 0 || opacity <= 0.0 {
-        return;
-    }
-    if tile.opaque && opacity >= 1.0 && blend == Blend::Normal {
-        let row_bytes = tile.w as usize * 4;
-        for y in 0..tile.h {
-            let from = y as usize * row_bytes;
-            let to = ((tile.y + y) as usize * out.width as usize + tile.x as usize) * 4;
-            out.rgba[to..to + row_bytes].copy_from_slice(&tile.rgba[from..from + row_bytes]);
-        }
+pub fn composite_tile(out: &mut Frame, tile: &RenderedTile, ink: Ink, blender: &mut Blender) {
+    if tile.w == 0 || tile.h == 0 || ink.is_clear() {
         return;
     }
     let row_bytes = tile.w as usize * 4;
-    for y in 0..tile.h {
-        let from = y as usize * row_bytes;
-        let to = ((tile.y + y) as usize * out.width as usize + tile.x as usize) * 4;
-        for x in 0..tile.w as usize {
-            let s = from + x * 4;
-            let d = to + x * 4;
-            let src = [
-                tile.rgba[s],
-                tile.rgba[s + 1],
-                tile.rgba[s + 2],
-                tile.rgba[s + 3],
-            ];
-            if src[3] == 0 {
-                continue;
-            }
-            composite_pixel(&mut out.rgba[d..d + 4], src, opacity, blend);
+    let direct = tile.opaque && ink.covers();
+    for (y, row) in (tile.y as usize..).zip(tile.rgba.chunks_exact(row_bytes)) {
+        let to = (y * out.width as usize + tile.x as usize) * 4;
+        let target = &mut out.rgba[to..to + row_bytes];
+        if direct {
+            target.copy_from_slice(row);
+        } else {
+            composite_span(target, row, ink, blender);
         }
     }
 }
 
-/// Composite a whole frame over `out`, visiting only `bounds`.
-pub fn composite_rect(src: &Frame, bounds: Rect, opacity: f32, blend: Blend, out: &mut Frame) {
-    if src.width != out.width || src.height != out.height {
+/// Working space for compositing, kept between runs and frames.
+#[derive(Debug, Default)]
+pub struct Blender {
+    /// For each channel of a run, how much of the frame shows through it, out of 255.
+    through: Vec<u16>,
+    /// The blend tables in use, most recently made last.
+    tables: Vec<BlendTable>,
+}
+
+/// How many blend tables are kept: one for each way a plane in the scene blends, with room for
+/// a scene that uses all three modes and one of them at two strengths.
+const BLEND_TABLES: usize = 4;
+
+/// What a plane that multiplies, screens or overlays makes of an opaque pixel under one of its
+/// own opaque pixels.
+///
+/// Those blends are worked out in floating point, with two divisions and a rounding for every
+/// channel, which is some twenty times the cost of source-over. Between two opaque pixels the
+/// answer for a channel depends on nothing but the two channel values, so all 65,536 answers
+/// are worked out once, by the same arithmetic, and looked up after that. A beam of light
+/// across a painted night sky is opaque on opaque nearly everywhere; the few pixels on its
+/// soft edge still take the long way.
+#[derive(Debug)]
+struct BlendTable {
+    opacity: u32,
+    blend: Blend,
+    /// The channel that results, indexed by the plane's channel times 256 plus the frame's.
+    channel: Box<[u8]>,
+    /// The alpha that results, the same for every pair.
+    alpha: u8,
+}
+
+impl BlendTable {
+    fn new(opacity: f32, blend: Blend) -> Self {
+        let (as_, ab, ar) = blend_alphas(1.0, opacity, 255);
+        let mut channel = vec![0u8; 1 << 16].into_boxed_slice();
+        for (index, slot) in channel.iter_mut().enumerate() {
+            let (src, dst) = ((index >> 8) as u8, index as u8);
+            *slot = blend_channel(src, dst, 1.0, as_, ab, ar, blend);
+        }
+        BlendTable {
+            opacity: opacity.to_bits(),
+            blend,
+            channel,
+            alpha: blend_alpha(ar),
+        }
+    }
+}
+
+impl Blender {
+    /// Where the table for a plane's opacity and blend mode is kept, making it if need be.
+    fn table(&mut self, opacity: f32, blend: Blend) -> usize {
+        let wanted =
+            |table: &BlendTable| table.opacity == opacity.to_bits() && table.blend == blend;
+        if let Some(at) = self.tables.iter().position(wanted) {
+            return at;
+        }
+        if self.tables.len() == BLEND_TABLES {
+            self.tables.remove(0);
+        }
+        self.tables.push(BlendTable::new(opacity, blend));
+        self.tables.len() - 1
+    }
+}
+
+/// Composite a run of premultiplied source pixels over the same run of the frame.
+pub fn composite_span(dst: &mut [u8], src: &[u8], ink: Ink, blender: &mut Blender) {
+    if ink.is_clear() {
+        return;
+    }
+    if ink.blend != Blend::Normal {
+        blend_span(dst, src, ink, blender);
+        return;
+    }
+    // Source-over is the same sum for every channel of a pixel, alpha included: the source
+    // scaled by the plane's opacity, plus what shows through of the frame. A wash of ink has a
+    // different alpha on every pixel, so there is nothing to gain from telling pixels apart and
+    // a lot from doing sixteen channels at a time. First how much shows through each pixel,
+    // once per channel, then one pass over the bytes.
+    let factor = ink.factor as u16;
+    let through = &mut blender.through;
+    through.resize(src.len(), 0);
+    for (through, pixel) in through.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        let alpha = (u16::from(pixel[3]) * factor + 128) >> 8;
+        through.copy_from_slice(&[255 - alpha; 4]);
+    }
+    source_over(dst, src, through, factor);
+}
+
+/// Composite a run of a plane that multiplies, screens or overlays.
+fn blend_span(dst: &mut [u8], src: &[u8], ink: Ink, blender: &mut Blender) {
+    // The table is made when the first pixel that can use it turns up: a plane of soft marks
+    // over clear film never asks for one.
+    let mut table: Option<usize> = None;
+    for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        if s[3] == 0 {
+            continue;
+        }
+        if s[3] != 255 || d[3] != 255 {
+            composite_pixel(d, [s[0], s[1], s[2], s[3]], ink.opacity, ink.blend);
+            continue;
+        }
+        let at = *table.get_or_insert_with(|| blender.table(ink.opacity, ink.blend));
+        let table = &blender.tables[at];
+        for c in 0..3 {
+            d[c] = table.channel[usize::from(s[c]) << 8 | usize::from(d[c])];
+        }
+        d[3] = table.alpha;
+    }
+}
+
+/// Put a run of source channels, scaled by `factor` out of 256, over the same run of the frame,
+/// of which `through` out of 255 shows through each. Every number on the way fits sixteen bits.
+/// A channel through which everything shows is left exactly as it was, whatever the source
+/// holds there.
+///
+/// Kept out of line so the compiler sees three runs that cannot overlap, and turns the loop
+/// into vector instructions.
+#[inline(never)]
+fn source_over(dst: &mut [u8], src: &[u8], through: &[u16], factor: u16) {
+    for ((d, s), through) in dst.iter_mut().zip(src).zip(through) {
+        let source = (u16::from(*s) * factor + 128) >> 8;
+        let under = u16::from(*d) * through + 128;
+        let over = (source + ((under + (under >> 8)) >> 8)) as u8;
+        // All ones where the source has a say, so the choice is arithmetic and not a branch.
+        let mask = 0u8.wrapping_sub(u8::from(*through != 255));
+        *d = (*d & !mask) | (over & mask);
+    }
+}
+
+/// Lay a ghost over the frame: wherever the ghost's sheet has anything on it, the tint colour at
+/// the sheet's alpha, composited at the ghost's opacity. A ghost on the light table takes the
+/// tint's colour: multiplying would leave a graphite line black.
+///
+/// Only the sheet's alpha is read, so the two steps this stands for, recolouring the sheet and
+/// compositing it, come down to one table of 256 premultiplied pixels and one pass.
+pub fn composite_ghost(ghost: &Frame, bounds: Rect, colour: Color, opacity: f32, out: &mut Frame) {
+    if ghost.width != out.width || ghost.height != out.height || opacity <= 0.0 {
         return;
     }
     let Some(rect) = bounds.clamp_to(out.size()) else {
         return;
     };
-    for y in rect.y..rect.bottom() {
-        for x in rect.x..rect.right() {
-            let i = (y as usize * out.width as usize + x as usize) * 4;
-            let source = [
-                src.rgba[i],
-                src.rgba[i + 1],
-                src.rgba[i + 2],
-                src.rgba[i + 3],
-            ];
-            if source[3] == 0 {
+    let factor = opacity_factor(opacity);
+    if factor == 0 {
+        return;
+    }
+    let tint = colour.premultiplied();
+    // What a sheet pixel of each alpha puts over the frame: the tint scaled to that alpha, then
+    // by the ghost's opacity.
+    let mut table = [[0u8; 4]; 256];
+    for (alpha, entry) in table.iter_mut().enumerate() {
+        let alpha = alpha as u16;
+        for c in 0..3 {
+            let tinted = (u16::from(tint[c]) * alpha / 255) as u8;
+            entry[c] = scale_byte(tinted, factor) as u8;
+        }
+        entry[3] = scale_byte(alpha as u8, factor) as u8;
+    }
+    let width = out.width as usize;
+    let run = rect.w as usize * 4;
+    for y in rect.y as usize..rect.bottom() as usize {
+        let start = (y * width + rect.x as usize) * 4;
+        let sheet = &ghost.rgba[start..start + run];
+        let target = &mut out.rgba[start..start + run];
+        for (d, s) in target.chunks_exact_mut(4).zip(sheet.chunks_exact(4)) {
+            if s[3] == 0 {
                 continue;
             }
-            composite_pixel(&mut out.rgba[i..i + 4], source, opacity, blend);
+            let over = table[usize::from(s[3])];
+            if over[3] == 0 {
+                continue;
+            }
+            let inv = 255 - u32::from(over[3]);
+            for c in 0..4 {
+                d[c] = (u32::from(over[c]) + div255(u32::from(d[c]) * inv)) as u8;
+            }
         }
     }
 }
@@ -289,7 +292,7 @@ pub fn composite_pixel(dst: &mut [u8], src: [u8; 4], opacity: f32, blend: Blend)
     if src[3] == 0 || opacity <= 0.0 {
         return;
     }
-    let factor = (opacity.clamp(0.0, 1.0) * 256.0).round() as u32;
+    let factor = opacity_factor(opacity);
     if factor == 0 {
         return;
     }
@@ -308,57 +311,54 @@ pub fn composite_pixel(dst: &mut [u8], src: [u8; 4], opacity: f32, blend: Blend)
         return;
     }
     let src_alpha = f32::from(src[3]) / 255.0;
-    let as_ = src_alpha * opacity;
-    if as_ <= 0.0 {
-        return;
-    }
-    let ab = f32::from(dst[3]) / 255.0;
-    let ar = as_ + ab - as_ * ab;
-    if ar <= 0.0 {
+    let (as_, ab, ar) = blend_alphas(src_alpha, opacity, dst[3]);
+    if as_ <= 0.0 || ar <= 0.0 {
         return;
     }
     for c in 0..3 {
-        let cs = f32::from(src[c]) / 255.0 / src_alpha;
-        let cb = if ab > 0.0 {
-            f32::from(dst[c]) / 255.0 / ab
-        } else {
-            0.0
-        };
-        let blended = match blend {
-            Blend::Normal => cs,
-            Blend::Multiply => cs * cb,
-            Blend::Screen => cs + cb - cs * cb,
-            Blend::Overlay => {
-                if cb < 0.5 {
-                    2.0 * cs * cb
-                } else {
-                    1.0 - 2.0 * (1.0 - cs) * (1.0 - cb)
-                }
-            }
-        };
-        let straight = (1.0 - as_) * cb + as_ * blended;
-        dst[c] = (straight * ar * 255.0).round().clamp(0.0, 255.0) as u8;
+        dst[c] = blend_channel(src[c], dst[c], src_alpha, as_, ab, ar, blend);
     }
-    dst[3] = (ar * 255.0).round().clamp(0.0, 255.0) as u8;
+    dst[3] = blend_alpha(ar);
 }
 
-/// Recolour one rectangle of a frame with a tint, keeping each pixel's alpha. A ghost on the
-/// light table takes the tint's colour: multiplying would leave a graphite line black.
-pub fn tint_rect(frame: &mut Frame, bounds: Rect, colour: Color) {
-    let Some(rect) = bounds.clamp_to(frame.size()) else {
-        return;
+/// The alphas a blend works with: the source's with the plane's opacity, the frame's, and the
+/// result's.
+#[inline(always)]
+fn blend_alphas(src_alpha: f32, opacity: f32, dst_alpha: u8) -> (f32, f32, f32) {
+    let as_ = src_alpha * opacity;
+    let ab = f32::from(dst_alpha) / 255.0;
+    (as_, ab, as_ + ab - as_ * ab)
+}
+
+/// One premultiplied channel of a blend: un-premultiply both sides, blend, mix by the source's
+/// alpha, premultiply by the result's.
+#[inline(always)]
+fn blend_channel(src: u8, dst: u8, src_alpha: f32, as_: f32, ab: f32, ar: f32, blend: Blend) -> u8 {
+    let cs = f32::from(src) / 255.0 / src_alpha;
+    let cb = if ab > 0.0 {
+        f32::from(dst) / 255.0 / ab
+    } else {
+        0.0
     };
-    let t = colour.premultiplied();
-    for y in rect.y..rect.bottom() {
-        let row = y as usize * frame.width as usize;
-        for x in rect.x..rect.right() {
-            let i = (row + x as usize) * 4;
-            let alpha = u16::from(frame.rgba[i + 3]);
-            frame.rgba[i] = (u16::from(t[0]) * alpha / 255) as u8;
-            frame.rgba[i + 1] = (u16::from(t[1]) * alpha / 255) as u8;
-            frame.rgba[i + 2] = (u16::from(t[2]) * alpha / 255) as u8;
+    let blended = match blend {
+        Blend::Normal => cs,
+        Blend::Multiply => cs * cb,
+        Blend::Screen => cs + cb - cs * cb,
+        Blend::Overlay => {
+            if cb < 0.5 {
+                2.0 * cs * cb
+            } else {
+                1.0 - 2.0 * (1.0 - cs) * (1.0 - cb)
+            }
         }
-    }
+    };
+    let straight = (1.0 - as_) * cb + as_ * blended;
+    (straight * ar * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+#[inline(always)]
+fn blend_alpha(ar: f32) -> u8 {
+    (ar * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 /// The editor's field guide: the field's edge, its centre, and the action and title safe areas.
@@ -508,20 +508,6 @@ fn fill_circle(out: &mut Frame, transform: &Transform, centre: Point, radius: f3
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cache::SourceTile;
-
-    fn source(size: Size, pixel: [u8; 4]) -> SourceTile {
-        let mut data = vec![0u8; size.area() as usize * 4];
-        for px in data.chunks_exact_mut(4) {
-            px.copy_from_slice(&pixel);
-        }
-        SourceTile {
-            read: size.as_rect(),
-            core: size.as_rect(),
-            size,
-            data,
-        }
-    }
 
     #[test]
     fn source_over_puts_the_source_on_top() {
@@ -555,107 +541,182 @@ mod tests {
         assert_eq!(dst, [10, 20, 30, 255]);
     }
 
-    #[test]
-    fn an_identity_transform_copies_the_tile() {
-        let tile = source(Size::new(4, 4), [10, 20, 30, 255]);
-        let rendered = build_rendered(&tile, Transform::IDENTITY, Size::new(8, 8)).expect("tile");
-        assert_eq!(
-            (rendered.x, rendered.y, rendered.w, rendered.h),
-            (0, 0, 4, 4)
-        );
-        assert!(rendered.opaque);
-        assert_eq!(&rendered.rgba[..4], &[10, 20, 30, 255]);
-    }
-
-    #[test]
-    fn sampling_outside_a_tile_is_transparent_and_inside_keeps_the_colour() {
-        let tile = source(Size::new(4, 4), [40, 80, 120, 255]);
-        // Scale by two: every source pixel covers a two-by-two output block.
-        let rendered =
-            build_rendered(&tile, Transform::scale(2.0, 2.0), Size::new(8, 8)).expect("tile");
-        assert_eq!(
-            (rendered.x, rendered.y, rendered.w, rendered.h),
-            (0, 0, 8, 8)
-        );
-        assert_eq!(&rendered.rgba[..4], &[40, 80, 120, 255]);
-        // Shifting right leaves the first column transparent.
-        let shifted =
-            build_rendered(&tile, Transform::translate(1.0, 0.0), Size::new(8, 4)).expect("tile");
-        assert_eq!((shifted.x, shifted.w), (1, 4));
-        assert_eq!(shifted.rgba[3], 255);
-    }
-
-    #[test]
-    fn neighbouring_tiles_agree_on_which_of_them_draws_an_output_pixel() {
-        use crate::cache::TILE;
-
-        // A strip of opaque paint as wide as a 1080p field, cut into tiles as the compositor
-        // cuts it, through a camera 91 frames into the library's Kite film at 1280 pixels wide.
-        // The centre of output column 953 falls 0.0005 of a drawing pixel short of the edge
-        // between the tiles at 1344 and 1408.
-        let size = Size::new(1920, 8);
-        let transform = Transform {
-            a: 0.699_777_36,
-            b: 0.0,
-            c: 0.0,
-            d: 0.699_777_36,
-            tx: -31.786_255,
-            ty: 0.0,
-        };
-        let out = Size::new(1280, 6);
-        let mut drawn = vec![0u8; out.area() as usize];
-        for tx in 0..size.w / TILE {
-            let core = Rect::new((tx * TILE) as i32, 0, TILE, size.h);
-            let x = (core.x - 1).max(0);
-            let right = (core.right() + 1).min(size.w as i32);
-            let read = Rect::new(x, 0, (right - x) as u32, size.h);
-            let tile = SourceTile {
-                read,
-                core,
-                size,
-                data: [40, 80, 120, 255].repeat(read.area() as usize),
-            };
-            let Some(rendered) = build_rendered(&tile, transform, out) else {
-                continue;
-            };
-            for y in 0..rendered.h {
-                for x in 0..rendered.w {
-                    let alpha = rendered.rgba[((y * rendered.w + x) * 4 + 3) as usize];
-                    assert!(
-                        alpha == 0 || alpha == 255,
-                        "opaque paint sampled to alpha {alpha}"
-                    );
-                    if alpha == 255 {
-                        drawn[((rendered.y + y) * out.w + rendered.x + x) as usize] += 1;
-                    }
+    /// Premultiplied pixels of every alpha over destinations of every alpha.
+    fn pixel_pairs() -> Vec<([u8; 4], [u8; 4])> {
+        let mut pairs = Vec::new();
+        for sa in (0..=255u32).step_by(5) {
+            for da in (0..=255u32).step_by(15) {
+                for (sk, dk) in [(0u32, 255u32), (255, 0), (128, 77), (255, 255)] {
+                    pairs.push((
+                        [
+                            (sa * sk / 255) as u8,
+                            (sa * 40 / 255) as u8,
+                            sa as u8,
+                            sa as u8,
+                        ],
+                        [
+                            (da * dk / 255) as u8,
+                            da as u8,
+                            (da * 90 / 255) as u8,
+                            da as u8,
+                        ],
+                    ));
                 }
             }
         }
-        // The strip is wider and taller than the output through this camera, so every output
-        // pixel is inside the paint and exactly one tile must draw it.
-        for y in 0..out.h {
-            for x in 0..out.w {
-                assert_eq!(
-                    drawn[(y * out.w + x) as usize],
-                    1,
-                    "output pixel ({x}, {y}) should be drawn by exactly one tile"
-                );
+        pairs
+    }
+
+    /// The blend modes as they were first written, a pixel at a time, with nothing shared or
+    /// looked up.
+    fn blend_as_first_written(dst: &mut [u8], src: [u8; 4], opacity: f32, blend: Blend) {
+        if src[3] == 0 || opacity <= 0.0 || opacity_factor(opacity) == 0 {
+            return;
+        }
+        let src_alpha = f32::from(src[3]) / 255.0;
+        let as_ = src_alpha * opacity;
+        if as_ <= 0.0 {
+            return;
+        }
+        let ab = f32::from(dst[3]) / 255.0;
+        let ar = as_ + ab - as_ * ab;
+        if ar <= 0.0 {
+            return;
+        }
+        for c in 0..3 {
+            let cs = f32::from(src[c]) / 255.0 / src_alpha;
+            let cb = if ab > 0.0 {
+                f32::from(dst[c]) / 255.0 / ab
+            } else {
+                0.0
+            };
+            let blended = match blend {
+                Blend::Normal => cs,
+                Blend::Multiply => cs * cb,
+                Blend::Screen => cs + cb - cs * cb,
+                Blend::Overlay => {
+                    if cb < 0.5 {
+                        2.0 * cs * cb
+                    } else {
+                        1.0 - 2.0 * (1.0 - cs) * (1.0 - cb)
+                    }
+                }
+            };
+            let straight = (1.0 - as_) * cb + as_ * blended;
+            dst[c] = (straight * ar * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+        dst[3] = (ar * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+
+    const OPACITIES: [f32; 10] = [1.0, 0.999, 0.9, 0.55, 0.35, 0.003, 0.001, 0.0, -1.0, 2.0];
+
+    #[test]
+    fn a_span_composites_as_its_pixels_do_one_by_one() {
+        let mut blender = Blender::default();
+        for blend in [
+            Blend::Normal,
+            Blend::Multiply,
+            Blend::Screen,
+            Blend::Overlay,
+        ] {
+            for opacity in OPACITIES {
+                let ink = Ink::new(opacity, blend);
+                for (src, dst) in pixel_pairs() {
+                    let mut want = dst;
+                    if blend == Blend::Normal {
+                        composite_pixel(&mut want, src, opacity, blend);
+                    } else {
+                        blend_as_first_written(&mut want, src, opacity, blend);
+                    }
+                    let mut got = dst;
+                    composite_span(&mut got, &src, ink, &mut blender);
+                    assert_eq!(got, want, "{src:?} over {dst:?} at {opacity} {blend:?}");
+                }
             }
         }
     }
 
     #[test]
-    fn tint_recolours_and_keeps_alpha() {
-        let mut frame = Frame::new(1, 1);
-        frame.rgba = vec![255, 255, 255, 128];
-        tint_rect(&mut frame, Rect::new(0, 0, 1, 1), Color::rgb(0, 0, 255));
-        assert_eq!(frame.rgba, vec![0, 0, 128, 128]);
-        let mut black = Frame::new(1, 1);
-        black.rgba = vec![0, 0, 0, 255];
-        tint_rect(&mut black, Rect::new(0, 0, 1, 1), Color::rgb(64, 132, 214));
+    fn opaque_on_opaque_blends_from_the_table_as_the_arithmetic_does() {
+        let mut blender = Blender::default();
+        for blend in [Blend::Multiply, Blend::Screen, Blend::Overlay] {
+            for opacity in [1.0f32, 0.92, 0.55, 0.003, 2.0] {
+                let ink = Ink::new(opacity, blend);
+                // Every pair of channel values, three pairs to a pixel.
+                let mut src = Vec::new();
+                let mut dst = Vec::new();
+                for s in 0..=255u8 {
+                    for d in 0..=255u8 {
+                        src.extend([s, s.wrapping_mul(7), 255 - s, 255]);
+                        dst.extend([d, d.wrapping_mul(13), d, 255]);
+                    }
+                }
+                let mut want = dst.clone();
+                for (d, s) in want.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                    blend_as_first_written(d, [s[0], s[1], s[2], s[3]], opacity, blend);
+                }
+                composite_span(&mut dst, &src, ink, &mut blender);
+                assert!(dst == want, "{blend:?} at {opacity}");
+            }
+        }
         assert_eq!(
-            black.rgba,
-            vec![64, 132, 214, 255],
+            blender.tables.len(),
+            BLEND_TABLES,
+            "only so many tables are kept"
+        );
+    }
+
+    /// The ghost pass as it was first written, in two steps: recolour the sheet, keeping each
+    /// pixel's alpha, then composite it.
+    fn tint_then_composite(sheet: [u8; 4], colour: Color, opacity: f32, dst: &mut [u8; 4]) {
+        let t = colour.premultiplied();
+        let alpha = u16::from(sheet[3]);
+        let tinted = [
+            (u16::from(t[0]) * alpha / 255) as u8,
+            (u16::from(t[1]) * alpha / 255) as u8,
+            (u16::from(t[2]) * alpha / 255) as u8,
+            sheet[3],
+        ];
+        composite_pixel(dst, tinted, opacity, Blend::Normal);
+    }
+
+    #[test]
+    fn a_ghost_is_the_tint_at_the_sheets_alpha_composited_at_its_opacity() {
+        for colour in [
+            Color::rgb(64, 132, 214),
+            Color::rgb(214, 96, 64),
+            Color::rgba(0, 0, 255, 128),
+        ] {
+            for opacity in [1.0f32, 0.35, 0.233, 0.1167, 0.002, 0.0] {
+                let pairs = pixel_pairs();
+                let mut ghost = Frame::new(pairs.len() as u32, 1);
+                let mut out = Frame::new(pairs.len() as u32, 1);
+                let mut want = Vec::new();
+                for (i, (sheet, dst)) in pairs.iter().enumerate() {
+                    ghost.rgba[i * 4..i * 4 + 4].copy_from_slice(sheet);
+                    out.rgba[i * 4..i * 4 + 4].copy_from_slice(dst);
+                    let mut pixel = *dst;
+                    tint_then_composite(*sheet, colour, opacity, &mut pixel);
+                    want.extend_from_slice(&pixel);
+                }
+                let bounds = Rect::new(0, 0, out.width, 1);
+                composite_ghost(&ghost, bounds, colour, opacity, &mut out);
+                assert_eq!(out.rgba, want, "{colour:?} at {opacity}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_ghost_recolours_and_keeps_alpha() {
+        let mut sheet = Frame::new(2, 1);
+        sheet.rgba = vec![255, 255, 255, 128, 0, 0, 0, 255];
+        let mut out = Frame::new(2, 1);
+        let bounds = Rect::new(0, 0, 2, 1);
+        composite_ghost(&sheet, bounds, Color::rgb(64, 132, 214), 1.0, &mut out);
+        assert_eq!(&out.rgba[..4], &[32, 66, 107, 128]);
+        assert_eq!(
+            &out.rgba[4..],
+            &[64, 132, 214, 255],
             "a graphite line takes the tint"
         );
     }

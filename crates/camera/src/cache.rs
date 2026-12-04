@@ -1,7 +1,7 @@
 //! Cache building blocks for the compositor: source tiles read out of the raster store and
 //! output tiles that have already been sampled through a plane transform.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 
 use pegbar_core::prelude::*;
@@ -11,9 +11,15 @@ use pegbar_core::prelude::*;
 /// cheap.
 pub const TILE: u32 = 64;
 
+/// A tile that has not been read yet.
 const UNKNOWN: u8 = 0;
-const BLANK: u8 = 1;
-const CONTENT: u8 = 2;
+/// A tile with no pixels in it.
+pub const BLANK: u8 = 1;
+/// A tile with something drawn in it.
+pub const CONTENT: u8 = 2;
+/// A tile that is opaque paint from edge to edge, border included: every output pixel sampled
+/// from it is opaque, so it hides whatever is behind it.
+pub const SOLID: u8 = 3;
 
 /// The six components of a [`Transform`] as raw bits, so a cache key can be hashed and compared
 /// exactly rather than approximately.
@@ -42,12 +48,25 @@ impl From<Transform> for TransformBits {
     }
 }
 
+#[derive(Debug)]
+struct Stamped<V> {
+    value: V,
+    /// The clock reading when the value was last used.
+    stamp: u64,
+}
+
 /// A byte-bounded least-recently-used map. Values say how many bytes they occupy, so the cache is
 /// bounded by memory and not only by the number of entries.
+///
+/// Every use of a key is appended to a queue with the clock reading of that use. The oldest entry
+/// is found by taking uses off the front of the queue and skipping the ones that are out of date,
+/// so an eviction costs a few steps however many entries the cache holds. A moving camera fills
+/// the cache with tiles that are never asked for again, and searching all of them for the oldest
+/// on every insert used to cost more than sampling the tile.
 #[derive(Debug)]
 pub struct ByteCache<K, V> {
-    map: HashMap<K, V>,
-    stamps: HashMap<K, u64>,
+    map: HashMap<K, Stamped<V>>,
+    queue: VecDeque<(K, u64)>,
     clock: u64,
     bytes: usize,
     budget: usize,
@@ -59,7 +78,7 @@ impl<K: Clone + Eq + Hash, V> ByteCache<K, V> {
     pub fn new(budget: usize, size_of: fn(&V) -> usize) -> Self {
         ByteCache {
             map: HashMap::new(),
-            stamps: HashMap::new(),
+            queue: VecDeque::new(),
             clock: 0,
             bytes: 0,
             budget,
@@ -83,38 +102,53 @@ impl<K: Clone + Eq + Hash, V> ByteCache<K, V> {
         self.map.contains_key(key)
     }
 
+    /// Record a use of `key` at the current clock reading.
+    fn used(&mut self, key: &K) -> u64 {
+        // Uses that have been superseded stay in the queue until they reach the front. Sweep
+        // them out when they outnumber the live ones, so the queue stays in step with the map.
+        if self.queue.len() > self.map.len() * 2 + 64 {
+            let map = &self.map;
+            self.queue
+                .retain(|(key, stamp)| map.get(key).is_some_and(|entry| entry.stamp == *stamp));
+        }
+        self.clock += 1;
+        self.queue.push_back((key.clone(), self.clock));
+        self.clock
+    }
+
     /// Look a value up and mark it as recently used.
     pub fn get(&mut self, key: &K) -> Option<&V> {
         if !self.map.contains_key(key) {
             return None;
         }
-        self.clock += 1;
-        self.stamps.insert(key.clone(), self.clock);
-        self.map.get(key)
+        let stamp = self.used(key);
+        let entry = self.map.get_mut(key)?;
+        entry.stamp = stamp;
+        Some(&entry.value)
     }
 
     /// Insert a value, replacing any value under the same key, and evict the least recently used
-    /// entries until the byte budget is met.
+    /// entries until the byte budget is met. The value just inserted always stays, so a caller
+    /// can insert and then read back even when one value is larger than the budget.
     pub fn insert(&mut self, key: K, value: V) {
         if let Some(old) = self.map.remove(&key) {
-            self.bytes = self.bytes.saturating_sub((self.size_of)(&old));
+            self.bytes = self.bytes.saturating_sub((self.size_of)(&old.value));
         }
         self.bytes += (self.size_of)(&value);
-        self.clock += 1;
-        self.stamps.insert(key.clone(), self.clock);
-        self.map.insert(key, value);
-        while self.bytes > self.budget {
-            let Some(oldest) = self
-                .stamps
-                .iter()
-                .min_by_key(|(_, stamp)| **stamp)
-                .map(|(key, _)| key.clone())
-            else {
+        let stamp = self.used(&key);
+        self.map.insert(key, Stamped { value, stamp });
+        while self.bytes > self.budget && self.map.len() > 1 {
+            let Some((oldest, stamp)) = self.queue.pop_front() else {
                 break;
             };
-            self.stamps.remove(&oldest);
-            if let Some(old) = self.map.remove(&oldest) {
-                self.bytes = self.bytes.saturating_sub((self.size_of)(&old));
+            if self
+                .map
+                .get(&oldest)
+                .is_some_and(|entry| entry.stamp == stamp)
+            {
+                if let Some(old) = self.map.remove(&oldest) {
+                    self.bytes = self.bytes.saturating_sub((self.size_of)(&old.value));
+                }
             }
         }
     }
@@ -122,18 +156,23 @@ impl<K: Clone + Eq + Hash, V> ByteCache<K, V> {
     /// Remove every entry the predicate rejects.
     pub fn remove_where(&mut self, mut keep: impl FnMut(&K, &V) -> bool) {
         let before = self.map.len();
-        self.map.retain(|k, v| keep(k, v));
+        self.map.retain(|k, entry| keep(k, &entry.value));
         if self.map.len() == before {
             return;
         }
-        self.stamps.retain(|k, _| self.map.contains_key(k));
-        self.bytes = self.map.values().map(|v| (self.size_of)(v)).sum();
+        let map = &self.map;
+        self.queue.retain(|(key, _)| map.contains_key(key));
+        self.bytes = self
+            .map
+            .values()
+            .map(|entry| (self.size_of)(&entry.value))
+            .sum();
     }
 
     /// Remove everything.
     pub fn clear(&mut self) {
         self.map.clear();
-        self.stamps.clear();
+        self.queue.clear();
         self.bytes = 0;
     }
 }
@@ -148,8 +187,66 @@ pub struct SourceTile {
     pub core: Rect,
     /// The canvas size, for clamping samples at the drawing's edge.
     pub size: Size,
-    /// Premultiplied RGBA8 pixels for `read`.
-    pub data: Vec<u8>,
+    /// Premultiplied RGBA8 pixels for `read`, row by row.
+    pub data: Vec<[u8; 4]>,
+    /// True when every pixel of `read` is opaque and the core is the whole tile, so everything
+    /// sampled from the tile is opaque and can be copied over the output without blending.
+    pub solid: bool,
+}
+
+impl SourceTile {
+    /// One row of the tile's pixels, by its row in the drawing.
+    #[inline]
+    pub fn row(&self, y: u32) -> &[[u8; 4]] {
+        let width = self.read.w as usize;
+        let from = (y as usize - self.read.y as usize) * width;
+        &self.data[from..from + width]
+    }
+}
+
+/// A rectangle of source tiles, by tile column and row. Both ends are included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileRange {
+    /// First tile column.
+    pub tx0: u32,
+    /// First tile row.
+    pub ty0: u32,
+    /// Last tile column.
+    pub tx1: u32,
+    /// Last tile row.
+    pub ty1: u32,
+}
+
+impl TileRange {
+    /// The tiles a rectangle of drawing pixels touches. The rectangle must not be empty.
+    pub fn of(rect: Rect) -> Self {
+        TileRange {
+            tx0: rect.x as u32 / TILE,
+            ty0: rect.y as u32 / TILE,
+            tx1: (rect.right() as u32 - 1) / TILE,
+            ty1: (rect.bottom() as u32 - 1) / TILE,
+        }
+    }
+
+    /// Tile columns in the range.
+    pub fn cols(self) -> u32 {
+        self.tx1 - self.tx0 + 1
+    }
+
+    /// Tile rows in the range.
+    pub fn rows(self) -> u32 {
+        self.ty1 - self.ty0 + 1
+    }
+
+    /// Where tile `(tx, ty)` sits in a row-major list of the range's tiles.
+    pub fn index(self, tx: u32, ty: u32) -> usize {
+        (ty - self.ty0) as usize * self.cols() as usize + (tx - self.tx0) as usize
+    }
+
+    /// True when the tile is inside the range.
+    pub fn contains(self, tx: u32, ty: u32) -> bool {
+        tx >= self.tx0 && tx <= self.tx1 && ty >= self.ty0 && ty <= self.ty1
+    }
 }
 
 /// Which source tiles of a drawing channel are blank, and which have been read.
@@ -206,8 +303,9 @@ struct SourceKey {
     ty: u32,
 }
 
-/// The tiles read from every drawing channel, plus the blank-tile map that survives a byte
-/// eviction so a blank tile is never read twice.
+/// The tiles read from every drawing channel, plus the map of what each tile holds, which
+/// survives a byte eviction so a blank tile is never read twice and a tile that hides what is
+/// behind it is known without its pixels.
 #[derive(Debug)]
 pub struct TileCaches {
     maps: HashMap<(DrawingId, Channel), TileMap>,
@@ -220,7 +318,7 @@ impl TileCaches {
     pub fn new(budget: usize) -> Self {
         TileCaches {
             maps: HashMap::new(),
-            tiles: ByteCache::new(budget, |t: &SourceTile| t.data.len()),
+            tiles: ByteCache::new(budget, |t: &SourceTile| t.data.len() * 4),
             reads: 0,
         }
     }
@@ -236,100 +334,149 @@ impl TileCaches {
         self.reads
     }
 
-    /// Make tile `(tx, ty)` known, reading it on first use. Returns true when the tile has any
-    /// non-transparent pixel.
-    pub fn ensure(
+    /// The tile map of a drawing channel, made on first use and remade when the canvas has
+    /// changed size. A canvas with nothing on it is marked blank without reading a tile.
+    fn map<'a>(
+        maps: &'a mut HashMap<(DrawingId, Channel), TileMap>,
+        tiles: &mut ByteCache<SourceKey, SourceTile>,
+        raster: &dyn Raster,
+        drawing: DrawingId,
+        channel: Channel,
+    ) -> &'a mut TileMap {
+        let size = raster.size();
+        let key = (drawing, channel);
+        let stale = maps.get(&key).is_some_and(|map| map.size != size);
+        if stale {
+            maps.remove(&key);
+            tiles.remove_where(|k, _| k.drawing != drawing || k.channel != channel);
+        }
+        maps.entry(key).or_insert_with(|| {
+            let mut map = TileMap::new(size);
+            if raster.is_blank() {
+                map.state.fill(BLANK);
+            }
+            map
+        })
+    }
+
+    /// Read tile `(tx, ty)` from the raster, record what it holds and keep its pixels when it
+    /// has any.
+    fn read(
+        map: &mut TileMap,
+        tiles: &mut ByteCache<SourceKey, SourceTile>,
+        reads: &mut usize,
+        raster: &dyn Raster,
+        key: SourceKey,
+    ) -> Result<u8> {
+        let size = map.size;
+        let tile = map.rect(key.tx, key.ty);
+        let read = expand(tile, size);
+        let mut data = vec![[0u8; 4]; read.area() as usize];
+        raster.read_rect(read, data.as_flattened_mut())?;
+        *reads += 1;
+        let Some(core) = content_bounds(&data, read, tile) else {
+            map.set_state(key.tx, key.ty, BLANK);
+            return Ok(BLANK);
+        };
+        // Keep only the content and the one-pixel border bilinear sampling needs, so a tile
+        // with a single pencil line costs a line, not 16 KiB.
+        let tight = expand(core, size);
+        let data = if tight == read {
+            data
+        } else {
+            crop(&data, read, tight)
+        };
+        let solid = core == tile && data.iter().all(|pixel| pixel[3] == 255);
+        let state = if solid { SOLID } else { CONTENT };
+        map.set_state(key.tx, key.ty, state);
+        tiles.insert(
+            key,
+            SourceTile {
+                read: tight,
+                core,
+                size,
+                data,
+                solid,
+            },
+        );
+        Ok(state)
+    }
+
+    /// Say what each tile of `range` holds, row by row, reading the tiles that have not been
+    /// read before. Tiles outside the canvas are blank.
+    pub fn classify(
+        &mut self,
+        raster: &dyn Raster,
+        drawing: DrawingId,
+        channel: Channel,
+        range: TileRange,
+        states: &mut Vec<u8>,
+    ) -> Result<()> {
+        states.clear();
+        let size = raster.size();
+        if size.w == 0 || size.h == 0 {
+            states.resize(range.cols() as usize * range.rows() as usize, BLANK);
+            return Ok(());
+        }
+        let map = Self::map(&mut self.maps, &mut self.tiles, raster, drawing, channel);
+        for ty in range.ty0..=range.ty1 {
+            for tx in range.tx0..=range.tx1 {
+                if tx >= map.cols || ty >= map.rows {
+                    states.push(BLANK);
+                    continue;
+                }
+                let state = match map.state(tx, ty) {
+                    UNKNOWN => {
+                        let key = SourceKey {
+                            drawing,
+                            channel,
+                            tx,
+                            ty,
+                        };
+                        Self::read(map, &mut self.tiles, &mut self.reads, raster, key)?
+                    }
+                    known => known,
+                };
+                states.push(state);
+            }
+        }
+        Ok(())
+    }
+
+    /// The pixels of tile `(tx, ty)`, or `None` when the tile is blank. A tile whose pixels were
+    /// evicted is read again.
+    pub fn tile(
         &mut self,
         raster: &dyn Raster,
         drawing: DrawingId,
         channel: Channel,
         tx: u32,
         ty: u32,
-    ) -> Result<bool> {
+    ) -> Result<Option<&SourceTile>> {
         let size = raster.size();
         if size.w == 0 || size.h == 0 {
-            return Ok(false);
+            return Ok(None);
         }
-        let key = (drawing, channel);
-        let stale = self.maps.get(&key).is_some_and(|map| map.size != size);
-        if stale {
-            self.maps.remove(&key);
-            self.tiles
-                .remove_where(|k, _| k.drawing == drawing && k.channel == channel);
-        }
-        let (map, fresh) = match self.maps.entry(key) {
-            std::collections::hash_map::Entry::Occupied(entry) => (entry.into_mut(), false),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                (entry.insert(TileMap::new(size)), true)
-            }
+        let key = SourceKey {
+            drawing,
+            channel,
+            tx,
+            ty,
         };
-        if fresh && raster.is_blank() {
-            map.state.fill(BLANK);
-            return Ok(false);
-        }
+        let map = Self::map(&mut self.maps, &mut self.tiles, raster, drawing, channel);
         if tx >= map.cols || ty >= map.rows {
-            return Ok(false);
+            return Ok(None);
         }
-        let source_key = SourceKey {
-            drawing,
-            channel,
-            tx,
-            ty,
-        };
-        match map.state(tx, ty) {
-            BLANK => Ok(false),
-            CONTENT if self.tiles.contains_key(&source_key) => Ok(true),
-            _ => {
-                let tile = map.rect(tx, ty);
-                let read = expand(tile, size);
-                let mut data = vec![0u8; read.area() as usize * 4];
-                raster.read_rect(read, &mut data)?;
-                self.reads += 1;
-                match content_bounds(&data, read, tile) {
-                    None => {
-                        map.set_state(tx, ty, BLANK);
-                        Ok(false)
-                    }
-                    Some(core) => {
-                        map.set_state(tx, ty, CONTENT);
-                        // Keep only the content and the one-pixel border bilinear sampling
-                        // needs, so a tile with a single pencil line costs a line, not 16 KiB.
-                        let tight = expand(core, size);
-                        let data = if tight == read {
-                            data
-                        } else {
-                            crop(&data, read, tight)
-                        };
-                        self.tiles.insert(
-                            source_key,
-                            SourceTile {
-                                read: tight,
-                                core,
-                                size,
-                                data,
-                            },
-                        );
-                        Ok(true)
-                    }
-                }
-            }
+        let state = map.state(tx, ty);
+        if state == BLANK {
+            return Ok(None);
         }
-    }
-
-    /// The pixels of a tile that was just ensured.
-    pub fn source(
-        &mut self,
-        drawing: DrawingId,
-        channel: Channel,
-        tx: u32,
-        ty: u32,
-    ) -> Option<&SourceTile> {
-        self.tiles.get(&SourceKey {
-            drawing,
-            channel,
-            tx,
-            ty,
-        })
+        if (state == UNKNOWN || !self.tiles.contains_key(&key))
+            && Self::read(map, &mut self.tiles, &mut self.reads, raster, key)? == BLANK
+        {
+            return Ok(None);
+        }
+        Ok(self.tiles.get(&key))
     }
 
     /// Drop every tile read from a drawing.
@@ -354,28 +501,26 @@ fn expand(core: Rect, size: Size) -> Rect {
     Rect::new(x, y, (right - x) as u32, (bottom - y) as u32)
 }
 
-fn crop(data: &[u8], from: Rect, to: Rect) -> Vec<u8> {
-    let mut out = vec![0u8; to.area() as usize * 4];
-    let row = to.w as usize * 4;
+fn crop(data: &[[u8; 4]], from: Rect, to: Rect) -> Vec<[u8; 4]> {
+    let mut out = Vec::with_capacity(to.area() as usize);
+    let row = to.w as usize;
     for y in 0..to.h as usize {
-        let from_at =
-            (((to.y - from.y) as usize + y) * from.w as usize + (to.x - from.x) as usize) * 4;
-        let to_at = y * row;
-        out[to_at..to_at + row].copy_from_slice(&data[from_at..from_at + row]);
+        let from_at = ((to.y - from.y) as usize + y) * from.w as usize + (to.x - from.x) as usize;
+        out.extend_from_slice(&data[from_at..from_at + row]);
     }
     out
 }
 
 /// The tight rectangle of non-transparent pixels inside a tile, or `None` when it is blank.
-fn content_bounds(data: &[u8], read: Rect, tile: Rect) -> Option<Rect> {
+fn content_bounds(data: &[[u8; 4]], read: Rect, tile: Rect) -> Option<Rect> {
     let mut min_x = i32::MAX;
     let mut min_y = i32::MAX;
     let mut max_x = i32::MIN;
     let mut max_y = i32::MIN;
     for y in tile.y..tile.bottom() {
-        let row = ((y - read.y) as usize * read.w as usize + (tile.x - read.x) as usize) * 4;
+        let row = (y - read.y) as usize * read.w as usize + (tile.x - read.x) as usize;
         for x in 0..tile.w as usize {
-            if data[row + x * 4 + 3] != 0 {
+            if data[row + x][3] != 0 {
                 let at = tile.x + x as i32;
                 min_x = min_x.min(at);
                 max_x = max_x.max(at);
@@ -496,6 +641,105 @@ mod tests {
     }
 
     #[test]
+    fn a_byte_cache_keeps_evicting_in_order_of_use_as_entries_are_reused() {
+        let mut cache: ByteCache<u32, Vec<u8>> = ByteCache::new(40, |v| v.len());
+        for key in 0..4 {
+            cache.insert(key, vec![0; 10]);
+        }
+        // Use the entries many times over, so most of the queue is out of date, and leave
+        // entry 1 as the one used longest ago.
+        for _ in 0..200 {
+            for key in [0, 2, 3] {
+                assert!(cache.get(&key).is_some());
+            }
+        }
+        cache.insert(4, vec![0; 10]);
+        assert!(!cache.contains_key(&1), "the entry used longest ago goes");
+        assert_eq!(cache.len(), 4);
+        cache.insert(5, vec![0; 10]);
+        assert!(!cache.contains_key(&0), "then the next oldest");
+        assert_eq!(cache.bytes(), 40);
+        // One value larger than the whole budget stays until something replaces it.
+        cache.insert(6, vec![0; 64]);
+        assert_eq!(cache.len(), 1);
+        assert!(cache.get(&6).is_some());
+    }
+
+    #[test]
+    fn a_tile_of_opaque_paint_is_solid_and_a_tile_with_a_gap_is_not() {
+        let mut caches = TileCaches::new(1 << 20);
+        let size = Size::new(TILE * 3, TILE);
+        let mut data = tile_with_alpha(&vec![255; size.area() as usize]);
+        // One transparent pixel in the last tile, on its left edge: it is in the border the
+        // middle tile samples from, so neither of the two is solid.
+        data[(TILE as usize * 2) * 4 + 3] = 0;
+        let raster = BlankRaster { size, data };
+        let range = TileRange::of(size.as_rect());
+        assert_eq!((range.cols(), range.rows()), (3, 1));
+        let mut states = Vec::new();
+        caches
+            .classify(&raster, DrawingId(1), Channel::Paint, range, &mut states)
+            .expect("classify");
+        assert_eq!(states, vec![SOLID, CONTENT, CONTENT]);
+        assert_eq!(caches.reads(), 3);
+        let first = caches
+            .tile(&raster, DrawingId(1), Channel::Paint, 0, 0)
+            .expect("read")
+            .expect("content");
+        assert!(first.solid);
+        assert_eq!(caches.reads(), 3, "classifying kept the pixels");
+        // A range that runs off the canvas is blank there.
+        let wide = TileRange {
+            tx0: 2,
+            ty0: 0,
+            tx1: 3,
+            ty1: 1,
+        };
+        caches
+            .classify(&raster, DrawingId(1), Channel::Paint, wide, &mut states)
+            .expect("classify");
+        assert_eq!(states, vec![CONTENT, BLANK, BLANK, BLANK]);
+    }
+
+    #[test]
+    fn a_tile_whose_pixels_were_evicted_is_read_again_and_still_known() {
+        // Room for one tile's pixels only.
+        let mut caches = TileCaches::new((TILE as usize + 1) * TILE as usize * 4);
+        let size = Size::new(TILE * 2, TILE);
+        let raster = BlankRaster {
+            size,
+            data: tile_with_alpha(&vec![255; size.area() as usize]),
+        };
+        let mut states = Vec::new();
+        caches
+            .classify(
+                &raster,
+                DrawingId(1),
+                Channel::Paint,
+                TileRange::of(size.as_rect()),
+                &mut states,
+            )
+            .expect("classify");
+        assert_eq!(states, vec![SOLID, SOLID]);
+        assert_eq!(caches.reads(), 2);
+        caches
+            .classify(
+                &raster,
+                DrawingId(1),
+                Channel::Paint,
+                TileRange::of(size.as_rect()),
+                &mut states,
+            )
+            .expect("classify");
+        assert_eq!(caches.reads(), 2, "what a tile holds outlives its pixels");
+        assert!(caches
+            .tile(&raster, DrawingId(1), Channel::Paint, 0, 0)
+            .expect("read")
+            .is_some());
+        assert_eq!(caches.reads(), 3, "the evicted tile is read again");
+    }
+
+    #[test]
     fn a_blank_drawing_is_skipped_without_reading_a_tile() {
         let mut caches = TileCaches::new(TILE as usize * TILE as usize * 4 * 2);
         let size = Size::new(TILE * 2, TILE);
@@ -503,9 +747,10 @@ mod tests {
             size,
             data: tile_with_alpha(&vec![0; size.area() as usize]),
         };
-        assert!(!caches
-            .ensure(&raster, DrawingId(1), Channel::Pencil, 0, 0)
-            .expect("read"));
+        assert!(caches
+            .tile(&raster, DrawingId(1), Channel::Pencil, 0, 0)
+            .expect("read")
+            .is_none());
         assert_eq!(caches.reads(), 0, "a blank drawing costs no reads");
         assert_eq!(caches.bytes(), 0);
     }
@@ -519,27 +764,31 @@ mod tests {
         // Put one mark in the second tile so the drawing is not blank as a whole.
         data[(TILE as usize) * 4 + 3] = 255;
         let raster = BlankRaster { size, data };
-        assert!(!caches
-            .ensure(&raster, DrawingId(1), Channel::Pencil, 0, 0)
-            .expect("read"));
+        assert!(caches
+            .tile(&raster, DrawingId(1), Channel::Pencil, 0, 0)
+            .expect("read")
+            .is_none());
         assert_eq!(caches.reads(), 1);
         assert_eq!(caches.bytes(), 0, "a blank tile keeps no pixels");
-        assert!(!caches
-            .ensure(&raster, DrawingId(1), Channel::Pencil, 0, 0)
-            .expect("read"));
+        assert!(caches
+            .tile(&raster, DrawingId(1), Channel::Pencil, 0, 0)
+            .expect("read")
+            .is_none());
         assert_eq!(
             caches.reads(),
             1,
             "a remembered blank tile is not read again"
         );
         assert!(caches
-            .ensure(&raster, DrawingId(1), Channel::Pencil, 1, 0)
-            .expect("read"));
+            .tile(&raster, DrawingId(1), Channel::Pencil, 1, 0)
+            .expect("read")
+            .is_some());
         assert_eq!(caches.reads(), 2);
         assert!(caches.bytes() > 0);
         assert!(caches
-            .ensure(&raster, DrawingId(1), Channel::Pencil, 1, 0)
-            .expect("read"));
+            .tile(&raster, DrawingId(1), Channel::Pencil, 1, 0)
+            .expect("read")
+            .is_some());
         assert_eq!(caches.reads(), 2, "a content tile is read once");
     }
 
