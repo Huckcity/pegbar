@@ -216,7 +216,9 @@ and the availability of its number with the same history step.
 
 The operations are implemented as inherent methods on `Sheet` today, under the frozen trait. The
 session and the wasm bridge call subsystems through the traits, so these signatures belong in
-`SheetOps`:
+`SheetOps`. The two scheme accessors are temporarily named `numbering_scheme` and
+`set_numbering_scheme` on the concrete type so these trait names stay free; applying the contract
+replaces them.
 
 ```rust
 pub trait SheetOps {
