@@ -119,11 +119,33 @@ export default {
     await small.screenshot({ path: `${h.outDir}/04-phone-player.png` });
     await phone.close();
 
-    // The manage link unpublishes it.
-    await h.press("publish-unpublish");
+    // The manage link is the only key, and it works from the page itself: the key lives in the
+    // fragment, so the server never sees it until the page posts it.
+    const keeper = await h.page.context().browser().newContext({ viewport: { width: 380, height: 800 } });
+    const managing = await keeper.newPage();
+    await managing.goto(manage, { waitUntil: "load" });
+    await managing.getByTestId("manage-unpublish").click();
+    // The result line exists from the start and says "Taking the film down…" while the request is
+    // in flight, so wait for it to settle rather than for the element to appear.
+    await managing.waitForFunction(
+      () =>
+        /taken down|no longer|unpublished|not right|gone/i.test(
+          document.querySelector('[data-testid="manage-result"]')?.textContent ?? "",
+        ),
+      null,
+      { timeout: 30_000 },
+    );
+    const outcome = (await managing.getByTestId("manage-result").textContent()) ?? "";
+    check(
+      /taken down|no longer|unpublished/i.test(outcome),
+      `the manage page says what happened (${outcome.trim()})`,
+    );
+    await managing.screenshot({ path: `${h.outDir}/05-manage-page.png` });
+    await keeper.close();
+
     await h.waitFor(async () => (await fetch(url)).status === 404, {
       timeout: 60_000,
-      message: "the share link still answers after unpublishing",
+      message: "the share link still answers after the manage page unpublished the film",
     });
 
     return {
@@ -131,7 +153,7 @@ export default {
       notes: [
         `a ${frames}-frame card in two scenes from the template, published as ${url}`,
         `it played on a 380 px phone: ${played.width} by ${played.height}, ${Number(played.time).toFixed(2)} s in, no overflow`,
-        "the manage link unpublished it and the share link answered 404",
+        "the manage link unpublished it from the page, and the share link answered 404",
       ],
     };
   },
