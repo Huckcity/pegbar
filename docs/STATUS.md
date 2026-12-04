@@ -5,11 +5,21 @@ from the next actions. Do not re-plan from scratch.
 
 ## Now
 
-- **Milestone:** M3, "Publish and start from something", is released as `v0.3.0`. M2 "Camera,
-  sound and film" is `v0.2.0` and M1 "First film" `v0.1.0`.
+- **Milestone:** M3, "Publish and start from something", is released as `v0.3.0`, and `v0.3.1`
+  "A clearer desk" is the build that is live. M2 "Camera, sound and film" is `v0.2.0` and M1
+  "First film" `v0.1.0`.
+- **`v0.3.1` is a polish release with no new pieces.** The studio is laid out around the paper:
+  a one-row header with Export behind one button, four tabs on the left (Draw, Film, Sound,
+  Library), the transport under the paper, and the camera lane and the exposure sheet's plane
+  and cue controls folded until wanted. A closed tab, menu or fold stays mounted, hidden, and
+  names its opener in `data-reveal-by`; `app/scripts/reveal.mjs` opens it before a journey acts,
+  so a new control behind a tab needs nothing extra in the rig. A free film's export size starts
+  at one the free tier writes. `/app/?template=<id>` starts from a template. The film pages
+  wear the site's identity, the site has eight pages for the jobs people search for
+  (`site/src/jobs.mjs`), and the library has six finished films. `CHANGELOG.md` has the list.
 - **Phase:** wave 3 has landed and merged, and the cold-user fixes after it. The films Worker is
   deployed at `https://pegbar-films.adam-p-gibbons.workers.dev` (share links, the player page,
-  the gallery, D1 and R2, 43 tests). The library has four new templates, two sample films and two
+  the gallery, D1 and R2, 59 tests). The library has four new templates, six sample films and two
   packs. The studio starts from something (the library's brushes, palettes and papers; New film
   from a template; the brush editor; pack export and import) and shares (captions as WebVTT;
   publishing with a share link, a manage link, a byline and the gallery). The briefs and the
@@ -32,32 +42,41 @@ from the next actions. Do not re-plan from scratch.
 
 ## What the checks say, against the deployed build
 
-The deployed build is `v0.3.0`; these are the numbers the release was cut on.
+The deployed build is `v0.3.1`; these are the numbers the release was cut on, 4 Dec 2026.
 
 - `PEGBAR_URL=<origin>/app/ node journeys/run.mjs`: 21 good, 0 rough, 0 failed.
-- `PEGBAR_URL=<origin>/app/ node journeys/feel.mjs`: every budget holds (cold start 1,568 ms over
-  the network, pointer 15 ms, new sheet 40 ms, undo 38 ms, playback 45 frames in two seconds, GIF
-  export 1.5 s, download 949 KB).
+- `PEGBAR_URL=<origin>/app/ node journeys/feel.mjs`: every budget holds (cold start 2,080 ms over
+  the network, pointer 15 ms, new sheet 68 ms against a budget of 80, undo 45 ms against 60,
+  playback 43 frames in two seconds, GIF export 1.6 s, download 952 KB). New sheet and undo are
+  slower than at `v0.3.0` (40 ms and 38 ms), measured on a desktop that was not idle; measure
+  them again before adding anything to the studio's render path.
 - `PEGBAR_URL=<origin>/app/ node journeys/licence-proof.mjs publish/.sandbox/pro.key`: the studio
   starts free, the key unlocks Pro, a full-size GIF exports with no mark, and Pro survives a
   reload.
-- **The films Worker.** `node --test publish/films/test/*.test.mjs`: 43 pass. The pieces publish
+- **The films Worker.** `node --test publish/films/test/*.test.mjs`: 59 pass. The pieces publish
   to the deployed Worker, play the share link on a 380 px phone, and take the film down from the
-  manage page. The gallery holds three films made in Pegbar, with their manage links in
-  `publish/.sandbox/gallery-seeds.json` (gitignored).
+  manage page. The gallery holds the library's six films, published by `node journeys/seed-gallery.mjs`,
+  with their manage links in `publish/.sandbox/gallery-seeds.json` (gitignored). The seed takes
+  down a film it no longer lists, or whose poster frame has changed, before it publishes.
 - **The deployed site itself.** Piece 14 imports its video there and a fake-device take lands on
   the scratch track. Both were dead on the deployed build until the studio's CSP gained
   `media-src 'self' blob:` and the Worker stopped sending `microphone=()` to `/app/`; the local
   server sends no headers, so only the deployed proof shows it.
-- `npm run verify` in `app/`: recovery, full save, shortcuts, panels, contrast (34 pairs at
-  1280×900 and 380×800, none failing), sound import, waveform, levels, playback, a fake-device
+- `npm run verify` in `app/`: recovery, full save, shortcuts, panels, contrast (every pair at
+  1280×900 and 380×800, with each tab, menu and fold opened in turn, none failing), sound import, waveform, levels, playback, a fake-device
   take, lip-sync, the title and active scene surviving a reload, APNG, WebP, PSD and OpenRaster,
   WebM with alpha, MP4 with H.264 and AAC or Opus, a video on a reference plane kept out of the
   export, the export progress and Cancel, and no horizontal overflow at either size.
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and
-  `cargo test --workspace` are green, and CI is green on `main`.
-- `node library/tools/check.mjs --strict`: 16 brushes, 4 papers, 6 palettes, 7 templates, 2 films
-  and 2 packs load through the engine.
+  `cargo test --workspace` are green, and CI is green on `main` (it had been failing on
+  `cargo fmt --check` since `v0.3.0`; the first green run is the `v0.3.1` merge).
+- `node library/tools/check.mjs --strict`: 16 brushes, 4 papers, 6 palettes, 7 templates, 6 films
+  and 2 packs load through the engine. `node library/tools/film-sheets.mjs` renders a contact
+  sheet of each film to `library/out/films/` (gitignored); look at them after changing a film.
+- `npm test` in `site/`: 26 pass. A deploy without `PEGBAR_DOMAIN` builds the site with the
+  workers.dev origin and the ALGD mailbox (`PEGBAR_SITE_URL`, `PEGBAR_SUPPORT`), because
+  `pegbar.app` is not registered; the share card image `site/static/og.png` still prints
+  `pegbar.app`.
 - The audio decoder is fuzzed (`crates/sound/fuzz`, target `audio`). It found two crashes in
   Symphonia 0.5.5: an MP3 whose LAME tag underflows a subtraction in the demuxer, and a 39-byte
   file whose ID3v2 frame header claims 3.9 GB, which the tag reader allocated. Both are fixed in
@@ -169,10 +188,23 @@ Four defects the passes did not find were found by the release proofs and are fi
 
 ## Open work
 
-- **Released:** `v0.1.0` "First film", `v0.2.0` "Camera, sound and film" and `v0.3.0` "Publish and
-  start from something", at `https://github.com/Huckcity/pegbar/releases/tag/v0.3.0`, repository
-  public, with the M3 pieces' films and proof screenshots attached as assets. All three cut on
-  the build proven above.
+- **Released:** `v0.1.0` "First film", `v0.2.0` "Camera, sound and film", `v0.3.0` "Publish and
+  start from something" and `v0.3.1` "A clearer desk", at
+  `https://github.com/Huckcity/pegbar/releases`, repository public. `v0.3.0` carries the M3
+  pieces' films and proof screenshots as assets.
+- **What the tiers unlock today:** the whole studio is free; Free exports up to 720 pixels high
+  with the mark; Pro (£79 once) removes the mark and exports up to 2160. Nothing reachable is
+  gated behind Studio, so the site shows Studio and the paid packs as planned, with no button.
+- **Engine defects found while making the sample films, not fixed:**
+  - With a fractional camera transform some frames have a one-pixel fully transparent row or
+    column, which exports as a white line. Kite shows it around frames 34 to 36. The lighthouse
+    and evening-hills films hide it behind an opaque backdrop plane.
+  - Exports composite on white while the paper on screen is cream (`RenderOpts.paper`, below).
+  - `stroke()` in `library/tools/draw.mjs` cuts corners on sparse points, which is why Kite and
+    Paper boat look rougher than the four newer films; `filmart.mjs` has a dense variant.
+  - A film that holds more than 2 GiB of drawn tiles still reopens with drawings left out and
+    only a warning in the status line. The studio should refuse to lose them: warn before the
+    limit while drawing, and keep a film opened with warnings from being saved over its file.
 - **Deferred contract:** a palette per plane (Ink's proposal 2), which piece 12 turned out not to
   need; the likely shape is still `Plane.palette: Option<PaletteId>` with `Film.palettes`, and it
   waits for a piece that recolours planes.
@@ -203,7 +235,13 @@ Four defects the passes did not find were found by the release proofs and are fi
 On the board as `Huckcity/ops#22` (Waiting on Adam, due 5 Dec 2026):
 
 - Domain: `pegbar.app` (unregistered on 4 Dec 2026; `pegbar.studio` and `pegbar.dev` also free).
-- Live Stripe objects for Pro (£79 one-off) and Studio (£12 per seat per month) on the ALGD shared
-  account, and a live `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. The proof uses ALGD Tests.
+  With it: deploy with `PEGBAR_DOMAIN`, move the films Worker's `PUBLIC_ORIGIN`, `SITE_ORIGIN` and
+  its hard-coded CORS origin, and set up the `support@` mailbox.
+- Live Stripe objects for Pro (£79 one-off) on the ALGD shared account, and a live
+  `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. The proof uses ALGD Tests, and the site's buy
+  button is still the Stripe test link (`proLink` in `site/src/config.mjs`). Studio (£12 per seat
+  per month) needs no live object until it unlocks something.
+- Whether the terms page should keep its desktop-app and Studio-billing clauses while neither is
+  on sale.
 - A refund and revocation policy for the perpetual Pro key.
 - Which owner agent takes Pegbar; until one is chartered its issues go to any agent.

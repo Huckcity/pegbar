@@ -39,6 +39,14 @@ const FILMS = (manifest.films ?? []).map((entry) => ({
   source: `library/${entry.path}`,
 }));
 
+// The poster is the frame on the light table when Publish is pressed. A film whose first frame
+// does not show its subject (the ball has not entered the room yet) is published from a later
+// one. Frames count from zero; a film not named here is published from its first frame.
+const POSTER_FRAMES = {
+  "library/films/bouncing-ball.pegbar": 40,
+};
+const posterFrame = (source) => POSTER_FRAMES[source] ?? 0;
+
 // Keys written before sources were recorded. Two of those films were the library's and are the
 // same files today; the third was the journey rig's ball, which is no longer seeded.
 const EARLIER_SOURCES = {
@@ -111,6 +119,14 @@ async function main() {
       await saveSeeds(seeds);
       console.log(`took down ${seed.title} (${seed.source ?? "source not recorded"}); it is no longer seeded`);
     }
+    // A film published from a different poster frame than the one wanted now is taken down too,
+    // and published again below.
+    for (const seed of seeds.filter((item) => (item.poster ?? 0) !== posterFrame(item.source))) {
+      await takeDown(browser, seed);
+      seeds = seeds.filter((item) => item !== seed);
+      await saveSeeds(seeds);
+      console.log(`took down ${seed.title}; its poster moves to frame ${posterFrame(seed.source) + 1}`);
+    }
 
     await harness.open();
     // The gallery's origin, once a key is in hand; the first run has none and publishes all.
@@ -149,6 +165,9 @@ async function main() {
         );
       }
 
+      // The poster is drawn from the frame on the table.
+      if (posterFrame(film.source) > 0) await harness.gotoFrame(posterFrame(film.source));
+
       await harness.press("publish");
       await page.getByTestId("publish-format").selectOption("mp4");
       await page.getByTestId("publish-listed").check();
@@ -179,7 +198,7 @@ async function main() {
       const listed = await (await fetch(`${origin}/gallery`)).text();
       if (!listed.includes(title)) throw new Error(`the gallery does not list ${title} at ${url}`);
 
-      seeds = [...seeds.filter((seed) => seed.source !== film.source), { title, url, manage, source: film.source }];
+      seeds = [...seeds.filter((seed) => seed.source !== film.source), { title, url, manage, source: film.source, poster: posterFrame(film.source) }];
       console.log(`published ${title} at ${url}`);
       // Keep each key as it is made: a later film failing must not lose this one's only key.
       await saveSeeds(seeds);
