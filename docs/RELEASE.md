@@ -32,12 +32,15 @@ CARGO_TARGET_DIR=target-dev CARGO_BUILD_JOBS=8 ./scripts/build-wasm.sh release
 ## 3. Deploy
 
 ```sh
+scripts/deploy-films.sh                           # M3 on: the share links, the player and the gallery
 scripts/deploy-site.sh                            # workers.dev, no custom domain
 PEGBAR_DOMAIN=pegbar.app scripts/deploy-site.sh   # with the apex and www routes
 ```
 
 The site Worker serves the product page, the docs and the studio at `/app/`. The licence and
-checkout Worker deploys separately; see `publish/README.md` for its command and its secrets.
+checkout Worker deploys separately; see `publish/README.md` for its command and its secrets. From
+M3 the films Worker deploys first: the studio's `connect-src` names its origin, so a studio built
+against a films Worker that is not there yet publishes nothing.
 
 ## 4. Prove the release
 
@@ -46,6 +49,10 @@ cd journeys
 PEGBAR_URL=https://<the deployed origin>/app/ node run.mjs
 PEGBAR_URL=https://<the deployed origin>/app/ node feel.mjs
 ```
+
+The M3 pieces publish to the deployed films Worker and open the share links they get back, so
+this run also proves the Worker end to end. Leave the gallery as the pieces leave it: every piece
+unpublishes what it made.
 
 Then, by hand in a browser against the deployed URL:
 
