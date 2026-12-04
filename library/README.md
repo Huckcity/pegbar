@@ -176,17 +176,23 @@ carry the library palette they use and, where there is one, the `paperId` of the
 
 | Film | Frames | Length | What it shows |
 | --- | --- | --- | --- |
-| `paper-boat` | 240 | 10 s | a camera move following a boat across a sea |
-| `kite` | 192 | 8 s | a figure eight in the sky over moving grass |
-| `bouncing-ball` | 84 | 3.5 s | arcs, squash and stretch and a contact shadow, on twos, looping |
+| `paper-boat` | 240 | 10 s | a paper boat drifting across a pond on threes, with its reflection, its ripples, a dragonfly that settles on it and a frog on a lily pad, under a camera that follows it |
+| `kite` | 192 | 8 s | a child flying a kite through two figures of eight on twos, the tail a beat behind the kite, looping |
+| `bouncing-ball` | 114 | 4.75 s | arcs, squash and stretch and a contact shadow, on twos; the ball rolls into a tower of blocks and the top block falls |
 | `walk-cycle` | 96 | 4 s | a twelve-drawing walk on twos over a scrolling street, looping |
 | `lighthouse` | 192 | 8 s | a turning beam on a screen plane over a night sea, looping |
 | `evening-hills` | 240 | 10 s | a multiplane move across eight depths of hills at dusk |
 
-Every plane carries its own drawings and there is no reference plane. Each of the four newer films
-paints its own full-frame background plane, because an export composites on white. `paper-boat`,
-`kite`, `lighthouse` and `evening-hills` key the camera; the two short loops hold it still.
-`node library/tools/make-films.mjs` rebuilds them through the engine, and
+Every plane carries its own drawings and there is no reference plane. Every film paints its own
+full-frame background plane, because an export composites on white. `paper-boat`, `kite`,
+`lighthouse` and `evening-hills` key the camera, and each of those paints a second whole
+background on a plane at another depth: under a moving camera the renderer can leave a seam one
+pixel wide in a plane, and the second background keeps the bare field from showing through it.
+`bouncing-ball` and `walk-cycle` hold the camera still. A sky that is a gradient is filled and
+then given a thin tooth of chalk (`gradedAll` in `make-films.mjs`): a gradient fill is eight bits
+deep, and a slow one shows its steps as bands without it.
+
+`node library/tools/make-films.mjs` rebuilds the films through the engine, and
 `node library/tools/film-sheets.mjs` renders twelve frames of each to `library/out/films/`
 (gitignored) so a change can be looked at. The manifest entry adds `durationMs` to the template
 fields.

@@ -44,10 +44,13 @@ const FILMS = (manifest.films ?? []).map((entry) => ({
 }));
 
 // The poster is the frame on the light table when Publish is pressed. A film whose first frame
-// does not show its subject (the ball has not entered the room yet) is published from a later
-// one. Frames count from zero; a film not named here is published from its first frame.
+// does not show its subject (the ball has not entered the room yet, the beam points out of the
+// picture, the geese have not arrived) is published from a later one. Frames count from zero; a
+// film not named here is published from its first frame.
 const POSTER_FRAMES = {
   "library/films/bouncing-ball.pegbar": 40,
+  "library/films/lighthouse.pegbar": 35,
+  "library/films/evening-hills.pegbar": 124,
 };
 const posterFrame = (source) => POSTER_FRAMES[source] ?? 0;
 
