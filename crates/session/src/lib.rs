@@ -33,6 +33,8 @@ pub struct Session {
     frame: Frame,
     licence: Option<Licence>,
     entitlements: Entitlements,
+    /// The drawing the stroke in progress is laid into.
+    stroke_drawing: Option<DrawingId>,
 }
 
 impl std::fmt::Debug for Session {
@@ -66,6 +68,7 @@ impl Session {
             painter: ink::painter(),
             mixer: sound::mixer(),
             playback: None,
+            stroke_drawing: None,
             recorder: None,
             compositor: camera::compositor(),
             files: files::files(),
@@ -169,25 +172,45 @@ impl Session {
         color: Color,
         first: &Sample,
     ) -> Result<StrokeId> {
-        self.brush
-            .begin(&mut self.rasters, target, brush, color, first)
+        let stroke = self
+            .brush
+            .begin(&mut self.rasters, target, brush, color, first)?;
+        self.stroke_drawing = Some(target.drawing);
+        self.stroke_changed_pixels();
+        Ok(stroke)
     }
 
     /// Add a sample to the stroke in progress.
     pub fn stroke_extend(&mut self, stroke: StrokeId, sample: &Sample) -> Result<()> {
-        self.brush.extend(&mut self.rasters, stroke, sample)
+        self.brush.extend(&mut self.rasters, stroke, sample)?;
+        self.stroke_changed_pixels();
+        Ok(())
     }
 
     /// Finish the stroke and record it.
     pub fn stroke_end(&mut self, stroke: StrokeId) -> Result<()> {
         let op = self.brush.finish(&mut self.rasters, stroke)?;
+        self.stroke_drawing = None;
         self.record(op);
         Ok(())
     }
 
     /// Abandon the stroke.
     pub fn stroke_cancel(&mut self, stroke: StrokeId) -> Result<()> {
-        self.brush.cancel(&mut self.rasters, stroke)
+        self.brush.cancel(&mut self.rasters, stroke)?;
+        self.stroke_changed_pixels();
+        self.stroke_drawing = None;
+        Ok(())
+    }
+
+    /// A stroke in progress has no operation yet, so nothing tells the compositor its drawing
+    /// changed. Drop what is cached for that drawing, or the light table shows the frame from
+    /// before the pointer went down until the stroke ends.
+    fn stroke_changed_pixels(&mut self) {
+        use pegbar_core::traits::Compositor as _;
+        if let Some(drawing) = self.stroke_drawing {
+            self.compositor.invalidate(&Invalidate::Drawing(drawing));
+        }
     }
 
     /// The stroke in progress, if any.
@@ -1138,6 +1161,59 @@ mod tests {
             .expect("render")
             .to_vec();
         assert_eq!(redone, pixels, "redo restores the same pixels");
+    }
+
+    #[test]
+    fn a_stroke_shows_in_the_frame_while_it_is_being_drawn() {
+        let mut session = session();
+        let id = session.new_drawing(None).expect("drawing");
+        session
+            .set_exposure(SCENE, PLANE, 0, 12, Some(id))
+            .expect("expose");
+        let opts = RenderOpts::export(64, 64);
+        let inked = |session: &mut Session| {
+            session
+                .render_frame(SCENE, 0, &opts)
+                .expect("render")
+                .chunks_exact(4)
+                .filter(|p| p[3] > 0)
+                .count()
+        };
+        // The frame is rendered, and so cached, before the pointer goes down: that is the light
+        // table at rest.
+        assert_eq!(inked(&mut session), 0);
+
+        let target = RasterTarget {
+            drawing: id,
+            channel: Channel::Pencil,
+        };
+        let stroke = session
+            .stroke_begin(
+                target,
+                &pencil(),
+                Color::BLACK,
+                &Sample::mouse(8.0, 8.0, 0.0),
+            )
+            .expect("begin");
+        let first = inked(&mut session);
+        assert!(first > 0, "the first dab shows while the pointer is down");
+        session
+            .stroke_extend(stroke, &Sample::mouse(30.0, 30.0, 8.0))
+            .expect("extend");
+        let second = inked(&mut session);
+        assert!(second > first, "the line grows under the pointer");
+        session
+            .stroke_extend(stroke, &Sample::mouse(56.0, 56.0, 16.0))
+            .expect("extend");
+        let third = inked(&mut session);
+        assert!(third > second, "and keeps growing");
+
+        session.stroke_cancel(stroke).expect("cancel");
+        assert_eq!(
+            inked(&mut session),
+            0,
+            "a cancelled stroke leaves the frame"
+        );
     }
 
     #[test]

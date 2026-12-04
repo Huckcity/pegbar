@@ -3,6 +3,15 @@
 Each milestone is a tagged release. The pieces named here are made in that release's build by the
 journey rig and kept under `journeys/out/`; `docs/SHOWCASE.md` holds their current state.
 
+## v0.3.2 — The line follows the pencil (4 Dec 2026)
+
+- **A line shows while it is being drawn.** On a drawing that already had a stroke, a new line
+  appeared only when the pointer was released: the light table kept showing the frame it had
+  cached before the pointer went down. A stroke in progress now drops that frame on every move.
+  The first line on a blank sheet was not affected, which is why the pieces never showed it.
+- **Two new feel budgets**: every move of a held pointer must put more ink on the screen, and the
+  slowest of them must do it within 50 ms.
+
 ## v0.3.1 — A clearer desk (4 Dec 2026)
 
 No new pieces. The same twenty-one are made in this build; what changed is how the studio, the

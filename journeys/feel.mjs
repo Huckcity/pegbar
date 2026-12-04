@@ -30,6 +30,8 @@ const external = urlIndex >= 0 ? args[urlIndex + 1] : process.env.PEGBAR_URL;
 const BUDGETS = [
   { id: "cold-start", label: "Cold start to a ready light table", limit: 2500, unit: "ms" },
   { id: "first-stroke", label: "Pointer down to the stroke on screen", limit: 50, unit: "ms" },
+  { id: "live-line", label: "Moves of a held pointer that drew on screen, of 12", limit: 12, unit: "moves", floor: true },
+  { id: "live-repaint", label: "A held pointer's move to the line on screen", limit: 50, unit: "ms" },
   { id: "new-sheet", label: "New sheet", limit: 80, unit: "ms" },
   { id: "undo", label: "Undo a stroke", limit: 60, unit: "ms" },
   { id: "playback", label: "Playback frames shown in two seconds", limit: 40, unit: "frames", floor: true },
@@ -101,6 +103,59 @@ async function main() {
   );
   const latency = await page.evaluate(() => window.__latency[0] ?? null);
   measured.set("first-stroke", latency === null ? 9999 : Math.round(latency));
+
+  // A held line follows the pointer. The drawing already has a stroke, so nothing but the
+  // stroke in progress can make the frame change: after each move of the held pointer the
+  // canvas must carry more ink than before it. Without this a line that only appears when the
+  // pointer is released passes every other budget. The repaint time is the slowest move, from
+  // the pointermove event to the light table's pixels being put on its canvas.
+  await page.evaluate(() => {
+    const canvas = document.querySelector('[data-testid="light-table"]');
+    window.__ink = () => {
+      const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+      let dark = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] < 96 && data[i + 3] > 0) dark += 1;
+      return dark;
+    };
+    window.__moveTimes = [];
+    let moved = null;
+    canvas.addEventListener("pointermove", () => {
+      moved = performance.now();
+    });
+    const context = canvas.getContext("2d");
+    const put = context.putImageData.bind(context);
+    context.putImageData = (...args) => {
+      put(...args);
+      if (moved !== null) window.__moveTimes.push(performance.now() - moved);
+      moved = null;
+    };
+  });
+  const settle = () =>
+    page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+  const held = Harness.line(400, 760, 1500, 860, 12);
+  const [heldX, heldY] = await h.toScreen(held[0][0], held[0][1]);
+  await page.mouse.move(heldX, heldY);
+  await page.mouse.down();
+  await settle();
+  let ink = await page.evaluate(() => window.__ink());
+  let grew = 0;
+  await page.evaluate(() => {
+    window.__moveTimes = [];
+  });
+  for (const [x, y] of held.slice(1, 13)) {
+    const [sx, sy] = await h.toScreen(x, y);
+    await page.mouse.move(sx, sy);
+    await settle();
+    const now = await page.evaluate(() => window.__ink());
+    if (now > ink) grew += 1;
+    ink = now;
+  }
+  await page.mouse.up();
+  measured.set("live-line", grew);
+  const moveTimes = await page.evaluate(() => window.__moveTimes);
+  measured.set("live-repaint", moveTimes.length === 0 ? 9999 : Math.round(Math.max(...moveTimes)));
 
   // New sheet and undo, measured from the click to the interface showing it.
   const timed = async (testId, expectText) => {
