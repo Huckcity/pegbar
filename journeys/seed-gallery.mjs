@@ -79,14 +79,28 @@ async function main() {
         }
       }
 
-      await harness.openProject(film.file);
       // openProject waits for a status line that can still belong to the previous film, so wait
-      // for this film's own title before touching the publish dialog.
+      // for the status to change to this open before reading anything.
+      const statusBefore = await harness.status();
+      await harness.openProject(film.file);
       await page.waitForFunction(
-        (wanted) => window.__pegbar.state().film.meta.title === wanted,
-        film.title,
+        (before) => {
+          const status = document.querySelector('[data-testid="status"]')?.textContent ?? "";
+          return status !== before && status.startsWith("Opened");
+        },
+        statusBefore,
         { timeout: 30_000 },
       );
+      // A film with no title of its own is given one here, and the field is checked afterwards.
+      if ((await harness.film()).meta.title !== film.title) {
+        await page.getByTestId("film-title").fill(film.title);
+        await page.getByTestId("film-title").press("Tab");
+        await page.waitForFunction(
+          (wanted) => window.__pegbar.state().film.meta.title === wanted,
+          film.title,
+          { timeout: 15_000 },
+        );
+      }
 
       await harness.press("publish");
       await page.getByTestId("publish-format").selectOption("mp4");
