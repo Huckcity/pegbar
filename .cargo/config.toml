@@ -1,0 +1,12 @@
+# The browser build uses WebAssembly's 128-bit SIMD. The compositor's inner loops (mixing the
+# rows of a sampled tile, source-over) are written so the compiler can turn them into vector
+# code, and without this flag it has no vector instructions to turn them into: stepping a frame
+# of Kite at 1080p takes about 70 ms in Chromium without it and about 35 ms with it.
+#
+# Every browser the studio runs in has it: Chrome 91, Firefox 89 and Safari 16.4 onwards. A
+# browser older than that cannot load the module at all.
+#
+# Setting RUSTFLAGS in the environment replaces these flags, so a build that sets it must repeat
+# them.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]
