@@ -7,10 +7,12 @@
 
 import { useEffect, useState } from "react";
 import { CameraLane } from "./CameraLane";
+import { CaptionsDownload, CaptionsOverlay, CaptionsToggle } from "./CaptionsOverlay";
 import { ExportBar } from "./ExportBar";
 import { ExposureSheet } from "./ExposureSheet";
 import { FirstRun } from "./FirstRun";
 import { LightTable } from "./LightTable";
+import { PublishPanel } from "./PublishPanel";
 import { SceneList } from "./SceneList";
 import { SheetStrip } from "./SheetStrip";
 import { Shortcuts } from "./Shortcuts";
@@ -263,6 +265,10 @@ export function App() {
           ) : null}
         </div>
         <ExportBar />
+        <div className="studio__share">
+          <CaptionsDownload />
+          <PublishPanel />
+        </div>
       </header>
 
       {state.error ? (
@@ -288,7 +294,11 @@ export function App() {
         <Tools />
         <section className="stage" aria-label="Light table and camera">
           {state.firstRun && state.ready ? <FirstRun onShowKeys={() => setKeysOpen(true)} /> : null}
-          <LightTable />
+          <div className="stage__table">
+            <LightTable />
+            <CaptionsOverlay />
+            <CaptionsToggle />
+          </div>
           <CameraLane />
         </section>
         <ExposureSheet />

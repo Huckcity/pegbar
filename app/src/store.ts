@@ -13,6 +13,7 @@
 
 import { useSyncExternalStore } from "react";
 import { Engine, EngineError, loadEngine } from "./engine";
+import { buildCaptions } from "./captions";
 import { hexToColor } from "./colour";
 import { LICENCE_PUBLIC_KEY_BYTES } from "./licence-key";
 import {
@@ -136,6 +137,8 @@ export interface State {
   firstRun: boolean;
   /** True between a Record press and the end of the take. */
   recording: boolean;
+  /** True while the dialogue captions are shown over the light table. */
+  captions: boolean;
 }
 
 const PENCIL: Brush = {
@@ -258,6 +261,7 @@ const state: State = {
   recovered: 0,
   firstRun: false,
   recording: false,
+  captions: false,
 };
 
 const listeners = new Set<() => void>();
@@ -1524,6 +1528,19 @@ export function toggleOnion(): void {
   paintNow();
 }
 
+/** Show the dialogue over the light table, or take it away. */
+export function setCaptions(on: boolean): void {
+  state.captions = on;
+  state.status = on ? "Captions on" : "Captions off";
+  emit();
+}
+
+/** Put a sentence in the header's status line, for a panel that owns a long job. */
+export function reportStatus(text: string): void {
+  state.status = text;
+  emit();
+}
+
 export function setOnionSkin(patch: Partial<OnionSkin>): void {
   state.onionSkin = { ...state.onionSkin, ...patch };
   emit();
@@ -1718,10 +1735,13 @@ export function openProject(bytes: Uint8Array): void {
   });
 }
 
-function exportOpts(format: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function exportOpts(
+  format: string,
+  overrides: Record<string, unknown> = {},
+  scale = state.exportScale,
+): Record<string, unknown> {
   const film = state.film;
   const field = film?.field ?? { w: 1920, h: 1080, dpi: 96 };
-  const scale = state.exportScale;
   const width = Math.max(1, Math.round(field.w * scale));
   const height = Math.max(1, Math.round(field.h * scale));
   return {
@@ -1840,6 +1860,35 @@ export function cancelExport(): void {
   }
 }
 
+/**
+ * Run one export on the worker, or in the page when the worker cannot start, and return its
+ * bytes. The sprite sheet's second file is the caller's business.
+ */
+async function renderExport(
+  format: ExportFormat,
+  scale = state.exportScale,
+): Promise<{ bytes: Uint8Array; report: ExportReport }> {
+  const opts = exportOpts(format, {}, scale);
+  // Let the bar and the header status reach the screen before the project is serialised.
+  await new Promise<void>((resolve) => setTimeout(resolve, 16));
+  if (exportCancelled) throw new ExportCancelled();
+  const project = requireEngine().save();
+  try {
+    return await workerExport(project, opts);
+  } catch (error) {
+    if (error instanceof ExportCancelled || error instanceof EngineError) throw error;
+    // A browser that cannot start the worker must still be able to export a file the engine
+    // writes itself. Video needs the worker for its WebCodecs encoders, so say that instead.
+    if (format === "mp4" || format === "webm") {
+      throw new EngineError(
+        "unsupported",
+        "This browser could not start the video export worker; try a reload.",
+      );
+    }
+    return requireEngine().export(opts);
+  }
+}
+
 export async function exportFilm(format: ExportFormat): Promise<void> {
   const film = state.film;
   if (!film || state.exporting) return;
@@ -1855,7 +1904,6 @@ export async function exportFilm(format: ExportFormat): Promise<void> {
     emit();
     return;
   }
-  const opts = exportOpts(format);
   exportCancelled = false;
   state.exporting = true;
   state.exportProgress = null;
@@ -1863,33 +1911,7 @@ export async function exportFilm(format: ExportFormat): Promise<void> {
   state.status = "Exporting…";
   emit();
   try {
-    // Let the bar and the header status reach the screen before the project is serialised.
-    await new Promise<void>((resolve) => setTimeout(resolve, 16));
-    if (exportCancelled) {
-      state.status = "Export cancelled";
-      return;
-    }
-    const project = requireEngine().save();
-    let outcome: { bytes: Uint8Array; report: ExportReport };
-    try {
-      outcome = await workerExport(project, opts);
-    } catch (error) {
-      if (error instanceof ExportCancelled) {
-        state.status = "Export cancelled";
-        return;
-      }
-      if (error instanceof EngineError) throw error;
-      // A browser that cannot start the worker must still be able to export a file the engine
-      // writes itself. Video needs the worker for its WebCodecs encoders, so say that instead.
-      if (format === "mp4" || format === "webm") {
-        throw new EngineError(
-          "unsupported",
-          "This browser could not start the video export worker; try a reload.",
-        );
-      }
-      outcome = requireEngine().export(opts);
-    }
-    const { bytes, report } = outcome;
+    const { bytes, report } = await renderExport(format);
     if (exportCancelled) {
       state.status = "Export cancelled";
       return;
@@ -1904,7 +1926,44 @@ export async function exportFilm(format: ExportFormat): Promise<void> {
       state.status = `Exported ${report.frames} frames`;
     }
   } catch (error) {
-    fail(error);
+    if (error instanceof ExportCancelled) state.status = "Export cancelled";
+    else fail(error);
+  } finally {
+    state.exporting = false;
+    state.exportProgress = null;
+    emit();
+  }
+}
+
+/**
+ * The same export the Export button makes, returned rather than downloaded, so Publish can
+ * upload it. The header's progress bar and Cancel work for it too. `scale` lets Publish keep a
+ * free-tier film inside the tier's line limit instead of being refused.
+ */
+export async function exportFilmBytes(
+  format: ExportFormat,
+  scale = state.exportScale,
+): Promise<Uint8Array> {
+  if (!state.film) throw new EngineError("io", "There is no film to export.");
+  if (state.exporting) {
+    throw new EngineError("busy", "An export is already running. Wait for it to finish.");
+  }
+  exportCancelled = false;
+  state.exporting = true;
+  state.exportProgress = null;
+  state.error = null;
+  state.status = "Exporting the film for publishing…";
+  emit();
+  try {
+    const { bytes } = await renderExport(format, scale);
+    if (exportCancelled) throw new ExportCancelled();
+    return bytes;
+  } catch (error) {
+    state.status =
+      error instanceof ExportCancelled
+        ? "Export cancelled"
+        : "The film could not be exported for publishing";
+    throw error;
   } finally {
     state.exporting = false;
     state.exportProgress = null;
@@ -1919,6 +1978,59 @@ export function exportAtlas(): void {
   download(new TextEncoder().encode(lastAtlas), `${fileStem(film)}.json`, "application/json");
   state.status = "Atlas JSON downloaded";
   emit();
+}
+
+/** Write the film's dialogue as WebVTT, beside the exported film. */
+export function downloadCaptions(): void {
+  const film = state.film;
+  if (!film) return;
+  const text = buildCaptions(film, state.fps);
+  download(new TextEncoder().encode(text), `${fileStem(film)}.vtt`, "text/vtt");
+  state.status =
+    text.trim() === "WEBVTT" ? "No dialogue cues to caption yet" : "Captions downloaded";
+  emit();
+}
+
+/**
+ * A PNG of the frame on the light table, for a published film's poster.
+ *
+ * The poster is the picture the person is looking at when they press Publish, drawn without the
+ * guides, the peg bar or a reference plane, the way an export draws a frame. A frame that cannot
+ * be drawn leaves the poster out rather than failing the publish.
+ */
+export function posterPng(width = 640): Promise<Uint8Array | null> {
+  const film = state.film;
+  if (!film || !engine) return Promise.resolve(null);
+  try {
+    const scene = activeScene(film);
+    const frame = Math.min(Math.max(state.frame, 0), Math.max(0, scene.length - 1));
+    const height = Math.max(1, Math.round((width * film.field.h) / film.field.w));
+    const pixels = engine.renderFrame(scene.id, frame, {
+      width,
+      height,
+      background: scene.background ?? { r: 255, g: 255, b: 255, a: 255 },
+      paper: true,
+      onion: null,
+      channels: { pencil: true, ink: true, paint: true },
+      reference: false,
+      guides: false,
+      pegbar: false,
+      onlyPlane: null,
+    });
+    const canvas = document.createElement("canvas");
+    putPixels(canvas, pixels, width, height);
+    const { promise, resolve } = Promise.withResolvers<Uint8Array | null>();
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        resolve(null);
+        return;
+      }
+      void blob.arrayBuffer().then((buffer) => resolve(new Uint8Array(buffer)));
+    }, "image/png");
+    return promise;
+  } catch {
+    return Promise.resolve(null);
+  }
 }
 
 /**
