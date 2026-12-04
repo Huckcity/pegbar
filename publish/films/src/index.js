@@ -25,6 +25,7 @@ import {
   rowToFilm,
 } from "./db.js";
 import { PAGE_CSP, errorPage, galleryPage, playerPage, reportedPage } from "./pages.js";
+import { PLAYER_SCRIPT, PLAYER_SCRIPT_PATH } from "./player-script.js";
 import {
   HttpError,
   callerIp,
@@ -126,6 +127,16 @@ function responder(cors) {
           ...base,
           "content-type": "application/json; charset=utf-8",
           "cache-control": "no-store",
+        },
+      });
+    },
+    js(body, status = 200, empty = false) {
+      return new Response(empty ? null : body, {
+        status,
+        headers: {
+          ...base,
+          "content-type": "text/javascript; charset=utf-8",
+          "cache-control": "public, max-age=300",
         },
       });
     },
@@ -529,6 +540,11 @@ export async function handle(request, env, ctx = {}, deps = {}) {
     if (trimmed === "/") {
       if (method !== "GET" && method !== "HEAD") return reply.empty(405, { allow: "GET, HEAD" });
       return reply.redirect("/gallery");
+    }
+
+    if (trimmed === PLAYER_SCRIPT_PATH) {
+      if (method !== "GET" && method !== "HEAD") return reply.empty(405, { allow: "GET, HEAD" });
+      return reply.js(PLAYER_SCRIPT, 200, headOnly);
     }
 
     if (trimmed === "/gallery") {
