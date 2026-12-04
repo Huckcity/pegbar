@@ -1382,6 +1382,19 @@ impl Film {
         TrackId(self.sound.tracks.iter().map(|t| t.id.0).max().unwrap_or(0) + 1)
     }
 
+    /// The next free sound id.
+    pub fn next_sound_id(&self) -> SoundId {
+        SoundId(
+            self.sound
+                .tracks
+                .iter()
+                .flat_map(|t| t.clips.iter().map(|c| c.sound.0))
+                .max()
+                .unwrap_or(0)
+                + 1,
+        )
+    }
+
     /// The next free clip id.
     pub fn next_clip_id(&self) -> ClipId {
         ClipId(

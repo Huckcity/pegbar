@@ -826,13 +826,26 @@ mod tests {
     struct NoSound;
     impl SoundEngine for NoSound {
         fn load(&mut self, id: SoundId, pcm: crate::traits::AudioBuffer) -> Result<SoundInfo> {
+            let levels = crate::traits::SoundLevels::of(&pcm);
             Ok(SoundInfo {
                 id,
                 sample_rate: pcm.sample_rate,
                 channels: pcm.channels,
                 frames: pcm.frames(),
                 seconds: pcm.seconds(),
+                peak: levels.peak,
+                rms: levels.rms,
             })
+        }
+        fn mix_scene_levels(
+            &mut self,
+            film: &Film,
+            scene: SceneId,
+            sample_rate: u32,
+        ) -> Result<(crate::traits::AudioBuffer, crate::traits::SoundLevels)> {
+            let mixed = self.mix_scene(film, scene, sample_rate)?;
+            let levels = crate::traits::SoundLevels::of(&mixed);
+            Ok((mixed, levels))
         }
         fn unload(&mut self, _id: SoundId) {}
         fn info(&self, _id: SoundId) -> Option<SoundInfo> {

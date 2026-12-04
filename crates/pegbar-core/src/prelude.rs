@@ -22,7 +22,7 @@ pub use crate::traits::{
     FillStyle, Frame, FrameSink, FrameSource, ImportKind, ImportOpts, ImportReport, Importer, Ink,
     Invalidate, LoadedProject, PlaneChange, ProjectIo, Raster, RasterStore, RasterTarget,
     RecolourScope, RenderOpts, RenderReport, SaveReport, ScriptHost, ScriptOpts, ScriptOutput,
-    SelectMode, SelectionShape, SelectionTool, SheetOps, SoundEngine, SoundInfo, VideoCodec,
-    VideoEncoder, VideoOpts,
+    SelectMode, SelectionShape, SelectionTool, SheetOps, SoundEngine, SoundInfo, SoundLevels,
+    VideoCodec, VideoEncoder, VideoOpts,
 };
 pub use crate::version::FORMAT_VERSION;

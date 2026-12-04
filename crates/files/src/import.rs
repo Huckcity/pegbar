@@ -29,7 +29,10 @@ fn sniff(bytes: &[u8]) -> ImportKind {
         ImportKind::Psd
     } else if bytes.starts_with(b"PK\x03\x04") {
         zip_kind(bytes).unwrap_or(ImportKind::Pegbar)
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
+    } else if (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"))
+        || is_mp3(bytes)
+        || is_ogg_vorbis(bytes)
+    {
         ImportKind::Audio
     } else if bytes.get(4..8) == Some(b"ftyp")
         || bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3])
@@ -40,6 +43,17 @@ fn sniff(bytes: &[u8]) -> ImportKind {
     } else {
         ImportKind::Auto
     }
+}
+
+/// An MP3 file: an ID3 tag, or an MPEG audio frame header.
+fn is_mp3(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)
+}
+
+/// An Ogg page carrying a Vorbis identification header. Ogg also carries Theora video, which
+/// stays on the video path.
+fn is_ogg_vorbis(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"OggS") && bytes.windows(7).any(|window| window == b"\x01vorbis")
 }
 
 fn zip_kind(bytes: &[u8]) -> Option<ImportKind> {
@@ -440,7 +454,11 @@ impl Files {
         opts: &ImportOpts,
         bytes: &[u8],
     ) -> Result<ImportReport> {
-        let pcm = wav::read(bytes)?;
+        let pcm = if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
+            wav::read(bytes)?
+        } else {
+            sound::decode_audio(bytes)?
+        };
         let mut report = ImportReport::default();
         if pcm.data.is_empty() {
             report
@@ -448,15 +466,7 @@ impl Files {
                 .push("the WAV holds no samples, so nothing was imported".to_string());
             return Ok(report);
         }
-        let fresh = SoundId(
-            film.sound
-                .tracks
-                .iter()
-                .flat_map(|t| t.clips.iter().map(|c| c.sound.0))
-                .max()
-                .unwrap_or(0)
-                + 1,
-        );
+        let fresh = film.next_sound_id();
         sound.load(fresh, pcm.clone())?;
         let track_id = film.next_track_id();
         let mut track = SoundTrack::new(

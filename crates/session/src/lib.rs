@@ -22,6 +22,10 @@ pub struct Session {
     track: camera::Track,
     painter: ink::Painter,
     mixer: sound::Mixer,
+    /// The chunked playback, once a scene is playing. Rebuilt on every `start_playback`.
+    playback: Option<sound::Playback>,
+    /// The microphone take in progress, between `start_recording` and `finish_recording`.
+    recorder: Option<sound::Recorder>,
     compositor: camera::Compositor,
     files: files::Files,
     history: History,
@@ -61,6 +65,8 @@ impl Session {
             track: camera::Track::new(),
             painter: ink::painter(),
             mixer: sound::mixer(),
+            playback: None,
+            recorder: None,
             compositor: camera::compositor(),
             files: files::files(),
             history: History::default(),
@@ -785,6 +791,91 @@ impl Session {
     /// Mix a whole scene.
     pub fn mix_scene(&mut self, scene: SceneId, sample_rate: u32) -> Result<AudioBuffer> {
         self.mixer.mix_scene(&self.film, scene, sample_rate)
+    }
+
+    /// Rebuild the chunked playback for a scene. Call it after an edit or a seek, then draw
+    /// the mix from `playback_chunk`.
+    pub fn start_playback(&mut self, scene: SceneId, sample_rate: u32) -> Result<()> {
+        self.playback = Some(self.mixer.playback(&self.film, scene, sample_rate)?);
+        Ok(())
+    }
+
+    /// The next bounded chunk of the playing scene's mix, or `None` at its end. Allocates one
+    /// buffer per call.
+    pub fn playback_chunk(&mut self, frames: usize) -> Result<Option<AudioBuffer>> {
+        let Some(playback) = self.playback.as_mut() else {
+            return Ok(None);
+        };
+        if playback.position() >= playback.total_samples() {
+            return Ok(None);
+        }
+        Ok(Some(playback.next_chunk(frames)?))
+    }
+
+    /// Mix a whole scene and report the mix's peak and RMS.
+    pub fn mix_scene_levels(
+        &mut self,
+        scene: SceneId,
+        sample_rate: u32,
+    ) -> Result<(AudioBuffer, sound::Levels)> {
+        self.mixer.mix_scene_levels(&self.film, scene, sample_rate)
+    }
+
+    /// Turn a line of dialogue into viseme cues with the pacing and placement the studio sets.
+    pub fn lip_sync_with(
+        &mut self,
+        scene: SceneId,
+        start_frame: u32,
+        text: &str,
+        options: &sound::LipSyncOptions,
+    ) -> Result<()> {
+        let op = self
+            .mixer
+            .lip_sync_with(&mut self.film, scene, start_frame, text, options)?;
+        self.record(op);
+        Ok(())
+    }
+
+    /// Start a take: the playback runs from `start_frame` and the microphone samples go to a
+    /// clip on the scratch track. `gesture` is the proof that a person pressed Record; only the
+    /// handler for that control should construct one.
+    pub fn start_recording(
+        &mut self,
+        scene: SceneId,
+        start_frame: u32,
+        capture: sound::CaptureOptions,
+        gesture: sound::UserGesture,
+    ) -> Result<()> {
+        let (playback, recorder) =
+            self.mixer
+                .record_to_picture(&self.film, scene, start_frame, capture, gesture)?;
+        self.playback = Some(playback);
+        self.recorder = Some(recorder);
+        Ok(())
+    }
+
+    /// Feed one block of interleaved microphone samples to the take. Returns how many samples
+    /// were kept.
+    pub fn push_recording(&mut self, samples: &[f32]) -> Result<usize> {
+        let Some(recorder) = self.recorder.as_mut() else {
+            return Err(PegbarError::invalid("no recording is in progress"));
+        };
+        recorder.push_interleaved(samples)
+    }
+
+    /// End the take and place it on the scratch track as one undoable op.
+    pub fn finish_recording(&mut self) -> Result<(TrackId, ClipId)> {
+        let recorder = self
+            .recorder
+            .take()
+            .ok_or_else(|| PegbarError::invalid("no recording is in progress"))?;
+        let recording = recorder.finish()?;
+        let sound_id = self.film.next_sound_id();
+        let (track, clip, op) = self
+            .mixer
+            .place_recording(&mut self.film, sound_id, recording)?;
+        self.record(op);
+        Ok((track, clip))
     }
 
     /// Add a sound track.

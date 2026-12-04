@@ -776,6 +776,36 @@ impl AudioBuffer {
     }
 }
 
+/// Peak and RMS of a block of audio.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundLevels {
+    /// Largest absolute sample. A limited mix is at most 1.0.
+    pub peak: f32,
+    /// Root mean square across every channel.
+    pub rms: f32,
+}
+
+impl SoundLevels {
+    /// Measure a buffer. A sample that is not finite counts as silence.
+    pub fn of(buffer: &AudioBuffer) -> SoundLevels {
+        if buffer.data.is_empty() {
+            return SoundLevels::default();
+        }
+        let mut peak = 0.0f32;
+        let mut sum = 0.0f64;
+        for sample in &buffer.data {
+            let value = if sample.is_finite() { *sample } else { 0.0 };
+            peak = peak.max(value.abs());
+            sum += f64::from(value) * f64::from(value);
+        }
+        SoundLevels {
+            peak,
+            rms: (sum / buffer.data.len() as f64).sqrt() as f32,
+        }
+    }
+}
+
 /// What the engine knows about a loaded sound.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -790,6 +820,12 @@ pub struct SoundInfo {
     pub frames: u64,
     /// Length in seconds.
     pub seconds: f64,
+    /// Peak absolute sample of the sound, 0 to 1.
+    #[serde(default)]
+    pub peak: f32,
+    /// RMS of the sound, 0 to 1.
+    #[serde(default)]
+    pub rms: f32,
 }
 
 /// A clip's placement, for the engine.
@@ -835,6 +871,13 @@ pub trait SoundEngine: Send {
         -> Result<()>;
     /// Mix a whole scene.
     fn mix_scene(&mut self, film: &Film, scene: SceneId, sample_rate: u32) -> Result<AudioBuffer>;
+    /// Mix a whole scene and report the peak and RMS of the result, after the limiter.
+    fn mix_scene_levels(
+        &mut self,
+        film: &Film,
+        scene: SceneId,
+        sample_rate: u32,
+    ) -> Result<(AudioBuffer, SoundLevels)>;
     /// Add a track. Returns the op that reverts it.
     fn add_track(&mut self, film: &mut Film, name: String) -> Result<(TrackId, Op)>;
     /// Remove a track. Returns the op that reverts it.

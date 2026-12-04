@@ -17,40 +17,6 @@ use crate::Mixer;
 /// approaches 1.0 without reaching it, so overlapping clips at unity cannot clip `mix_scene`.
 pub const LIMIT_THRESHOLD: f32 = 0.9;
 
-/// Peak and RMS of a block of interleaved audio.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Levels {
-    /// Largest absolute sample. A limited mix is at most 1.0.
-    pub peak: f32,
-    /// Root mean square across every channel.
-    pub rms: f32,
-}
-
-impl Levels {
-    /// Measure a buffer.
-    pub fn of(buffer: &AudioBuffer) -> Levels {
-        levels(&buffer.data)
-    }
-}
-
-/// Measure interleaved samples.
-pub(crate) fn levels(samples: &[f32]) -> Levels {
-    if samples.is_empty() {
-        return Levels::default();
-    }
-    let mut peak = 0.0f32;
-    let mut sum = 0.0f64;
-    for sample in samples {
-        let value = if sample.is_finite() { *sample } else { 0.0 };
-        peak = peak.max(value.abs());
-        sum += f64::from(value) * f64::from(value);
-    }
-    Levels {
-        peak,
-        rms: (sum / samples.len() as f64).sqrt() as f32,
-    }
-}
-
 /// Bend one sample through the limiter. Transparent at or below [`LIMIT_THRESHOLD`].
 pub(crate) fn limit_sample(sample: f32) -> f32 {
     if !sample.is_finite() {
@@ -481,6 +447,7 @@ impl Playback {
 mod tests {
     use super::*;
     use crate::test_support::*;
+    use crate::Levels;
 
     const SCENE: SceneId = SceneId(1);
 

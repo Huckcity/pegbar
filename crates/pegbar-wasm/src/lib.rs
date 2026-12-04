@@ -799,6 +799,120 @@ impl WasmSession {
         Ok(object.into())
     }
 
+    /// Rebuild the chunked playback for a scene. Call it after an edit or a seek.
+    #[wasm_bindgen(js_name = startPlayback)]
+    pub fn start_playback(&mut self, scene_id: u32, sample_rate: u32) -> Result<(), JsValue> {
+        self.inner
+            .start_playback(scene(scene_id), sample_rate)
+            .map_err(err)
+    }
+
+    /// The next bounded chunk of the playing scene's mix as `{ sampleRate, channels, data }`,
+    /// or `null` at the end of the scene.
+    #[wasm_bindgen(js_name = playbackChunk)]
+    pub fn playback_chunk(&mut self, frames: usize) -> Result<JsValue, JsValue> {
+        let Some(chunk) = self.inner.playback_chunk(frames).map_err(err)? else {
+            return Ok(JsValue::NULL);
+        };
+        let object = Object::new();
+        let _ = Reflect::set(&object, &"sampleRate".into(), &chunk.sample_rate.into());
+        let _ = Reflect::set(&object, &"channels".into(), &chunk.channels.into());
+        let _ = Reflect::set(
+            &object,
+            &"data".into(),
+            &Float32Array::from(&chunk.data[..]).into(),
+        );
+        Ok(object.into())
+    }
+
+    /// Mix a whole scene and report it as `{ sampleRate, channels, data, peak, rms }`.
+    #[wasm_bindgen(js_name = mixSceneLevels)]
+    pub fn mix_scene_levels(
+        &mut self,
+        scene_id: u32,
+        sample_rate: u32,
+    ) -> Result<JsValue, JsValue> {
+        let (mixed, levels) = self
+            .inner
+            .mix_scene_levels(scene(scene_id), sample_rate)
+            .map_err(err)?;
+        let object = Object::new();
+        let _ = Reflect::set(&object, &"sampleRate".into(), &mixed.sample_rate.into());
+        let _ = Reflect::set(&object, &"channels".into(), &mixed.channels.into());
+        let _ = Reflect::set(
+            &object,
+            &"data".into(),
+            &Float32Array::from(&mixed.data[..]).into(),
+        );
+        let _ = Reflect::set(&object, &"peak".into(), &levels.peak.into());
+        let _ = Reflect::set(&object, &"rms".into(), &levels.rms.into());
+        Ok(object.into())
+    }
+
+    /// Turn a line of dialogue into viseme cues on the exposure sheet.
+    #[wasm_bindgen(js_name = lipSyncWith)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn lip_sync_with(
+        &mut self,
+        scene_id: u32,
+        start_frame: u32,
+        text: &str,
+        frames_per_syllable: f32,
+        word_gap: u32,
+        close_mouth: bool,
+        dialogue_cue: bool,
+        replace: bool,
+    ) -> Result<(), JsValue> {
+        let options = sound::LipSyncOptions {
+            frames_per_syllable,
+            word_gap,
+            close_mouth,
+            dialogue_cue,
+            replace,
+        };
+        self.inner
+            .lip_sync_with(scene(scene_id), start_frame, text, &options)
+            .map_err(err)
+    }
+
+    /// Start a take. The studio calls this from the Record control's own press handler: the
+    /// gesture is minted here, so nothing else can open a microphone.
+    #[wasm_bindgen(js_name = startRecording)]
+    pub fn start_recording(
+        &mut self,
+        scene_id: u32,
+        start_frame: u32,
+        sample_rate: u32,
+        channels: u16,
+        max_seconds: f64,
+    ) -> Result<(), JsValue> {
+        let capture = sound::CaptureOptions::new(sample_rate, channels, max_seconds);
+        self.inner
+            .start_recording(
+                scene(scene_id),
+                start_frame,
+                capture,
+                sound::UserGesture::granted_by_user_event(),
+            )
+            .map_err(err)
+    }
+
+    /// Feed one block of interleaved microphone samples to the take. Returns how many were kept.
+    #[wasm_bindgen(js_name = pushRecording)]
+    pub fn push_recording(&mut self, samples: &[f32]) -> Result<usize, JsValue> {
+        self.inner.push_recording(samples).map_err(err)
+    }
+
+    /// End the take and place it on the scratch track as `{ track, clip }`.
+    #[wasm_bindgen(js_name = finishRecording)]
+    pub fn finish_recording(&mut self) -> Result<JsValue, JsValue> {
+        let (track, clip) = self.inner.finish_recording().map_err(err)?;
+        let object = Object::new();
+        let _ = Reflect::set(&object, &"track".into(), &track.0.into());
+        let _ = Reflect::set(&object, &"clip".into(), &clip.0.into());
+        Ok(object.into())
+    }
+
     /// Add a sound track.
     #[wasm_bindgen(js_name = addTrack)]
     pub fn add_track(&mut self, name: String) -> Result<u32, JsValue> {

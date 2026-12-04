@@ -619,6 +619,7 @@ dependencies = [
  "pegbar-core",
  "pegbar-files",
  "pegbar-session",
+ "pegbar-sound",
  "serde",
  "serde_json",
  "wasm-bindgen",

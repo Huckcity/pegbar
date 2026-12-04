@@ -59,7 +59,9 @@ use pegbar_core::prelude::*;
 
 pub use import::{decode_audio, MAX_SAMPLES};
 pub use lip::LipSyncOptions;
-pub use mix::{Levels, Playback, LIMIT_THRESHOLD};
+pub use mix::{Playback, LIMIT_THRESHOLD};
+/// The contract's peak and RMS measurement, under the name this crate uses.
+pub use pegbar_core::traits::SoundLevels as Levels;
 pub use record::{CaptureOptions, Recorder, Recording, UserGesture, SCRATCH_TRACK};
 
 /// The mixer's default sample rate.
@@ -125,18 +127,6 @@ impl Mixer {
     /// The measured peak and RMS of a loaded sound.
     pub fn sound_levels(&self, id: SoundId) -> Option<Levels> {
         self.sounds.get(&id).map(|loaded| loaded.levels)
-    }
-
-    /// Mix a whole scene and report the mix's peak and RMS as well as its samples.
-    pub fn mix_scene_levels(
-        &mut self,
-        film: &Film,
-        scene: SceneId,
-        sample_rate: u32,
-    ) -> Result<(AudioBuffer, Levels)> {
-        let mixed = mix::mix_scene(self, film, scene, sample_rate)?;
-        let levels = Levels::of(&mixed);
-        Ok((mixed, levels))
     }
 
     /// Render a scene as bounded chunks on a sample grid that does not drift.
@@ -312,14 +302,16 @@ impl SoundEngine for Mixer {
                 "a sound needs a sample rate and at least one channel",
             ));
         }
+        let levels = Levels::of(&pcm);
         let info = SoundInfo {
             id,
             sample_rate: pcm.sample_rate,
             channels: pcm.channels,
             frames: pcm.frames(),
             seconds: pcm.seconds(),
+            peak: levels.peak,
+            rms: levels.rms,
         };
-        let levels = Levels::of(&pcm);
         self.sounds.insert(
             id,
             Loaded {
@@ -344,6 +336,8 @@ impl SoundEngine for Mixer {
             channels: loaded.pcm.channels,
             frames: loaded.pcm.frames(),
             seconds: loaded.pcm.seconds(),
+            peak: loaded.levels.peak,
+            rms: loaded.levels.rms,
         })
     }
 
@@ -422,6 +416,17 @@ impl SoundEngine for Mixer {
 
     fn mix_scene(&mut self, film: &Film, scene: SceneId, sample_rate: u32) -> Result<AudioBuffer> {
         mix::mix_scene(self, film, scene, sample_rate)
+    }
+
+    fn mix_scene_levels(
+        &mut self,
+        film: &Film,
+        scene: SceneId,
+        sample_rate: u32,
+    ) -> Result<(AudioBuffer, Levels)> {
+        let mixed = mix::mix_scene(self, film, scene, sample_rate)?;
+        let levels = Levels::of(&mixed);
+        Ok((mixed, levels))
     }
 
     fn add_track(&mut self, film: &mut Film, name: String) -> Result<(TrackId, Op)> {

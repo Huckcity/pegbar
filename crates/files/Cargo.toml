@@ -15,6 +15,8 @@ path = "src/lib.rs"
 pegbar-core.workspace = true
 pegbar-paper = { path = "../paper" }
 pegbar-camera = { path = "../camera" }
+# MP3 and Ogg Vorbis are decoded by the sound crate; WAV stays this crate's own reader.
+pegbar-sound = { path = "../sound" }
 serde.workspace = true
 serde_json.workspace = true
 zip = { version = "2", default-features = false, features = ["deflate"] }
