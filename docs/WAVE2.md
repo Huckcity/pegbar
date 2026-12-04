@@ -1,0 +1,120 @@
+# Wave 2: camera, sound and film (M2)
+
+The briefs for the two workstreams M2 needs on top of what wave 1 delivered. Wave 1 merged
+`paper`, `camera`, `files`, `ink`, `library`, `site`; `studio` and `publish` land with M1. This
+file is written before the M1 gate, so the gate may move a piece: read `docs/STATUS.md` first and
+adjust the briefs rather than following them blindly.
+
+## The M2 gate
+
+`docs/CHARTER.md`: the camera moves over a multiplane stack; sound sits under the frames; films
+export as MP4 with sound; line art gets inked and painted; paper drawings and video come in.
+Release `v0.2.0`. Showcase pieces 9 to 16:
+
+| # | Piece | Needs |
+|---|---|---|
+| 9 | A thirty-second title sequence with a camera push-in over three planes | camera UI, three planes |
+| 10 | A sixty-second short film with a sound track, exported as 1080p MP4 | sound, MP4 with audio |
+| 11 | A character saying one line, with the mouth shapes on the exposure sheet | sound, lip-sync on the sheet |
+| 12 | A paper cut-out scene: a background painted once and held, a camera pan across it | camera pan, per-plane palette |
+| 13 | A looping hand-drawn pattern that boils, exported at 4K | 4K export |
+| 14 | A rotoscope: a video of a hand traced over twenty-four frames | video import, rotoscope UI |
+| 15 | A film exported as a layered PSD that opens with its planes intact | files (done) |
+| 16 | A 1080p WebM with alpha for a game cutscene | files (done) |
+
+Already in place from wave 1: the camera engine (keys, easing, tile caches, 136 MiB ceiling), the
+ink and paint set, every export format except audio muxing, video and PSD/OpenRaster import.
+
+## Brief: sound
+
+**Target:** `crates/sound` only, plus `docs/PROPOSALS.md` for anything it needs from the contract.
+The interface is the studio workstream's; the sound pack is the library workstream's.
+
+**Goal:** a person can put sound under a film and hear it in time with the frames, record a
+scratch track, and export a film with its sound. That is pieces 10 and 11.
+
+**Contract (frozen):** `SoundEngine` in `crates/pegbar-core/src/traits.rs` — `load`, `unload`,
+`info`, `pcm`, `peaks`, `placements`, `mix_frame`, `mix_scene`, `add_track`, `remove_track`,
+`set_track`, `add_clip`, `remove_clip`, `set_clip`, `add_cue`, `remove_cue`, `viseme_at`,
+`lip_sync`, `invalidate`. `AudioBuffer`, `SoundInfo`, `ClipPlacement`, `SoundClip`, `Cue`,
+`Viseme`, `SoundTrack` in `model.rs`. A change goes in `docs/PROPOSALS.md` with the signature and
+the reason, and the orchestrator applies it.
+
+**What exists:** `Mixer` implements the whole trait: tracks with gain, pan, mute and fades; clips
+placed against the exposure sheet; cues; `mix_frame` for one video frame and `mix_scene` for a
+whole scene; `peaks` for the waveform; `lip_sync` and `viseme_at`. 818 lines, spine tests.
+
+**Change:**
+
+1. **Playback that does not drift.** The browser path: render the scene's mix in chunks ahead of
+   the playhead and hand them to Web Audio, so memory stays bounded on a long film and playback
+   starts at once. Decide and document whether that is a chunked `mix_scene` or a streaming
+   `mix_frame` loop; the engine must not allocate per frame. Mixing must be sample-accurate
+   against the exposure sheet: a clip that starts on frame 12 starts at 12/fps seconds, whatever
+   the chunk boundaries are.
+2. **Recording.** Capture from the microphone into an `AudioBuffer` and `load` it as a clip on a
+   scratch track, with the film playing underneath so the person can perform to picture. Nothing
+   may record without a user gesture, and no automated run may open a microphone.
+3. **Import.** WAV through `files`; MP3 and OGG through a decoder you choose, with the licence of
+   that decoder recorded in `NOTICE.md`. Reject a file that is not audio with a clear error.
+4. **Levels.** No clipping out of `mix_scene` for a film whose tracks are all at or below unity:
+   state the limiter or headroom rule and test it. Peak and RMS for the mix, reported in
+   `SoundInfo`.
+5. **Lip-sync.** `lip_sync` exists; make it usable for piece 11: a line of dialogue becomes viseme
+   cues across frames, and `viseme_at` answers for any frame. Keep the syllable pacing
+   configurable.
+
+**Acceptance:**
+
+- `mix_scene` for a 60-second scene at 48 kHz stereo renders in under 200 ms, with no allocation
+  per frame; say what you measured.
+- A clip starting on frame 12 lands at 12/fps seconds in the mix, across a chunk boundary.
+- Recording round-trips: 1 second of captured audio comes back with the same length and no
+  clipping.
+- Tests for mixing (gain, pan, mute, fades, cue timing), chunk boundaries, levels, peaks,
+  lip-sync and viseme lookup, import rejection and undo of every op.
+- `cargo test -p pegbar-sound`, `cargo clippy -p pegbar-sound --all-targets -- -D warnings` and
+  `cargo fmt -p pegbar-sound -- --check` pass.
+
+**Machine budget:** `export CARGO_TARGET_DIR=target-dev CARGO_BUILD_JOBS=4`. Do not run the whole
+workspace test suite.
+
+**Sound:** nothing you run may make sound.
+
+**Report:** what works with its numbers, what is left, which pieces it unblocks, and anything you
+could not verify.
+
+## Brief: sheet
+
+**Target:** `crates/sheet` only, plus `docs/PROPOSALS.md` for contract changes.
+
+**Goal:** the exposure sheet becomes a timing tool rather than a list: drawings are numbered the
+way an animator numbers them, a run can be slipped, merged and split without breaking the film,
+and every edit leaves the sheet valid. That supports pieces 6, 8 and 11.
+
+**What exists:** exposures, holds, slips, planes, scenes, renumbering, validation and the playback
+clock, 1134 lines.
+
+**Change:**
+
+1. **Numbering schemes.** A film chooses how drawings are numbered: `1, 2, 3`, `A1, A2, A3` or
+   `001, 002`. Renumbering keeps drawings in exposure order and never reuses a number that a
+   removed drawing still holds in the undo history.
+2. **Per-plane timing.** Slip a run by whole frames, merge two adjacent runs into one hold, split
+   a run at a frame, and move a run to another plane, each as one undoable op that leaves the
+   scene's length unchanged unless the operation says otherwise.
+3. **Scene cuts.** Insert a cut at a frame: the scene splits, later frames move to the new scene,
+   and playback across the cut is continuous.
+4. **Validation that names the sheet.** Every issue carries the scene, plane, frame and drawing it
+   is about, and `Issue` stays serialisable.
+
+**Acceptance:**
+
+- Tests for each numbering scheme and each timing operation, including undo and redo across a
+  merge and a split, and a property test that the scene length and the exposure sheet stay
+  consistent through a random sequence of edits.
+- `cargo test -p pegbar-sheet`, clippy with `-D warnings` and fmt pass.
+
+**Machine budget:** `export CARGO_TARGET_DIR=target-dev CARGO_BUILD_JOBS=4`.
+
+**Report:** as above.

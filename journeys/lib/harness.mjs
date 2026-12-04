@@ -7,7 +7,7 @@
  * already exposes, so a journey can assert on the result of what it did.
  */
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export class Harness {
@@ -87,6 +87,31 @@ export class Harness {
     return path;
   }
 
+  /**
+   * Decode an image file in the page and leave it on `window.__probe` for a follow-up
+   * `page.evaluate`. The browser already decodes GIF and PNG, so a journey can look at what an
+   * export contains without an external tool.
+   *
+   * @returns {Promise<{ width: number, height: number }>}
+   */
+  async decodeImage(path) {
+    const bytes = await readFile(path);
+    const type = path.endsWith(".gif") ? "image/gif" : "image/png";
+    const source = `data:${type};base64,${bytes.toString("base64")}`;
+    return this.page.evaluate(async (url) => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      window.__probe = { canvas, context };
+      return { width: canvas.width, height: canvas.height };
+    }, source);
+  }
+
   /** The light table's box on screen, and the scale from film pixels to screen pixels. */
   async tableBox() {
     const box = await this.page.getByTestId("light-table").boundingBox();
@@ -155,6 +180,41 @@ export class Harness {
       frame + 1,
       { timeout: 10_000 },
     );
+    // The caption changes with the state; the canvas is painted in an effect after it. Two
+    // animation frames later the light table shows the frame that was asked for.
+    await this.page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+  }
+
+  /** Hold the current drawing for a typed number of frames. */
+  async hold(count) {
+    await this.page.getByTestId("hold-count").fill(String(count));
+    await this.page.getByTestId("hold-apply").click();
+  }
+
+  /** Turn the export's transparent background on or off. */
+  async setTransparent(on) {
+    const box = this.page.getByTestId("export-transparent");
+    if ((await box.isChecked()) !== on) await box.click();
+  }
+
+  /** Import a zip of PNG frames through the real file input. */
+  async importSequence(path) {
+    await this.page.getByTestId("import-sequence").setInputFiles(path);
+  }
+
+  /** Open a project file through the real file input. */
+  async openProject(path) {
+    await this.page.getByTestId("open-input").setInputFiles(path);
+    await this.page.waitForFunction(() => window.__pegbar.state().status.startsWith("Opened"), null, {
+      timeout: 30_000,
+    });
+  }
+
+  /** Add a plane to the scene. */
+  async addPlane() {
+    await this.page.getByTestId("add-plane").click();
   }
 
   /** A circle in film pixels, as points for a stroke. */

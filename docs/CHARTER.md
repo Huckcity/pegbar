@@ -142,5 +142,7 @@ Checked in the journeys; a budget that slips is a broken build.
 
 ## Licence
 
-Code: BUSL 1.1, source-available, converting to Apache-2.0 three years after each release. Library
-assets and the films made for the showcase: CC0. The public repository is `Huckcity/pegbar`.
+Code: Business Source License 1.1 (source-available; see `LICENSE`). Each version becomes GNU
+General Public License 2.0 or later four years after its first public release, which is the earliest
+the licence permits. Library assets and the films made for the showcase: CC0, listed in
+`NOTICE.md`. The public repository is `Huckcity/pegbar`.

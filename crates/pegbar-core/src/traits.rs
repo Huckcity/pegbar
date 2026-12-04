@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 use crate::geom::{Anchor, Color, Point, Rect, Size, Transform};
-use crate::ids::{ClipId, CueId, DrawingId, PlaneId, SceneId, SoundId, StrokeId, TrackId};
+use crate::ids::{
+    ClipId, CueId, DrawingId, PlaneId, SceneId, SoundId, StrokeId, TextureId, TrackId,
+};
 use crate::model::{
     Brush, Channel, ChannelSet, Cue, Ease, Film, Fps, OnionSkin, Palette, Sample, SoundClip, Viseme,
 };
@@ -552,6 +554,31 @@ pub trait CameraOps {
 // ink
 // ---------------------------------------------------------------------------------------------
 
+/// How a fill's colour varies across the region it fills.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FillStyle {
+    /// One colour across the whole region.
+    #[default]
+    Solid,
+    /// A linear gradient from the seed point.
+    Gradient {
+        /// The colour at the far end of the gradient.
+        to: Color,
+        /// Direction in radians; 0 runs left to right.
+        angle: f32,
+        /// Distance in pixels over which the gradient reaches `to`.
+        extent: f32,
+    },
+    /// A paper texture multiplied over the fill.
+    Texture {
+        /// The texture. `TextureId(0)` is the default paper.
+        texture: TextureId,
+        /// How strongly the texture darkens the fill, 0 to 1.
+        strength: f32,
+    },
+}
+
 /// How a fill spreads.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -568,6 +595,9 @@ pub struct FillOpts {
     pub feather: f32,
     /// Fill opacity, 0 to 1.
     pub opacity: f32,
+    /// How the fill's colour varies across the region.
+    #[serde(default)]
+    pub style: FillStyle,
 }
 
 impl Default for FillOpts {
@@ -579,8 +609,25 @@ impl Default for FillOpts {
             sample_all_channels: true,
             feather: 0.0,
             opacity: 1.0,
+            style: FillStyle::Solid,
         }
     }
+}
+
+/// A run of frames on one plane to paint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FillRun {
+    /// The scene.
+    pub scene: SceneId,
+    /// The plane whose exposure sheet defines the run.
+    pub plane: PlaneId,
+    /// The first frame of the run.
+    pub frame: u32,
+    /// How many frames the run covers.
+    pub frames: u32,
+    /// The channel to paint.
+    pub channel: Channel,
 }
 
 /// Which drawings a recolour touches.
@@ -622,6 +669,17 @@ pub trait Ink: Send {
         color: Color,
         opts: &FillOpts,
     ) -> Result<Op>;
+    /// Fill the same point on every distinct drawing exposed on a plane over a run of frames.
+    /// Returns the op that reverts it.
+    fn fill_run(
+        &mut self,
+        film: &Film,
+        rasters: &mut dyn RasterStore,
+        run: &FillRun,
+        at: Point,
+        color: Color,
+        opts: &FillOpts,
+    ) -> Result<Op>;
     /// Replace one colour with another across a scope. Returns the op that reverts it.
     fn recolour(
         &mut self,
@@ -629,6 +687,17 @@ pub trait Ink: Send {
         rasters: &mut dyn RasterStore,
         from: Color,
         to: Color,
+        scope: RecolourScope,
+    ) -> Result<Op>;
+    /// Replace every colour within `tolerance` ΔE of `from` with `to`. Returns the op that
+    /// reverts it.
+    fn recolour_near(
+        &mut self,
+        film: &mut Film,
+        rasters: &mut dyn RasterStore,
+        from: Color,
+        to: Color,
+        tolerance: f32,
         scope: RecolourScope,
     ) -> Result<Op>;
     /// Turn a pencil channel into a clean ink line in place. Returns the op that reverts it.
@@ -884,7 +953,8 @@ impl ExportFormat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AtlasOpts {
-    /// Frames per row; `None` puts every frame on one row.
+    /// Cells per row; `None` lays them out in a square-ish grid, `ceil(sqrt(cells))` per row and
+    /// never more columns than there are cells.
     pub columns: Option<u32>,
     /// Pixels between frames.
     pub padding: u32,
@@ -1111,8 +1181,9 @@ pub struct ImportReport {
 
 /// Brings files into a film.
 pub trait Importer: Send {
-    /// Merge a file into the open film. Imports are not undoable: the application snapshots the
-    /// project first.
+    /// Merge a file into the open film. This call keeps no history; an implementation that can
+    /// return the single step that reverts an import offers it beside the trait, as
+    /// `Files::import_into_with_op` does, and the session records that instead.
     fn import_into(
         &mut self,
         film: &mut Film,

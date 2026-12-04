@@ -431,6 +431,39 @@ impl WasmSession {
         self.inner.recolour(from, to, scope).map_err(err)
     }
 
+    /// Fill the same point on every distinct drawing an exposure run shows.
+    #[wasm_bindgen(js_name = fillRun)]
+    pub fn fill_run(
+        &mut self,
+        run: JsValue,
+        at: JsValue,
+        color: JsValue,
+        opts: JsValue,
+    ) -> Result<(), JsValue> {
+        let run: FillRun = from_js(run)?;
+        let at: Point = from_js(at)?;
+        let color: Color = from_js(color)?;
+        let opts: FillOpts = from_js(opts)?;
+        self.inner.fill_run(&run, at, color, &opts).map_err(err)
+    }
+
+    /// Replace every colour within `tolerance` ΔE of `from` with `to`.
+    #[wasm_bindgen(js_name = recolourNear)]
+    pub fn recolour_near(
+        &mut self,
+        from: JsValue,
+        to: JsValue,
+        tolerance: f32,
+        scope: JsValue,
+    ) -> Result<(), JsValue> {
+        let from: Color = from_js(from)?;
+        let to: Color = from_js(to)?;
+        let scope: RecolourScope = from_js(scope)?;
+        self.inner
+            .recolour_near(from, to, tolerance, scope)
+            .map_err(err)
+    }
+
     /// Replace the palette.
     #[wasm_bindgen(js_name = setPalette)]
     pub fn set_palette(&mut self, palette: JsValue) -> Result<(), JsValue> {

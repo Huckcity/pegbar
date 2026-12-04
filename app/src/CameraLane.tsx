@@ -1,0 +1,156 @@
+/**
+ * The camera lane: where the rostrum camera sits on each frame of the scene.
+ *
+ * Keys are diamonds on the frame ruler. The camera is keyed where it already is, so adding a key
+ * does not move the shot; zoom and rotation then belong to the key on the current frame, and the
+ * ease chooses how the camera travels into it. Zoom 100% frames the whole field.
+ */
+
+import { activeScene, gotoFrame, keyCamera, removeCameraKey, setCameraEase, setCameraRotation, setCameraZoom, useStore } from "./store";
+import type { CameraKey, Ease } from "./model";
+
+const EASES: Ease[] = [
+  "linear",
+  "hold",
+  "inQuad",
+  "outQuad",
+  "inOutQuad",
+  "inCubic",
+  "outCubic",
+  "inOutCubic",
+  "inOutSine",
+];
+
+const EASE_NAMES: Record<Ease, string> = {
+  linear: "Linear",
+  hold: "Hold",
+  inQuad: "Ease in",
+  outQuad: "Ease out",
+  inOutQuad: "Ease in and out",
+  inCubic: "Slow in",
+  outCubic: "Slow out",
+  inOutCubic: "Slow both ends",
+  inOutSine: "Sine in and out",
+};
+
+export function CameraLane() {
+  const state = useStore();
+  const film = state.film;
+  if (!film) return <section className="camera" aria-label="Camera lane" aria-busy="true" />;
+
+  const scene = activeScene(film);
+  const keys: CameraKey[] = [...scene.camera.keys].sort((a, b) => a.frame - b.frame);
+  const key = keys.find((candidate) => candidate.frame === state.frame) ?? null;
+  const length = Math.max(1, scene.length);
+
+  return (
+    <section className="camera" aria-labelledby="camera-title">
+      <header className="camera__head">
+        <h2 id="camera-title">Camera</h2>
+        <p className="camera__sub">
+          {keys.length === 0
+            ? "No camera moves yet."
+            : `${keys.length} ${keys.length === 1 ? "key" : "keys"} on this scene.`}
+        </p>
+      </header>
+
+      <div className="camera__lane-wrap">
+        <div
+          className="camera__lane"
+          aria-hidden="true"
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            if (rect.width === 0) return;
+            const fraction = (event.clientX - rect.left) / rect.width;
+            gotoFrame(Math.round(fraction * (length - 1)));
+          }}
+        >
+          <span
+            className="camera__playhead"
+            style={{ left: `${((state.frame + 0.5) / length) * 100}%` }}
+          />
+          {keys.map((candidate) => (
+            <span
+              key={candidate.frame}
+              className={
+                candidate.frame === state.frame ? "camera__key camera__key--current" : "camera__key"
+              }
+              style={{ left: `${((candidate.frame + 0.5) / length) * 100}%` }}
+            />
+          ))}
+        </div>
+        <div className="camera__key-list" role="group" aria-label="Camera keys">
+          {keys.map((candidate) => (
+            <button
+              key={candidate.frame}
+              type="button"
+              className="button button--small"
+              aria-pressed={candidate.frame === state.frame}
+              aria-label={`Go to camera key at frame ${candidate.frame + 1}, zoom ${Math.round(candidate.zoom * 100)} percent`}
+              onClick={() => gotoFrame(candidate.frame)}
+            >
+              {candidate.frame + 1}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="camera__tools">
+        <button type="button" className="button" data-testid="camera-key" onClick={keyCamera}>
+          Key camera here
+        </button>
+        <button
+          type="button"
+          className="button"
+          data-testid="camera-remove"
+          disabled={!key}
+          aria-label="Remove the camera key on this frame"
+          onClick={removeCameraKey}
+        >
+          Remove key
+        </button>
+        <label className="inline-field">
+          <span>Ease</span>
+          <select
+            value={key?.ease ?? "inOutSine"}
+            disabled={!key}
+            aria-label="How the camera travels into this key"
+            onChange={(event) => setCameraEase(event.target.value as Ease)}
+          >
+            {EASES.map((ease) => (
+              <option key={ease} value={ease}>
+                {EASE_NAMES[ease]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="inline-field">
+          <span>Zoom</span>
+          <input
+            type="range"
+            min={0.25}
+            max={4}
+            step={0.05}
+            value={key?.zoom ?? 1}
+            aria-label="Camera zoom on this frame"
+            onChange={(event) => setCameraZoom(Number(event.target.value))}
+          />
+          <output>{Math.round((key?.zoom ?? 1) * 100)}%</output>
+        </label>
+        <label className="inline-field">
+          <span>Turn</span>
+          <input
+            type="range"
+            min={-180}
+            max={180}
+            step={1}
+            value={key?.rotation ?? 0}
+            aria-label="Camera rotation on this frame"
+            onChange={(event) => setCameraRotation(Number(event.target.value))}
+          />
+          <output>{Math.round(key?.rotation ?? 0)}°</output>
+        </label>
+      </div>
+    </section>
+  );
+}

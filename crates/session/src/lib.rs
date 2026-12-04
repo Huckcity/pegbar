@@ -405,6 +405,41 @@ impl Session {
         Ok(())
     }
 
+    /// Fill the same point on every distinct drawing an exposure run shows.
+    pub fn fill_run(
+        &mut self,
+        run: &FillRun,
+        at: Point,
+        color: Color,
+        opts: &FillOpts,
+    ) -> Result<()> {
+        let op = self
+            .painter
+            .fill_run(&self.film, &mut self.rasters, run, at, color, opts)?;
+        self.record(op);
+        Ok(())
+    }
+
+    /// Replace every colour within `tolerance` ΔE of `from` with `to`.
+    pub fn recolour_near(
+        &mut self,
+        from: Color,
+        to: Color,
+        tolerance: f32,
+        scope: RecolourScope,
+    ) -> Result<()> {
+        let op = self.painter.recolour_near(
+            &mut self.film,
+            &mut self.rasters,
+            from,
+            to,
+            tolerance,
+            scope,
+        )?;
+        self.record(op);
+        Ok(())
+    }
+
     /// Replace the palette.
     pub fn set_palette(&mut self, palette: Palette) -> Result<()> {
         let op = self.painter.set_palette(&mut self.film, palette)?;
@@ -665,13 +700,15 @@ impl Session {
 
     /// Merge a file into the open film.
     pub fn import_into(&mut self, bytes: &[u8], opts: &ImportOpts) -> Result<ImportReport> {
-        self.files.import_into(
+        let (report, op) = self.files.import_into_with_op(
             &mut self.film,
             &mut self.rasters,
             &mut self.mixer,
             bytes,
             opts,
-        )
+        )?;
+        self.record(op);
+        Ok(report)
     }
 
     /// Supply the host's video encoder.

@@ -21,6 +21,8 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 png = "0.17"
 gif = "0.13"
 color_quant = "1"
+image-webp = "0.2"
+flate2 = "1"
 
 [dev-dependencies]
 pegbar-core = { workspace = true, features = ["testing"] }

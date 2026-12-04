@@ -18,11 +18,11 @@ pub use crate::model::{
 pub use crate::ops::{Cx, Op, RasterPatch};
 pub use crate::traits::{
     AtlasOpts, AudioBuffer, BrushEngine, ByteSink, CacheStats, CameraOps, CleanOpts, ClipPlacement,
-    Compositor, ExportFormat, ExportOpts, ExportReport, Exporter, ExposureView, FillOpts, Frame,
-    FrameSink, FrameSource, ImportKind, ImportOpts, ImportReport, Importer, Ink, Invalidate,
-    LoadedProject, PlaneChange, ProjectIo, Raster, RasterStore, RasterTarget, RecolourScope,
-    RenderOpts, RenderReport, SaveReport, ScriptHost, ScriptOpts, ScriptOutput, SelectMode,
-    SelectionShape, SelectionTool, SheetOps, SoundEngine, SoundInfo, VideoCodec, VideoEncoder,
-    VideoOpts,
+    Compositor, ExportFormat, ExportOpts, ExportReport, Exporter, ExposureView, FillOpts, FillRun,
+    FillStyle, Frame, FrameSink, FrameSource, ImportKind, ImportOpts, ImportReport, Importer, Ink,
+    Invalidate, LoadedProject, PlaneChange, ProjectIo, Raster, RasterStore, RasterTarget,
+    RecolourScope, RenderOpts, RenderReport, SaveReport, ScriptHost, ScriptOpts, ScriptOutput,
+    SelectMode, SelectionShape, SelectionTool, SheetOps, SoundEngine, SoundInfo, VideoCodec,
+    VideoEncoder, VideoOpts,
 };
 pub use crate::version::FORMAT_VERSION;
