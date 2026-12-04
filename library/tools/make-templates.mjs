@@ -1,19 +1,23 @@
 #!/usr/bin/env node
 /**
- * Build the three starter films.
+ * Build the library's templates.
  *
  *   ./scripts/build-wasm.sh
  *   node library/tools/make-templates.mjs
  *
  * Each template is made the way the application makes a film: a WasmSession is created, the
- * palette is set, drawings are drawn with the library's own brushes through strokeBegin /
- * strokeExtend / strokeEnd, exposures are put on the sheet, and the project is saved with
- * `session.save()`. The output is a real `.pegbar` project, not a hand-written JSON file.
+ * palette is set, drawings are made, exposures are put on the sheet, camera keys and dialogue
+ * cues are placed, and the project is saved with `session.save()`. The output is a real
+ * `.pegbar` project, not a hand-written JSON file.
+ *
+ * The M2 templates carry finished artwork. The M3 templates are starting points: their drawing
+ * planes are blank, their construction is on a reference plane (shown in the light table and
+ * never in an export), and the timing is already keyed.
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { loadEngine, libraryDir, readLibraryJson } from "./engine.mjs";
+import { loadEngine, libraryDir } from "./engine.mjs";
 import {
   color,
   dashed,
@@ -27,68 +31,68 @@ import {
   targetFor,
   wobble,
 } from "./draw.mjs";
+import {
+  FIELD_H,
+  FIELD_W,
+  addGuides,
+  addReference,
+  baseFilm,
+  blankDrawings,
+  crossRuns,
+  exposeHolds,
+  exposeOnTwos,
+  guideDrawing,
+  letterGroups,
+  rectRuns,
+  setPlaneArt,
+  useEngine,
+} from "./filmkit.mjs";
 
-const FIELD_W = 1920;
-const FIELD_H = 1080;
-const TEMPLATE_TIME = 1767225600; // 2026-01-01, so rebuilding gives the same dates
-
-const { WasmSession } = await loadEngine();
+const engine = await loadEngine();
+useEngine(engine);
 
 const pen = await loadBrush("technical-pen");
 const pencil = await loadBrush("hard-pencil");
 const roughing = await loadBrush("non-photo-blue");
 const brushPen = await loadBrush("brush-pen");
 
-async function baseFilm({
-  fps,
-  frames,
-  sceneName,
-  title,
-  palette,
-  paperId,
-  notes,
-}) {
-  const session = new WasmSession(fps, 1, FIELD_W, FIELD_H, frames);
-  const paletteData = await readLibraryJson(`palettes/${palette}.json`);
-  session.setPalette(paletteData);
-  editFilm(session, (film) => {
-    film.meta.title = title;
-    film.meta.author = "Pegbar";
-    film.meta.createdUnix = TEMPLATE_TIME;
-    film.meta.modifiedUnix = TEMPLATE_TIME;
-    film.meta.notes = notes;
-    film.paper = paperId;
-    film.scenes[0].name = sceneName;
-    film.settings.loopPlayback = true;
-    film.settings.simulatePressure = true;
-    film.settings.activeChannel = "pencil";
-    film.settings.activeBrush = 1;
-  });
-  return session;
+/** Draw a list of point runs with one brush. */
+function runs(session, target, brush, ink, points) {
+  for (const run of points) stroke(session, target, brush, ink, run);
 }
 
-function addGuides(session, scene, name, opacity = 0.6) {
-  const id = session.addPlane(scene, name, 0);
+/** Set the onion-skin defaults the M3 templates open with. */
+function lightTable(session, before = 1, after = 1) {
   editFilm(session, (film) => {
-    const plane = film.scenes[0].planes.find((p) => p.id === id);
-    plane.kind = "background";
-    plane.opacity = opacity;
-    plane.name = name;
-  });
-  return id;
-}
-
-function setPlaneArt(session, scene, planeId, name) {
-  editFilm(session, (film) => {
-    const plane = film.scenes[0].planes.find((p) => p.id === planeId);
-    plane.name = name;
-    plane.kind = "character";
-    film.settings.activePlane = planeId;
+    film.settings.onion.before = before;
+    film.settings.onion.after = after;
+    film.settings.onion.opacity = 0.35;
   });
 }
 
 // ---------------------------------------------------------------------------------------------
-// The bouncing-ball practice sheet
+// The M2 practice sheets
+
+function quadraticPoints({ p0, p1, p2 }) {
+  const points = [];
+  for (let index = 0; index <= 64; index += 1) {
+    const t = index / 64;
+    const u = 1 - t;
+    points.push({
+      x: u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x,
+      y: u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y,
+    });
+  }
+  return points;
+}
+
+function pointOnQuadratic({ p0, p1, p2 }, t) {
+  const u = 1 - t;
+  return {
+    x: u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x,
+    y: u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y,
+  };
+}
 
 async function bouncingBall() {
   const frames = 24;
@@ -188,30 +192,6 @@ async function bouncingBall() {
   return session;
 }
 
-function quadraticPoints({ p0, p1, p2 }) {
-  const points = [];
-  for (let index = 0; index <= 64; index += 1) {
-    const t = index / 64;
-    const u = 1 - t;
-    points.push({
-      x: u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x,
-      y: u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y,
-    });
-  }
-  return points;
-}
-
-function pointOnQuadratic({ p0, p1, p2 }, t) {
-  const u = 1 - t;
-  return {
-    x: u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x,
-    y: u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y,
-  };
-}
-
-// ---------------------------------------------------------------------------------------------
-// The walk-cycle sheet
-
 async function walkCycle() {
   const frames = 16;
   const session = await baseFilm({
@@ -275,93 +255,6 @@ async function walkCycle() {
   return session;
 }
 
-// ---------------------------------------------------------------------------------------------
-// The title card
-
-function titleGroups() {
-  const top = 400;
-  const cap = 250;
-  const bottom = top + cap;
-  const mid = top + cap * 0.5;
-  const width = 148;
-  const gap = 34;
-  const word = "PEGBAR";
-  const wordWidth = word.length * width + (word.length - 1) * gap;
-  let x = (FIELD_W - wordWidth) / 2;
-  const groups = [];
-  // Each group is one write-on step, and each step is a list of strokes, each stroke a list of
-  // points. Two steps per letter keeps the reveal to twelve sheets.
-  const join = (...runs) => [].concat(...runs);
-
-  for (const letter of word) {
-    const w = width;
-    const at = x;
-    if (letter === "P") {
-      groups.push([line(at, top, at, bottom, 4)]);
-      groups.push([
-        join(
-          line(at, top, at + w * 0.7, top, 4),
-          line(at + w * 0.7, top, at + w * 0.7, mid - 12, 4),
-          line(at + w * 0.7, mid - 12, at, mid - 12, 4),
-        ),
-      ]);
-    } else if (letter === "E") {
-      groups.push([
-        line(at, top, at, bottom, 4),
-        line(at, top, at + w * 0.8, top, 4),
-      ]);
-      groups.push([
-        line(at, mid, at + w * 0.66, mid, 4),
-        line(at, bottom, at + w * 0.82, bottom, 4),
-      ]);
-    } else if (letter === "G") {
-      groups.push([
-        line(at + w * 0.84, top, at, top, 4),
-        line(at, top, at, bottom, 4),
-      ]);
-      groups.push([
-        line(at, bottom, at + w * 0.86, bottom, 4),
-        line(at + w * 0.86, bottom, at + w * 0.86, mid + 20, 4),
-        line(at + w * 0.86, mid + 20, at + w * 0.42, mid + 20, 4),
-      ]);
-    } else if (letter === "B") {
-      groups.push([
-        line(at, top, at, bottom, 4),
-        join(
-          line(at, top, at + w * 0.68, top, 4),
-          line(at + w * 0.68, top, at + w * 0.68, mid - 10, 4),
-          line(at + w * 0.68, mid - 10, at, mid - 10, 4),
-        ),
-      ]);
-      groups.push([
-        join(
-          line(at, mid - 10, at + w * 0.76, mid - 10, 4),
-          line(at + w * 0.76, mid - 10, at + w * 0.76, bottom, 4),
-          line(at + w * 0.76, bottom, at, bottom, 4),
-        ),
-      ]);
-    } else if (letter === "A") {
-      groups.push([
-        line(at + w * 0.08, bottom, at + w * 0.5, top, 4),
-        line(at + w * 0.5, top, at + w * 0.92, bottom, 4),
-      ]);
-      groups.push([line(at + w * 0.24, mid + 26, at + w * 0.76, mid + 26, 4)]);
-    } else if (letter === "R") {
-      groups.push([
-        line(at, top, at, bottom, 4),
-        join(
-          line(at, top, at + w * 0.68, top, 4),
-          line(at + w * 0.68, top, at + w * 0.68, mid - 10, 4),
-          line(at + w * 0.68, mid - 10, at, mid - 10, 4),
-        ),
-      ]);
-      groups.push([line(at + w * 0.48, mid - 10, at + w * 0.96, bottom, 4)]);
-    }
-    x += width + gap;
-  }
-  return groups;
-}
-
 async function titleCard() {
   const frames = 48;
   const session = await baseFilm({
@@ -410,7 +303,7 @@ async function titleCard() {
 
   session.setExposure(scene, cardPlane, 0, frames, card);
 
-  const groups = titleGroups();
+  const groups = letterGroups("PEGBAR", { top: 400, cap: 250, width: 148, gap: 34 });
   const ink = color("#211b17");
   const drawings = [];
   for (let index = 0; index < 12; index += 1) {
@@ -465,11 +358,314 @@ async function titleCard() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The M3 starting points
+
+const CONSTRUCTION = "#7fb8d9";
+const CONSTRUCTION_SOFT = "#a9c8db";
+const GUIDE = "#9aa6ae";
+
+async function logoSting() {
+  const frames = 360;
+  const session = await baseFilm({
+    fps: 24,
+    frames,
+    sceneName: "Logo sting",
+    title: "Logo sting",
+    palette: "ink-and-wash",
+    paperId: 1,
+    notes:
+      "Fifteen seconds at 24 fps. The drawing is one plane of six blank sheets, each held sixty frames: draw the mark a stage at a time and it assembles as the film plays. The construction (bar, peg holes, pencil and wordmark) is a reference plane, so it shows in the light table and never in an export. The slow push-in is keyed; replace it or add your own camera keys.",
+  });
+  const scene = session.film().scenes[0].id;
+  const plane = session.film().scenes[0].planes[0].id;
+  setPlaneArt(session, scene, plane, "Logo");
+  const drawings = blankDrawings(session, 6, "L");
+  exposeHolds(session, scene, plane, drawings, 60);
+  lightTable(session);
+
+  const reference = addReference(session, scene, "Construction");
+  guideDrawing(session, scene, reference, "Construction", (drawing) => {
+    const target = targetFor(session, drawing, "ink");
+    const ink = color(GUIDE);
+    const construction = color(CONSTRUCTION);
+    const soft = color(CONSTRUCTION_SOFT);
+
+    // Field, centre line and thirds.
+    dashed(session, target, pen, ink, rectRuns(80, 60, 1760, 960).flat(), 18, 12);
+    dashed(session, target, pen, soft, line(960, 96, 960, 984, 4), 14, 12);
+    dashed(session, target, pen, soft, line(80, 540, 1840, 540, 4), 18, 16);
+
+    // The bar, with its three peg holes.
+    runs(session, target, pen, construction, rectRuns(660, 600, 600, 100));
+    for (const x of [810, 960, 1110]) {
+      stroke(session, target, pen, construction, ellipse(x, 650, 34, 34, 0, Math.PI * 2, 72));
+      runs(session, target, pen, soft, crossRuns(x, 650, 14));
+    }
+
+    // The pencil that drops into the centre hole.
+    runs(session, target, pen, construction, rectRuns(930, 230, 60, 330));
+    stroke(session, target, pen, construction, [
+      ...line(930, 560, 960, 640, 4),
+      ...line(960, 640, 990, 560, 4),
+      ...line(990, 560, 930, 560, 4),
+    ]);
+    runs(session, target, pen, construction, rectRuns(930, 196, 60, 34));
+    dashed(session, target, pen, soft, line(960, 96, 960, 190, 4), 10, 9);
+    runs(session, target, pen, soft, crossRuns(960, 650, 18));
+
+    // The wordmark's cap and baseline, with faint letter guides.
+    dashed(session, target, pen, ink, line(620, 760, 1300, 760, 4), 16, 12);
+    dashed(session, target, pen, ink, line(620, 900, 1300, 900, 4), 16, 12);
+    dashed(session, target, pen, soft, line(620, 900, 620, 760, 4), 10, 9);
+    dashed(session, target, pen, soft, line(1300, 900, 1300, 760, 4), 10, 9);
+    const ghost = letterGroups("PEGBAR", { top: 760, cap: 140, width: 88, gap: 20 });
+    for (const group of ghost) {
+      for (const points of group) stroke(session, target, roughing, soft, points);
+    }
+
+    // Assembly arrows: the bar slides in, the pencil drops, the word writes on.
+    for (const points of [
+      [line(560, 650, 640, 650, 4)],
+      [line(960, 150, 960, 186, 4)],
+      [line(1320, 650, 1420, 650, 4)],
+    ]) {
+      runs(session, target, pen, construction, points);
+    }
+    runs(session, target, pen, construction, [
+      [...line(560, 650, 584, 638, 4), ...line(560, 650, 584, 662, 4)],
+      [...line(960, 150, 948, 174, 4), ...line(960, 150, 972, 174, 4)],
+      [...line(1420, 650, 1396, 638, 4), ...line(1420, 650, 1396, 662, 4)],
+    ]);
+  });
+
+  // A slow push-in across the whole sting.
+  session.setKey(scene, { frame: 0, x: 960, y: 540, zoom: 1.0, rotation: 0, ease: "inOutSine" });
+  session.setKey(scene, { frame: 120, x: 960, y: 540, zoom: 1.02, rotation: 0, ease: "inOutSine" });
+  session.setKey(scene, { frame: frames - 1, x: 960, y: 540, zoom: 1.06, rotation: 0, ease: "inOutSine" });
+  return session;
+}
+
+async function birthdayCard() {
+  const session = await baseFilm({
+    fps: 24,
+    frames: 120,
+    sceneName: "Cover",
+    title: "Birthday card",
+    palette: "pastel-wash",
+    paperId: 1,
+    notes:
+      "Two scenes of five seconds each at 24 fps. The cover opens onto the inside: draw the front on the cover's blank sheet and the message on the inside's. Both scenes carry the fold and the frame on a reference plane, so the guide shows in the light table and never in an export. Each scene has its own slow push; key a camera move between them if you want the card to swing open on screen.",
+  });
+  const coverScene = session.film().scenes[0].id;
+  const coverPlane = session.film().scenes[0].planes[0].id;
+  setPlaneArt(session, coverScene, coverPlane, "Cover art");
+  const coverDrawing = session.newDrawing("C01");
+  session.setExposure(coverScene, coverPlane, 0, 120, coverDrawing);
+
+  const coverReference = addReference(session, coverScene, "Fold and frame");
+  guideDrawing(session, coverScene, coverReference, "Cover fold", (drawing) => {
+    const target = targetFor(session, drawing, "ink");
+    const ink = color(GUIDE);
+    const construction = color(CONSTRUCTION);
+    const soft = color(CONSTRUCTION_SOFT);
+    runs(session, target, pen, construction, rectRuns(480, 160, 960, 760));
+    dashed(session, target, pen, soft, rectRuns(520, 200, 880, 680).flat(), 16, 12);
+    dashed(session, target, pen, ink, line(480, 160, 480, 920, 4), 14, 12);
+    dashed(session, target, pen, soft, line(720, 160, 720, 920, 4), 12, 12);
+    runs(session, target, pen, soft, crossRuns(960, 540, 18));
+    // The fold direction, and the space the message will occupy.
+    dashed(session, target, pen, construction, line(440, 540, 520, 540, 4), 10, 10);
+    runs(session, target, pen, construction, [
+      [...line(520, 540, 496, 528, 4), ...line(520, 540, 496, 552, 4)],
+    ]);
+    dashed(session, target, pen, soft, line(560, 720, 1360, 720, 4), 18, 14);
+    dashed(session, target, pen, soft, line(560, 800, 1360, 800, 4), 18, 14);
+  });
+  session.setKey(coverScene, { frame: 0, x: 960, y: 540, zoom: 1.0, rotation: 0, ease: "inOutSine" });
+  session.setKey(coverScene, { frame: 119, x: 960, y: 540, zoom: 1.04, rotation: 0, ease: "inOutSine" });
+
+  const insideScene = session.addScene("Inside", 120);
+  const insidePlane = session.film().scenes[1].planes[0].id;
+  setPlaneArt(session, insideScene, insidePlane, "Inside art");
+  const insideDrawing = session.newDrawing("I01");
+  session.setExposure(insideScene, insidePlane, 0, 120, insideDrawing);
+
+  const insideReference = addReference(session, insideScene, "Fold and frame");
+  guideDrawing(session, insideScene, insideReference, "Inside fold", (drawing) => {
+    const target = targetFor(session, drawing, "ink");
+    const ink = color(GUIDE);
+    const construction = color(CONSTRUCTION);
+    const soft = color(CONSTRUCTION_SOFT);
+    runs(session, target, pen, construction, rectRuns(240, 160, 1440, 760));
+    dashed(session, target, pen, ink, line(960, 160, 960, 920, 4), 14, 12);
+    dashed(session, target, pen, soft, rectRuns(280, 200, 640, 680).flat(), 16, 12);
+    dashed(session, target, pen, soft, rectRuns(1000, 200, 640, 680).flat(), 16, 12);
+    runs(session, target, pen, soft, crossRuns(600, 540, 18));
+    runs(session, target, pen, soft, crossRuns(1320, 540, 18));
+    // A baseline for the greeting on each page.
+    dashed(session, target, pen, construction, line(320, 760, 900, 760, 4), 18, 14);
+    dashed(session, target, pen, construction, line(1020, 760, 1600, 760, 4), 18, 14);
+  });
+  session.setKey(insideScene, { frame: 0, x: 960, y: 540, zoom: 1.0, rotation: 0, ease: "inOutSine" });
+  session.setKey(insideScene, { frame: 119, x: 960, y: 540, zoom: 1.04, rotation: 0, ease: "inOutSine" });
+
+  lightTable(session, 1, 1);
+  return session;
+}
+
+async function comicFourPanel() {
+  const frames = 144;
+  const session = await baseFilm({
+    fps: 24,
+    frames,
+    sceneName: "Four panels",
+    title: "Four-panel comic",
+    palette: "storyboard",
+    paperId: 1,
+    notes:
+      "Six seconds at 24 fps. The drawing plane holds two blank sheets alternating on twos, so whatever panel the camera is on animates while the other panels wait off screen. The 2x2 panel frames are a reference plane: shown in the light table, never in an export. The camera sits on each quadrant in turn at zoom 2.0, a second and a half each.",
+  });
+  const scene = session.film().scenes[0].id;
+  const plane = session.film().scenes[0].planes[0].id;
+  setPlaneArt(session, scene, plane, "Art");
+  const sheets = blankDrawings(session, 2, "P");
+  exposeOnTwos(session, scene, plane, sheets, frames);
+  lightTable(session, 2, 1);
+
+  const reference = addReference(session, scene, "Panels");
+  guideDrawing(session, scene, reference, "Panels", (drawing) => {
+    const target = targetFor(session, drawing, "ink");
+    const ink = color("#7aaed0");
+    const soft = color("#a9c8db");
+    const panels = [
+      [40, 30, 880, 480],
+      [1000, 30, 880, 480],
+      [40, 570, 880, 480],
+      [1000, 570, 880, 480],
+    ];
+    for (const [x, y, w, h] of panels) {
+      runs(session, target, pen, ink, rectRuns(x, y, w, h));
+      dashed(session, target, pen, soft, rectRuns(x + 18, y + 18, w - 36, h - 36).flat(), 14, 12);
+    }
+    // Gutter guides and the four quadrant centres the camera keys use.
+    dashed(session, target, pen, soft, line(960, 30, 960, 1050, 4), 14, 12);
+    dashed(session, target, pen, soft, line(40, 540, 1880, 540, 4), 14, 12);
+    for (const [x, y] of [[480, 270], [1440, 270], [480, 810], [1440, 810]]) {
+      runs(session, target, pen, soft, crossRuns(x, y, 20));
+    }
+    // Panel numbers as tally marks, so the frames still read at a glance.
+    for (let index = 0; index < 4; index += 1) {
+      const x = panels[index][0] + 26;
+      const y = panels[index][1] + 26;
+      for (let mark = 0; mark <= index; mark += 1) {
+        stroke(session, target, pen, ink, line(x + mark * 12, y, x + mark * 12, y + 22, 3));
+      }
+    }
+  });
+
+  // The camera visits each quadrant in turn, a second and a half each.
+  const quadrants = [
+    { at: 0, x: 480, y: 270 },
+    { at: 30, x: 480, y: 270 },
+    { at: 36, x: 1440, y: 270 },
+    { at: 66, x: 1440, y: 270 },
+    { at: 72, x: 480, y: 810 },
+    { at: 102, x: 480, y: 810 },
+    { at: 108, x: 1440, y: 810 },
+    { at: 143, x: 1440, y: 810 },
+  ];
+  for (const key of quadrants) {
+    session.setKey(scene, {
+      frame: key.at,
+      x: key.x,
+      y: key.y,
+      zoom: 2.0,
+      rotation: 0,
+      ease: "inOutSine",
+    });
+  }
+  return session;
+}
+
+async function explainerTwoMinute() {
+  const frames = 2880;
+  const session = await baseFilm({
+    fps: 24,
+    frames,
+    sceneName: "Explainer",
+    title: "Two-minute explainer",
+    palette: "cel-paint",
+    paperId: 1,
+    notes:
+      "Two minutes at 24 fps. The drawing plane holds eight blank sheets of six seconds each; the ten dialogue cues are already placed, and they become the film's captions. The layout is a reference plane, so it shows in the light table and never in an export.",
+  });
+  const scene = session.film().scenes[0].id;
+  const plane = session.film().scenes[0].planes[0].id;
+  setPlaneArt(session, scene, plane, "Art");
+  const sheets = blankDrawings(session, 8, "E");
+  exposeHolds(session, scene, plane, sheets, 360);
+  lightTable(session);
+
+  const reference = addReference(session, scene, "Layout");
+  guideDrawing(session, scene, reference, "Layout", (drawing) => {
+    const target = targetFor(session, drawing, "ink");
+    const ink = color(GUIDE);
+    const construction = color(CONSTRUCTION);
+    const soft = color(CONSTRUCTION_SOFT);
+    runs(session, target, pen, construction, rectRuns(60, 50, 1800, 980));
+    dashed(session, target, pen, soft, rectRuns(120, 110, 1680, 860).flat(), 22, 16);
+    // The title strip and the lower-third caption safe area.
+    dashed(session, target, pen, ink, line(120, 240, 1800, 240, 4), 16, 12);
+    dashed(session, target, pen, construction, rectRuns(180, 800, 1560, 170).flat(), 18, 14);
+    dashed(session, target, pen, soft, line(120, 520, 1800, 520, 4), 20, 18);
+    runs(session, target, pen, soft, crossRuns(960, 540, 24));
+    // Thirds, for a composition that sits in the frame.
+    for (const x of [620, 1300]) {
+      dashed(session, target, pen, soft, line(x, 240, x, 800, 4), 16, 14);
+    }
+    for (const y of [420, 680]) {
+      dashed(session, target, pen, soft, line(120, y, 1800, y, 4), 16, 14);
+    }
+  });
+
+  const captions = [
+    "Every film starts with one drawing, and a line you can trust.",
+    "Pegbar keeps the sheet, the sketch and the timing together.",
+    "Work on twos, or on ones. The rhythm is yours to set.",
+    "The light table shows the sheet before and the sheet after.",
+    "A camera key turns the frame into a shot.",
+    "The peg bar holds the paper steady, like a real desk.",
+    "Draw the next pose, and the film begins to breathe.",
+    "Record a line, and the mouth shapes follow the words.",
+    "The dialogue you write here becomes the captions.",
+    "Publish it, and the link plays wherever the film is seen.",
+  ];
+  captions.forEach((text, index) => {
+    session.addCue(scene, {
+      id: index + 1,
+      frame: index * 300,
+      kind: "dialogue",
+      text,
+      viseme: null,
+    });
+  });
+
+  session.setKey(scene, { frame: 0, x: 960, y: 540, zoom: 1.0, rotation: 0, ease: "inOutSine" });
+  session.setKey(scene, { frame: 1440, x: 960, y: 540, zoom: 1.0, rotation: 0, ease: "inOutSine" });
+  session.setKey(scene, { frame: frames - 1, x: 960, y: 540, zoom: 1.02, rotation: 0, ease: "inOutSine" });
+  return session;
+}
+
+// ---------------------------------------------------------------------------------------------
 
 const templates = [
   ["bouncing-ball", "Bouncing ball practice sheet", bouncingBall],
   ["walk-cycle", "Walk cycle sheet", walkCycle],
   ["title-card", "Title card", titleCard],
+  ["logo-sting", "Logo sting", logoSting],
+  ["birthday-card", "Birthday card", birthdayCard],
+  ["comic-four-panel", "Four-panel comic", comicFourPanel],
+  ["explainer-two-minute", "Two-minute explainer", explainerTwoMinute],
 ];
 
 const outDir = join(libraryDir, "templates");
@@ -484,7 +680,9 @@ for (const [slug, label, build] of templates) {
   const bytes = session.save();
   await writeFile(join(outDir, `${slug}.pegbar`), bytes);
   const film = session.film();
+  const sceneFrames = film.scenes.reduce((sum, scene) => sum + scene.length, 0);
   console.log(
-    `wrote templates/${slug}.pegbar (${film.drawings.length} drawings, ${film.scenes[0].length} frames, ${bytes.length} bytes)`,
+    `wrote templates/${slug}.pegbar (${film.drawings.length} drawings, ` +
+      `${film.scenes.length} scene(s), ${sceneFrames} frames, ${bytes.length} bytes)`,
   );
 }

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "Pegbar starter library",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "licence": "CC0-1.0",
   "brushes": [
     {
@@ -266,6 +266,96 @@
       "width": 1920,
       "height": 1080,
       "blurb": "A hand-lettered PEGBAR title that writes itself on over two seconds, with a ruled card and a slow push-in."
+    },
+    {
+      "id": "logo-sting",
+      "name": "Logo sting",
+      "licence": "CC0-1.0",
+      "path": "templates/logo-sting.pegbar",
+      "frames": 360,
+      "fps": 24,
+      "width": 1920,
+      "height": 1080,
+      "blurb": "Fifteen seconds at 24 fps: six blank sheets on sixty-frame holds and a construction guide for a peg bar, pencil and PEGBAR wordmark, with a slow push-in keyed."
+    },
+    {
+      "id": "birthday-card",
+      "name": "Birthday card",
+      "licence": "CC0-1.0",
+      "path": "templates/birthday-card.pegbar",
+      "frames": 240,
+      "fps": 24,
+      "width": 1920,
+      "height": 1080,
+      "blurb": "Two scenes at 24 fps: a blank cover and a blank inside, with the fold and frame on a reference plane, so the card opens and both halves are yours to draw."
+    },
+    {
+      "id": "comic-four-panel",
+      "name": "Four-panel comic",
+      "licence": "CC0-1.0",
+      "path": "templates/comic-four-panel.pegbar",
+      "frames": 144,
+      "fps": 24,
+      "width": 1920,
+      "height": 1080,
+      "blurb": "Six seconds at 24 fps: two blank sheets alternating on twos, a 2x2 panel grid on a reference plane, and camera keys that sit on each quadrant in turn at zoom 2.0."
+    },
+    {
+      "id": "explainer-two-minute",
+      "name": "Two-minute explainer",
+      "licence": "CC0-1.0",
+      "path": "templates/explainer-two-minute.pegbar",
+      "frames": 2880,
+      "fps": 24,
+      "width": 1920,
+      "height": 1080,
+      "blurb": "Two minutes at 24 fps: eight blank sheets on six-second holds, a layout reference plane, and ten dialogue cues already placed to become captions."
+    }
+  ],
+  "films": [
+    {
+      "id": "paper-boat",
+      "name": "Paper boat",
+      "licence": "CC0-1.0",
+      "path": "films/paper-boat.pegbar",
+      "frames": 240,
+      "fps": 24,
+      "width": 1920,
+      "height": 1080,
+      "durationMs": 10000,
+      "blurb": "A finished ten-second film: a paper boat crosses a grey sea while the camera follows and the gulls keep their own time."
+    },
+    {
+      "id": "kite",
+      "name": "Kite",
+      "licence": "CC0-1.0",
+      "path": "films/kite.pegbar",
+      "frames": 192,
+      "fps": 24,
+      "width": 1920,
+      "height": 1080,
+      "durationMs": 8000,
+      "blurb": "A finished eight-second film: a kite works a figure eight above the hill while the grass moves in the foreground."
+    }
+  ],
+  "packs": [
+    {
+      "id": "starter",
+      "name": "Pegbar starter pack",
+      "path": "packs/starter.zip",
+      "version": "1.0.0",
+      "licence": "CC0-1.0",
+      "blurb": "The sixteen starter brushes, four paper stocks, six palettes and the three M2 practice templates, in one free pack.",
+      "price": null
+    },
+    {
+      "id": "ink-and-paper",
+      "name": "Ink and paper",
+      "path": "packs/ink-and-paper.zip",
+      "version": "1.0.0",
+      "licence": "CC0-1.0",
+      "blurb": "Dip pens, a dry brush and a loaded mop, with laid and toothy stock, the ink and wash palette and a title card to try them on.",
+      "price": null
     }
   ]
 }

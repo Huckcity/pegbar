@@ -1,8 +1,8 @@
 # The Pegbar starter library
 
-What a film starts from: sixteen brushes, four paper stocks, six palettes and three films. Every
-asset here is original and **CC0-1.0**; the tools that build the generated assets are part of the
-Pegbar source.
+What a film starts from: sixteen brushes, four paper stocks, six palettes, seven templates, two
+finished sample films and two packs. Every asset here is original and **CC0-1.0**; the tools that
+build the generated assets are part of the Pegbar source.
 
 ```
 manifest.json          what is in the box, and where every file lives
@@ -10,12 +10,19 @@ brushes/*.json         Brush JSON, exactly the shape the engine reads
 papers/*.png           seamless 512x512 RGBA textures, generated
 palettes/*.json        Palette JSON, exactly the shape the engine reads
 templates/*.pegbar     real projects, saved by a WasmSession
+films/*.pegbar         two finished films, saved the same way
+packs/*.zip            the starter and ink-and-paper packs, deterministic zips
 tools/make-papers.mjs  rebuilds papers/
 tools/make-templates.mjs  rebuilds templates/ through the engine
+tools/make-films.mjs   rebuilds films/ through the engine
+tools/build-packs.mjs  builds packs/ from the source files
 tools/check.mjs        loads every asset through the engine and fails on a bad one
+tools/check.test.mjs   unit and format tests that need no engine
+tools/zip.mjs          a dependency-free deterministic zip writer and reader
 tools/png.mjs          a dependency-free PNG writer for the paper generator
 tools/engine.mjs       loads app/static/wasm the way the application does
 tools/draw.mjs         stroke/line/ellipse helpers over the session API
+tools/filmkit.mjs      sessions, reference planes, holds and lettering shared by the builders
 ```
 
 ## The manifest
@@ -82,11 +89,12 @@ tools/draw.mjs         stroke/line/ellipse helpers over the session API
 Rules the validator enforces:
 
 - `format` is `1`; `licence` and every entry's `licence` are `CC0-1.0`.
-- Every `id` is a stable slug, unique inside its section, and every `path` exists.
+- Every `id` is a lowercase slug, unique inside its section, and every `path` exists.
 - Every entry has the fields its kind needs. Extra fields (`blurb`, `defaultColor`, `baseColor`)
   are for the interface; the engine never reads them.
-- There is at least one asset of each kind, and at least 15 brushes, 4 papers, 5 palettes and
-  3 templates.
+- There are at least 15 brushes, 4 papers, 5 palettes, 7 templates, 2 films and 2 packs.
+- A template, film or pack has no unlicensed or empty blurb; a film's `durationMs` is its frames
+  at its frame rate; a pack's manifest entry matches its `pack.json`.
 
 ### Brushes
 
@@ -149,9 +157,43 @@ through `strokeBegin` / `strokeExtend` / `strokeEnd`, puts drawings on the expos
 | `bouncing-ball` | 24 frames at 12 fps; twelve sheets on twos; ground line, dashed bounce path and a ball position on every sheet; the first sheet has a construction ball |
 | `walk-cycle` | 16 frames at 12 fps; eight sheets on twos; ground line, centre line, head and hip guides, and a construction figure on W1 |
 | `title-card` | 48 frames at 24 fps; a ruled cream card and a hand-lettered PEGBAR that writes itself on over two seconds; a slow push-in |
+| `logo-sting` | 360 frames at 24 fps; six blank sheets on sixty-frame holds, a construction guide for the peg bar, pencil and PEGBAR wordmark on a reference plane, and a slow push-in already keyed |
+| `birthday-card` | 240 frames at 24 fps in two scenes (cover and inside); blank sheets, with the fold and frame on a reference plane |
+| `comic-four-panel` | 144 frames at 24 fps; two blank sheets alternating on twos, a 2x2 panel grid on a reference plane, and camera keys on each quadrant at zoom 2.0 |
+| `explainer-two-minute` | 2880 frames at 24 fps; eight blank sheets on six-second holds, a layout reference plane, and ten dialogue cues placed for captions |
 
-The manifest's `frames`, `fps`, `width` and `height` are checked against the saved film. Templates
+The M3 templates are starting points rather than finished artwork. Their drawing planes are blank
+and their construction lives on a `reference` plane: the light table shows it, the renderer never
+puts it in an export. `check.mjs` proves both halves of that rule for every reference plane. The
+manifest's `frames`, `fps`, `width` and `height` are checked against the saved film. Templates
 carry the library palette they use and, where there is one, the `paperId` of their stock.
+
+### Films
+
+`films/*.pegbar` holds two finished films, not starting points: `paper-boat` (240 frames at 24 fps,
+10 s) and `kite` (192 frames at 24 fps, 8 s). Every plane carries its own drawings, there is no
+reference plane, and the camera is keyed. `node library/tools/make-films.mjs` rebuilds them through
+the engine. The manifest entry adds `durationMs` to the template fields.
+
+### Packs
+
+A pack is a zip in the format `docs/WAVE3.md` §3 freezes: `pack.json` at the root with
+`format: 1`, the pack's identity and four arrays of relative paths, then one file per brush,
+palette, paper and template at the same path the library uses.
+
+```
+pack.json
+brushes/*.json
+palettes/*.json
+papers/*.png
+templates/*.pegbar
+```
+
+`node library/tools/build-packs.mjs` builds both zips from the manifest and the source files. The
+writer stores entries with a fixed timestamp and no compression, so two runs produce byte-identical
+zips. `starter` carries all sixteen brushes, four papers, six palettes and the three M2 templates;
+`ink-and-paper` carries the dip pens, dry brush and mop with laid and toothy stock, the ink and wash
+palette and the title card. Both are free (`price: null`) until live Stripe objects exist.
 
 ## Building and checking
 
@@ -159,14 +201,26 @@ carry the library palette they use and, where there is one, the `paperId` of the
 ./scripts/build-wasm.sh                 # from the repository root
 node library/tools/make-papers.mjs      # regenerate papers/
 node library/tools/make-templates.mjs   # regenerate templates/
+node library/tools/make-films.mjs       # regenerate films/
+node library/tools/build-packs.mjs      # regenerate packs/
 node library/tools/check.mjs            # load everything through the engine
+```
+
+`PEGBAR_WASM_DIR` points the tools at another engine build, so a worktree can check against the
+main checkout's `app/static/wasm` without rebuilding (run from the repository root):
+
+```sh
+PEGBAR_WASM_DIR=app/static/wasm node library/tools/check.mjs --strict
 ```
 
 `check.mjs` draws every brush on a scratch sheet over a striped underlay, compares the resulting
 change images pairwise, and fails if two presets leave the same line. It imports every paper as a
 PNG through the engine's image importer, proves the `paperId` survives save/open, sets every
-palette on a session, and opens, validates, renders and re-saves every template. The contact sheet
-it writes to `library/out/brush-sheet.png` (gitignored) shows the lines side by side.
+palette on a session, and opens, validates, renders and re-saves every template and film. It also
+opens both packs, proves each brush draws, each palette sets, each paper imports and each template
+opens, and refuses an archive whose `pack.json` disagrees with the manifest or whose entries do not
+match. Under `--strict` it rebuilds both packs and fails if the zips on disk are stale. The contact
+sheet it writes to `library/out/brush-sheet.png` (gitignored) shows the lines side by side.
 
 If the engine build does not implement a brush mode, the preset is reported as deferred rather than
 treated as malformed; `node library/tools/check.mjs --strict` makes a deferred mode a failure. The
@@ -179,5 +233,9 @@ The box gives a person a starting point for:
 - **1, the bouncing ball** — the practice sheet has the path, the ground and every ball position.
 - **2, the walk cycle** — eight exposed sheets, the ground line and a construction figure.
 - **4, the title card** — a finished writing-on title to edit or replace.
+- **17, the logo** — `logo-sting` has the construction and the timing; the palette picker recolours it.
+- **18, the birthday card** — `birthday-card` opens on two blank scenes with the fold marked.
+- **19, the comic** — `comic-four-panel` holds two sheets on twos and pans the camera across a 2x2 grid.
+- **20, the explainer** — `explainer-two-minute` carries ten dialogue cues ready to become captions.
 - **3, 5, 17, 18 and 19** — a palette and brush set to colour, letter and lay out with.
 - **21, the brush pack** — the sixteen presets are the starter pack.
