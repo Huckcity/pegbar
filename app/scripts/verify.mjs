@@ -14,6 +14,7 @@
  * Run after `npm run build`: `npm run verify`.
  */
 
+import { revealing } from "./reveal.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { auditContrast } from "./contrast.mjs";
@@ -203,7 +204,7 @@ async function firstRunAndKeys(browser, url, errors) {
     deviceScaleFactor: 1,
     permissions: ["microphone"],
   });
-  const page = await context.newPage();
+  const page = revealing(await context.newPage());
   watch(page, errors);
   try {
     await page.goto(url);
@@ -300,7 +301,7 @@ async function recoveryAndShots(browser, url, errors) {
     deviceScaleFactor: 1,
     permissions: ["microphone"],
   });
-  const page = await context.newPage();
+  const page = revealing(await context.newPage());
   watch(page, errors);
   try {
     await page.goto(url);
@@ -848,7 +849,7 @@ async function videoOnAFreshFilm(browser, url, errors) {
     deviceScaleFactor: 1,
     acceptDownloads: true,
   });
-  const page = await context.newPage();
+  const page = revealing(await context.newPage());
   watch(page, errors);
   try {
     await page.goto(url);

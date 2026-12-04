@@ -11,6 +11,7 @@
  * measured at, so a change to the tokens is visible.
  */
 
+import { revealing } from "./reveal.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -402,7 +403,7 @@ function serve() {
 async function main() {
   const { server, url } = await serve();
   const browser = await chromium.launch({ headless: true, args: ["--mute-audio"] });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = revealing(await browser.newPage({ viewport: { width: 1280, height: 900 } }));
   try {
     await page.goto(url);
     await page.waitForFunction(() => window.__pegbar?.state().ready === true, null, {

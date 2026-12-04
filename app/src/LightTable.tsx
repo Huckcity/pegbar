@@ -6,7 +6,7 @@
  * every sheet is registered to the same three pegs.
  */
 
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useRef, type CSSProperties } from "react";
 import { CaptionsOverlay } from "./CaptionsOverlay";
 import {
   activeScene,
@@ -81,7 +81,14 @@ export const LightTable = memo(function LightTable() {
         </div>
         <div
           className="table__paper-frame"
-          style={film ? { aspectRatio: `${film.field.w} / ${film.field.h}` } : undefined}
+          style={
+            film
+              ? ({
+                  aspectRatio: `${film.field.w} / ${film.field.h}`,
+                  "--field-ratio": String(film.field.w / film.field.h),
+                } as CSSProperties)
+              : undefined
+          }
         >
           <canvas
             ref={canvas}

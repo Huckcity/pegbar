@@ -1,11 +1,12 @@
 /**
- * The studio: the light table in the middle, the tools on the left, the exposure sheet on the
- * right, the scene list and the film strip along the bottom.
+ * The studio: the light table in the middle with its transport under it, the tabbed rail on the
+ * left, the exposure sheet on the right, the scene list and the film strip along the bottom.
+ * The header is one row: the film's name and state, then Templates, Keyboard, Export and Publish.
  *
  * Keys are handled here, from the same shortcut table the keyboard dialog renders.
  */
 
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { CameraLane } from "./CameraLane";
 import {
   CaptionsDownload as CaptionsDownloadInner,
@@ -21,7 +22,8 @@ import { SceneList } from "./SceneList";
 import { SheetStrip } from "./SheetStrip";
 import { Shortcuts } from "./Shortcuts";
 import { TemplatesDialog as TemplatesDialogInner } from "./TemplatesDialog";
-import { Tools } from "./Tools";
+import { DrawTools, FilmTools, Rail, SoundTools, Transport } from "./Tools";
+import { libraryTemplates, readLibraryBytes } from "./library";
 
 // The studio re-renders its whole tree on every state change, and adding a sheet is a state
 // change. These panels read what they show from the store and re-render themselves when that
@@ -36,7 +38,10 @@ const LibraryPanel = memo(LibraryPanelInner, () => true);
 const PublishPanel = memo(PublishPanelInner);
 const CaptionsToggle = memo(CaptionsToggleInner);
 const CaptionsDownload = memo(CaptionsDownloadInner);
-const TemplatesDialog = memo(TemplatesDialogInner, (before, after) => before.open === after.open);
+const TemplatesDialog = memo(
+  TemplatesDialogInner,
+  (before, after) => before.open === after.open && before.wanted === after.wanted,
+);
 import { isTypingTarget, shortcutFor } from "./shortcuts";
 import {
   autosaveNow,
@@ -46,6 +51,7 @@ import {
   holdFrames,
   init,
   newSheet,
+  openProject,
   redo,
   setChannel,
   commitFilmTitle,
@@ -59,6 +65,7 @@ import {
   togglePlay,
   undo,
   useStore,
+  useStoreSelector,
   type State,
 } from "./store";
 
@@ -69,10 +76,128 @@ declare global {
   }
 }
 
+/**
+ * Export, behind one button. The panel stays mounted while it is closed so the format and size a
+ * person chose are still there the next time; `data-reveal-by` names the button that opens it.
+ * It closes on Escape, on a press anywhere outside it, and when an export starts.
+ */
+function ExportMenu() {
+  const [open, setOpen] = useState(false);
+  const exporting = useStoreSelector((s) => s.exporting);
+  const film = useStoreSelector((s) => s.film);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (exporting) setOpen(false);
+  }, [exporting]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (root.current && event.target instanceof Node && !root.current.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointer, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="export-menu" ref={root}>
+      <button
+        type="button"
+        className="button button--on"
+        data-testid="export-menu"
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-controls="export-panel"
+        disabled={!film}
+        onClick={() => setOpen((was) => !was)}
+      >
+        Export <span aria-hidden="true">▾</span>
+      </button>
+      <div
+        id="export-panel"
+        className="export-menu__panel"
+        role="group"
+        aria-label="Export the film"
+        hidden={!open}
+        data-reveal-by="export-menu"
+      >
+        <ExportBar />
+        <div className="export-menu__extras">
+          <CaptionsDownload />
+          <span className="export-menu__note">The dialogue cues as a WebVTT file.</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The template named in `?template=<id>`, read once and then taken out of the address. */
+function templateFromAddress(): string | null {
+  const url = new URL(window.location.href);
+  const id = url.searchParams.get("template");
+  if (id === null) return null;
+  url.searchParams.delete("template");
+  window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  return /^[a-z0-9-]{1,64}$/.test(id) ? id : null;
+}
+
 export function App() {
   const state = useStore();
   const [keysOpen, setKeysOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [templateWanted, setTemplateWanted] = useState<string | null>(null);
+  const linked = useRef(false);
+
+  // A link from the product site can name a template. On a fresh studio it opens straight away;
+  // where there is already work on the table the dialog opens with it chosen, so nothing is
+  // replaced without a person saying so.
+  useEffect(() => {
+    if (!state.ready || linked.current) return;
+    linked.current = true;
+    const id = templateFromAddress();
+    if (id === null) return;
+    const current = getState();
+    const untouched = current.firstRun && !current.canUndo;
+    if (!untouched) {
+      setTemplateWanted(id);
+      setTemplatesOpen(true);
+      return;
+    }
+    void libraryTemplates()
+      .then((list) => {
+        const entry = list.find((candidate) => candidate.id === id);
+        if (!entry) return;
+        return readLibraryBytes(entry).then((bytes) => openProject(bytes));
+      })
+      .catch(() => {
+        setTemplateWanted(id);
+        setTemplatesOpen(true);
+      });
+  }, [state.ready]);
+
+  // A button pressed with the pointer keeps the focus, and Space then presses it again instead of
+  // playing the film. Give the focus back to the page after a pointer click; a button reached
+  // with Tab keeps it, so the keyboard still works the way it should.
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      if (event.detail === 0) return;
+      const target = event.target instanceof Element ? event.target.closest("button") : null;
+      if (!target || target.closest("dialog")) return;
+      if (document.activeElement === target) target.blur();
+    };
+    window.addEventListener("click", onClick);
+    return () => window.removeEventListener("click", onClick);
+  }, []);
 
   useEffect(() => {
     window.__pegbar = { state: getState };
@@ -240,9 +365,6 @@ export function App() {
           <p className="studio__status" data-testid="status" role="status" aria-live="polite">
             {state.status}
           </p>
-          <button type="button" className="button" onClick={() => setKeysOpen(true)}>
-            Keyboard <kbd>?</kbd>
-          </button>
           {state.exporting ? (
             <div className="export-bar" role="status" data-testid="export-progress">
               {state.exportProgress ? (
@@ -285,9 +407,19 @@ export function App() {
             </div>
           ) : null}
         </div>
-        <ExportBar />
-        <div className="studio__share">
-          <CaptionsDownload />
+        <div className="studio__actions">
+          <button
+            type="button"
+            className="button"
+            data-testid="templates-open"
+            onClick={() => setTemplatesOpen(true)}
+          >
+            Templates
+          </button>
+          <button type="button" className="button" onClick={() => setKeysOpen(true)}>
+            Keyboard <kbd>?</kbd>
+          </button>
+          <ExportMenu />
           <PublishPanel />
         </div>
       </header>
@@ -313,13 +445,25 @@ export function App() {
 
       <main className="studio__body">
         <div className="studio__tools">
-          <Tools />
-          <LibraryPanel onOpenTemplates={() => setTemplatesOpen(true)} />
+          <Rail
+            draw={<DrawTools />}
+            film={<FilmTools onOpenTemplates={() => setTemplatesOpen(true)} />}
+            sound={<SoundTools />}
+            library={<LibraryPanel onOpenTemplates={() => setTemplatesOpen(true)} />}
+          />
         </div>
         <section className="stage" aria-label="Light table and camera">
-          {state.firstRun && state.ready ? <FirstRun onShowKeys={() => setKeysOpen(true)} /> : null}
+          {state.firstRun && state.ready ? (
+            <FirstRun
+              onShowKeys={() => setKeysOpen(true)}
+              onOpenTemplates={() => setTemplatesOpen(true)}
+            />
+          ) : null}
           <div className="stage__table">
             <LightTable />
+          </div>
+          <div className="stage__controls">
+            <Transport />
             <CaptionsToggle />
           </div>
           <CameraLane />
@@ -362,7 +506,14 @@ export function App() {
       </footer>
 
       <Shortcuts open={keysOpen} onClose={() => setKeysOpen(false)} />
-      <TemplatesDialog open={templatesOpen} onClose={() => setTemplatesOpen(false)} />
+      <TemplatesDialog
+        open={templatesOpen}
+        wanted={templateWanted}
+        onClose={() => {
+          setTemplatesOpen(false);
+          setTemplateWanted(null);
+        }}
+      />
     </div>
   );
 }

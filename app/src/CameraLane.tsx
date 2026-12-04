@@ -6,7 +6,7 @@
  * ease chooses how the camera travels into it. Zoom 100% frames the whole field.
  */
 
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { activeScene, cameraPoseNow, gotoFrame, keyCamera, removeCameraKey, setCameraEase, setCameraRotation, setCameraX, setCameraY, setCameraZoom, useStoreSelector } from "./store";
 import type { CameraKey, Ease } from "./model";
 
@@ -37,6 +37,13 @@ const EASE_NAMES: Record<Ease, string> = {
 export const CameraLane = memo(function CameraLane() {
   const film = useStoreSelector((s) => s.film);
   const frame = useStoreSelector((s) => s.frame);
+  // The lane is folded until there is a move to look at: most films never move the camera, and
+  // the room it takes is the paper's. A scene that already has a move opens it.
+  const [open, setOpen] = useState(false);
+  const moves = film ? activeScene(film).camera.keys.length : 0;
+  useEffect(() => {
+    if (moves > 1) setOpen(true);
+  }, [moves]);
   if (!film) return <section className="camera" aria-label="Camera lane" aria-busy="true" />;
 
   const scene = activeScene(film);
@@ -54,13 +61,26 @@ export const CameraLane = memo(function CameraLane() {
   return (
     <section className="camera" aria-labelledby="camera-title">
       <header className="camera__head">
-        <h2 id="camera-title">Camera</h2>
+        <h2 id="camera-title">
+          <button
+            type="button"
+            className="camera__toggle"
+            data-testid="camera-toggle"
+            aria-expanded={open}
+            aria-controls="camera-body"
+            onClick={() => setOpen((was) => !was)}
+          >
+            <span aria-hidden="true">{open ? "▾" : "▸"}</span> Camera
+          </button>
+        </h2>
         <p className="camera__sub">
-          {keys.length === 0
-            ? "No camera moves yet."
-            : `${keys.length} ${keys.length === 1 ? "key" : "keys"} on this scene.`}
+          {keys.length <= 1
+            ? "No camera move on this scene. Open the lane to pan, zoom or turn."
+            : `${keys.length} keys on this scene.`}
         </p>
       </header>
+
+      <div id="camera-body" className="camera__body" hidden={!open} data-reveal-by="camera-toggle">
 
       <div className="camera__lane-wrap">
         <div className="camera__lane" data-testid="camera-lane">
@@ -194,6 +214,7 @@ export const CameraLane = memo(function CameraLane() {
         The camera centre is in field pixels; 0 is the left or top edge. Moving any camera control
         writes a key at the playhead, so the lane changes as you drag.
       </p>
+      </div>
     </section>
   );
 });

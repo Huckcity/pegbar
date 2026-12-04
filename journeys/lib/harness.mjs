@@ -9,6 +9,7 @@
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { revealing } from "../../app/scripts/reveal.mjs";
 
 export class Harness {
   /**
@@ -17,7 +18,9 @@ export class Harness {
    * @param {string} baseUrl
    */
   constructor(page, outDir, baseUrl) {
-    this.page = page;
+    // The studio keeps some controls behind a tab or a menu; a journey opens them as a person
+    // would, by clicking the tab or the menu first. See app/scripts/reveal.mjs.
+    this.page = revealing(page);
     this.outDir = outDir;
     this.baseUrl = baseUrl;
     this.log = [];
@@ -278,7 +281,7 @@ export class Harness {
   async importImage(path) {
     const [chooser] = await Promise.all([
       this.page.waitForEvent("filechooser"),
-      this.page.getByRole("button", { name: "Import image" }).click(),
+      this.page.getByTestId("import-image").click(),
     ]);
     await chooser.setFiles(path);
   }

@@ -15,6 +15,8 @@ import { useEffect, useState } from "react";
 import {
   exportAtlas,
   exportFilm,
+  exportHeightAllowed,
+  exportScales,
   setExportFormat,
   setExportScale,
   setExportTransparent,
@@ -23,7 +25,16 @@ import {
 } from "./store";
 import { probeVideoSupport, type VideoSupport } from "./video-support";
 
+const SCALE_NAMES = new Map<number, string>([
+  [2, "Double"],
+  [1, "Field size"],
+  [0.5, "Half"],
+  [0.25, "Quarter"],
+]);
+
 export function ExportBar() {
+  // The size list marks what the tier does not write, so it re-reads when the licence changes.
+  useStoreSelector((s) => s.entitlements);
   const format = useStoreSelector((s) => s.exportFormat);
   const scale = useStoreSelector((s) => s.exportScale);
   const transparent = useStoreSelector((s) => s.exportTransparent);
@@ -97,18 +108,16 @@ export function ExportBar() {
           value={String(scale)}
           onChange={(event) => setExportScale(Number(event.target.value))}
         >
-          <option value="2">
-            Double (4K) — {film.field.w * 2}×{film.field.h * 2}
-          </option>
-          <option value="1">
-            Field size — {film.field.w}×{film.field.h}
-          </option>
-          <option value="0.5">
-            Half — {film.field.w / 2}×{film.field.h / 2}
-          </option>
-          <option value="0.25">
-            Quarter — {film.field.w / 4}×{film.field.h / 4}
-          </option>
+          {exportScales(film.field).map((option) => {
+            const w = Math.max(1, Math.round(film.field.w * option));
+            const h = Math.max(1, Math.round(film.field.h * option));
+            return (
+              <option key={option} value={String(option)}>
+                {SCALE_NAMES.get(option) ?? "Two-thirds"} — {w}×{h}
+                {exportHeightAllowed(h) ? "" : " · Pro"}
+              </option>
+            );
+          })}
         </select>
       </label>
       <label className="check" title="WebM keeps the alpha; MP4 cannot carry one">

@@ -2614,3 +2614,463 @@ input[type="color"] {
     font-size: 0.78rem;
   }
 }
+
+/* ------------------------------------------------------------------ the desk, rearranged */
+
+/* A closed tab or menu stays mounted; nothing with `hidden` may be drawn, whatever its display. */
+[hidden] {
+  display: none !important;
+}
+
+/* The header is one row: who and what on the left, the four things a person does with a whole
+   film on the right. Export's options live behind its button. */
+.studio__head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+  padding: 0.45rem 1rem;
+  position: relative;
+  z-index: 20;
+}
+
+.studio__meta {
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.studio__status {
+  flex: 1 1 auto;
+  max-width: none;
+  text-align: right;
+}
+
+.studio__actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.studio__actions .button {
+  min-height: 1.95rem;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 1500px) {
+  .studio__tagline {
+    display: none;
+  }
+}
+
+.export-menu {
+  position: relative;
+}
+
+.export-menu__panel {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  width: min(23rem, calc(100vw - 1.2rem));
+  padding: 0.8rem 0.85rem 0.75rem;
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--ink-2);
+  box-shadow: 0 14px 36px rgb(0 0 0 / 60%);
+}
+
+.export-menu__panel .film-export {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem 0.6rem;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.export-menu__panel .film-export .inline-field {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 5.2rem minmax(0, 1fr);
+  font-size: 0.8rem;
+}
+
+.export-menu__panel .film-export select {
+  width: 100%;
+  padding: 0.28rem 0.4rem;
+  font-size: 0.8rem;
+}
+
+.export-menu__panel .film-export .check {
+  grid-column: 1 / -1;
+  font-size: 0.8rem;
+}
+
+.export-menu__panel .film-export .button {
+  min-height: 2.1rem;
+  font-size: 0.85rem;
+}
+
+.export-menu__panel .film-export [data-testid="export"] {
+  grid-column: 1;
+  justify-content: center;
+  text-align: center;
+  font-weight: 600;
+}
+
+.export-menu__panel .film-export__codecs {
+  grid-column: 1 / -1;
+}
+
+.export-menu__extras {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.export-menu__note {
+  color: var(--dim);
+  font-size: 0.74rem;
+}
+
+/* The rail: four tabs, one screen each. */
+.studio__tools {
+  overflow: hidden;
+}
+
+.rail {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.rail__tabs {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+  background: var(--ink-2);
+}
+
+.rail__tab {
+  appearance: none;
+  margin: 0;
+  padding: 0.6rem 0.2rem 0.5rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.rail__tab:hover {
+  color: var(--text);
+}
+
+.rail__tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.rail__tab--on {
+  border-bottom-color: var(--accent);
+  background: var(--ink);
+  color: var(--text);
+}
+
+.rail__panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.rail__panel > .tools {
+  border-right: 0;
+  overflow: visible;
+}
+
+.tools__row--three {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.tools__row--three .button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.45rem 0.2rem 0.4rem;
+}
+
+/* The transport, under the paper. */
+.transport {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem 1.1rem;
+}
+
+.transport__group {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.transport .button {
+  min-height: 1.95rem;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.transport__play {
+  min-width: 5.8rem;
+  justify-content: center;
+}
+
+.transport__step {
+  padding-inline: 0.45rem;
+}
+
+/* The first-run note is one line: it tells, and it leaves the paper where it is. */
+.first-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1rem;
+  padding: 0.4rem 0.7rem;
+}
+
+.first-run h2 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.first-run__steps {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  font-size: 0.78rem;
+}
+
+.first-run__steps li,
+.first-run__steps li:first-child {
+  border-left: 0;
+  padding-left: 0;
+}
+
+.first-run__actions {
+  margin-top: 0;
+  margin-left: auto;
+}
+
+.first-run__actions .button {
+  min-height: 1.8rem;
+  padding: 0.16rem 0.55rem;
+  font-size: 0.78rem;
+}
+
+@media (max-width: 1080px) {
+  .studio__head {
+    flex-wrap: wrap;
+  }
+
+  .studio__status {
+    text-align: left;
+  }
+
+  .studio__tools {
+    overflow: visible;
+  }
+
+  .rail__panel {
+    overflow: visible;
+  }
+
+  .rail__panel > .tools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .studio__actions {
+    flex-wrap: wrap;
+  }
+
+  .export-menu {
+    position: static;
+  }
+
+  .export-menu__panel {
+    left: 0.6rem;
+    right: 0.6rem;
+    width: auto;
+  }
+
+  .rail__panel > .tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The transport and the captions switch share the row under the paper. */
+.stage__controls {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem 1.1rem;
+}
+
+.stage__controls .captions-toggle {
+  position: static;
+}
+
+/* The paper takes the room the desk has: as wide as the stage, or as tall as the window leaves
+   once the header, the transport, the folded camera lane and the film strip have theirs. */
+.table,
+.table__stand {
+  width: 100%;
+}
+
+.table__stand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.table__paper-frame {
+  width: min(100%, max(22rem, calc((100vh - 21rem) * var(--field-ratio, 1.7778))));
+}
+
+@media (max-width: 1080px) {
+  .table__paper-frame {
+    width: 100%;
+  }
+}
+
+.camera__head h2 {
+  display: flex;
+}
+
+.camera__toggle {
+  appearance: none;
+  margin: 0;
+  padding: 0.1rem 0.3rem 0.1rem 0;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.camera__toggle:hover {
+  color: var(--text);
+}
+
+.camera__toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.camera__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+/* Folded sections: a heading that opens what is under it. */
+.fold {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.fold__toggle {
+  appearance: none;
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.3rem 0 0.1rem;
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fold__toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.fold__title {
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.fold__note {
+  font-size: 0.72rem;
+  opacity: 0.75;
+}
+
+.fold__mark {
+  font-size: 0.7rem;
+}
+
+.fold__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.sheet .fold__toggle {
+  border-top-color: var(--rule);
+  color: #3a3122;
+}
+
+.sheet .fold__toggle:focus-visible {
+  outline-color: var(--grease);
+}
+
+.sheet .fold .cue-form {
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* The transport wraps inside a narrow stage instead of running off both sides of it. */
+.transport {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
