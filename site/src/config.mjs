@@ -7,8 +7,10 @@ export const PRODUCT = {
   url: 'https://pegbar.app',
   support: 'support@pegbar.app',
   appPath: '/app/',
-  // Supplied by the publish workstream once the sandbox payment link exists.
-  proLink: '{{PEGBAR_PRO_LINK}}',
+  // The sandbox payment link from the publish workstream. It is Stripe-hosted, so the buy button
+  // works with nothing running on our side. Replace it with the live link when Adam approves
+  // live Stripe objects.
+  proLink: 'https://buy.stripe.com/test_5kQ3cx2TL5V2apc42k9Zm1z',
   analyticsToken: '06995c55049c44a690db2415803dc9a5',
   errEndpoint: 'https://lookout.adam-p-gibbons.workers.dev/err',
   effective: '2026-09-28',
