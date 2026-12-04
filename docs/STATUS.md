@@ -7,8 +7,9 @@ from the next actions. Do not re-plan from scratch.
 
 - **Milestone:** M3, "Publish and start from something", is released as `v0.3.0`; `v0.3.1`
   "A clearer desk" reworked the studio, `v0.3.2` "The line follows the pencil" fixed the live
-  stroke, and `v0.3.3` "A painted film plays at speed" is the build that is live. M2 "Camera, sound and film" is `v0.2.0` and M1
-  "First film" `v0.1.0`.
+  stroke, `v0.3.3` "A painted film plays at speed" made a finished film play at its frame
+  rate, and `v0.3.4` "On pegbar.app" is the build that is live. M2 "Camera, sound and film" is
+  `v0.2.0` and M1 "First film" `v0.1.0`.
 - **`v0.3.1` is a polish release with no new pieces.** The studio is laid out around the paper:
   a one-row header with Export behind one button, four tabs on the left (Draw, Film, Sound,
   Library), the transport under the paper, and the camera lane and the exposure sheet's plane
