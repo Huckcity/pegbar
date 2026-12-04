@@ -1,0 +1,20 @@
+{
+  "piece": 1,
+  "journey": "ball",
+  "state": "good",
+  "notes": [
+    "12 drawings on twos, 24 frames, looping",
+    "GIF 960x540 with 24 frames",
+    "seam step 111px against a median step of 89px"
+  ],
+  "log": [
+    "12 drawings, 24 frames, every run two frames long",
+    "ball centre moves 15-111 pixels a sheet; the seam step is 111",
+    "GIF 960x540, 24 frames",
+    "the exported frame carries the free tier's mark (1313 pixels in the corner)",
+    "project file 150642 bytes"
+  ],
+  "failure": null,
+  "seconds": 61.1,
+  "ranAt": "2026-12-04T02:03:33.071Z"
+}

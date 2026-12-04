@@ -19,7 +19,10 @@ import { Harness } from "./lib/harness.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
 const dist = join(root, "app", "dist");
-const outRoot = join(here, "out");
+// PEGBAR_URL runs the journeys against a deployed build instead of the local one, which is how a
+// release is checked: the same journeys, against the files a person downloads.
+const external = process.env.PEGBAR_URL;
+const outRoot = join(here, external ? "out-live" : "out");
 const showcase = join(root, "docs", "SHOWCASE.md");
 
 const args = process.argv.slice(2);
@@ -79,7 +82,9 @@ async function main() {
     process.exit(2);
   }
 
-  const server = await serve(dist);
+  const server = external
+    ? { url: external.endsWith("/") ? external : `${external}/`, close: async () => {} }
+    : await serve(dist);
   // Nothing in an automated run may make sound on this desktop.
   const browser = await chromium.launch({ headless: !headed, args: ["--mute-audio"] });
   const results = [];
