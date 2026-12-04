@@ -92,6 +92,21 @@ export const SceneList = memo(function SceneList() {
         </button>
       </div>
       <label className="scenes__rename">
+        <span>Active scene</span>
+        <select
+          data-testid="active-scene"
+          aria-label="Active scene"
+          value={current.id}
+          onChange={(event) => selectScene(Number(event.target.value))}
+        >
+          {film.scenes.map((scene, index) => (
+            <option key={scene.id} value={scene.id}>
+              Scene {index + 1}: {scene.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="scenes__rename">
         <span>This scene</span>
         <SceneName name={current.name} onRename={renameScene} />
       </label>

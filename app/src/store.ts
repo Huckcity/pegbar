@@ -23,6 +23,7 @@ import {
   type AutoState,
 } from "./persist";
 import { exposureRuns, nextCueId, planHold, runAt, stepDrawing } from "./sheet";
+import { playbackSeconds, startSound, startTake, stopSound, stopTake, takeActive } from "./sound";
 import type {
   Brush,
   CameraKey,
@@ -36,12 +37,16 @@ import type {
   ExposureView,
   Film,
   ImportOpts,
+  ImportReport,
+  MixLevels,
   OnionSkin,
   Plane,
   Point,
   RenderOpts,
+  RecordingResult,
   Sample,
   Scene,
+  SoundClip,
 } from "./model";
 
 export type Tool = "pencil" | "eraser" | "fill";
@@ -103,6 +108,8 @@ export interface State {
   recovered: number;
   /** The first-run note, until a person has made their first mark. */
   firstRun: boolean;
+  /** True between a Record press and the end of the take. */
+  recording: boolean;
 }
 
 const PENCIL: Brush = {
@@ -221,6 +228,7 @@ const state: State = {
   journalEntries: 0,
   recovered: 0,
   firstRun: false,
+  recording: false,
 };
 
 const listeners = new Set<() => void>();
@@ -368,12 +376,11 @@ function cameraPoseAt(scene: Scene, frame: number): CameraPose {
 
 function syncActive(film: Film): void {
   if (film.scenes.length === 0) return;
-  if (!film.scenes.some((candidate) => candidate.id === state.scene)) {
-    state.scene =
-      film.scenes.find((candidate) => candidate.id === film.settings.activeScene)?.id ??
-      film.scenes[0]!.id;
-  }
-  const scene = activeScene(film);
+  // The active scene is document state now: the scene select writes it, undo reverts it, and
+  // opening a project shows the scene it was left on. The studio's state follows the film.
+  const scene =
+    film.scenes.find((candidate) => candidate.id === film.settings.activeScene) ?? film.scenes[0]!;
+  state.scene = scene.id;
   if (!scene.planes.some((candidate) => candidate.id === state.plane)) {
     state.plane =
       scene.planes.find((candidate) => candidate.id === film.settings.activePlane)?.id ??
@@ -427,9 +434,13 @@ function updateHistory(): void {
  */
 function refreshFilm(): void {
   if (!engine) return;
+  // A structural edit invalidates the chunks already handed to Web Audio. Stop the take-down
+  // clock rather than let the picture and the old mix drift apart; the next Play rebuilds both.
+  if (state.playing) stopPlay();
   lastAtlas = null;
   state.atlasReady = false;
   state.film = engine.film();
+  state.title = state.film.meta.title.trim() || "Untitled film";
   updateHistory();
   const film = state.film;
   syncActive(film);
@@ -905,15 +916,16 @@ export function selectScene(scene: number): void {
   const film = state.film;
   if (!film) return;
   if (state.playing) stopPlay();
-  state.scene = scene;
-  state.plane = null;
-  state.frame = 0;
-  syncActive(film);
-  state.status = `Scene: ${activeScene(film).name}`;
-  thumbnailCache.clear();
-  state.thumbRevision += 1;
-  emit();
-  paintNow();
+  guard(() => {
+    requireEngine().setActiveScene(scene);
+    state.plane = null;
+    state.frame = 0;
+    state.status = `Scene: ${film.scenes.find((candidate) => candidate.id === scene)?.name ?? "scene"}`;
+    thumbnailCache.clear();
+    state.thumbRevision += 1;
+    refreshFilm();
+    paintNow();
+  });
 }
 
 export function addScene(): void {
@@ -923,7 +935,7 @@ export function addScene(): void {
     const engine_ = requireEngine();
     const current = activeScene(film);
     const id = engine_.addScene(`Scene ${film.scenes.length + 1}`, current.length, current.id);
-    state.scene = id;
+    engine_.setActiveScene(id);
     state.plane = null;
     state.frame = 0;
     state.status = "Scene added";
@@ -939,8 +951,10 @@ export function removeScene(): void {
       throw new EngineError("invalid", "a film needs at least one scene");
     }
     const scene = activeScene(film);
-    requireEngine().removeScene(scene.id);
-    state.scene = null;
+    const engine_ = requireEngine();
+    engine_.removeScene(scene.id);
+    const remaining = engine_.film().scenes.find((candidate) => candidate.id !== scene.id);
+    if (remaining) engine_.setActiveScene(remaining.id);
     state.plane = null;
     state.frame = 0;
     state.status = `Removed ${scene.name}`;
@@ -1134,20 +1148,21 @@ export function stepDrawings(direction: -1 | 1): void {
 function stopPlay(): void {
   if (playHandle !== null) cancelAnimationFrame(playHandle);
   playHandle = null;
+  stopSound();
   state.playing = false;
 }
 
 /**
- * The scene's clock. `session.frameAt` follows the document's stored active scene, which the
- * studio keeps at the first scene while a person works in another; the studio's active scene is
- * the one playing, so the clock is advanced from the film's own fps and the scene's length.
+ * The scene's clock. Sound is the master clock when it is running: the scheduled Web Audio
+ * chunks and the frame both read the same `AudioContext` time, so the picture holds to the mix.
+ * Without sound the wall clock is the fallback, exactly as before.
  */
-function playTick(now: number): void {
+function playTick(): void {
   const film = state.film;
   if (!film || !state.playing) return;
   const scene = activeScene(film);
   const fps = state.fps;
-  const elapsed = (now - playStarted) / 1000;
+  const elapsed = playbackSeconds() ?? Math.max(0, (performance.now() - playStarted) / 1000);
   const length = Math.max(1, scene.length);
   const raw = Math.floor(elapsed * fps);
   const looping = film.settings.loopPlayback;
@@ -1178,9 +1193,176 @@ export function togglePlay(): void {
   }
   state.playing = true;
   playStarted = performance.now();
+  try {
+    startSound(requireEngine(), activeScene(film).id, 48_000, film.settings.loopPlayback);
+  } catch {
+    // the picture still plays when Web Audio is unavailable
+  }
   state.status = "Playing";
   emit();
   playHandle = requestAnimationFrame(playTick);
+}
+
+// ------------------------------------------------------------------ sound
+
+function nextClipId(film: Film): number {
+  let highest = 0;
+  for (const track of film.sound.tracks) {
+    for (const clip of track.clips) highest = Math.max(highest, clip.id);
+  }
+  return highest + 1;
+}
+
+export function addSoundTrack(name = "Sound track"): number | null {
+  return (
+    guard(() => {
+      const film = state.film;
+      if (!film) return null;
+      const id = requireEngine().addTrack(name);
+      state.status = `Sound track ${name}`;
+      refreshFilm();
+      return id;
+    }) ?? null
+  );
+}
+
+export function removeSoundTrack(track: number): void {
+  guard(() => {
+    requireEngine().removeTrack(track);
+    state.status = "Sound track removed";
+    refreshFilm();
+  });
+}
+
+export function setSoundTrack(
+  track: number,
+  change: { name?: string; gain?: number; pan?: number; muted?: boolean },
+): void {
+  guard(() => {
+    requireEngine().setTrack(
+      track,
+      change.name ?? null,
+      change.gain ?? null,
+      change.pan ?? null,
+      change.muted ?? null,
+    );
+    state.status = "Sound track changed";
+    refreshFilm();
+  });
+}
+
+/** Add a clip of an already loaded sound to a track at the current frame. */
+export function addSoundClip(track: number, sound: number, lenS: number): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const clip: SoundClip = {
+      id: nextClipId(film),
+      sound,
+      startFrame: state.frame,
+      offsetS: 0,
+      lenS,
+      gain: 1,
+      fadeInS: 0,
+      fadeOutS: 0,
+    };
+    requireEngine().addClip(track, clip);
+    state.status = "Sound clip added";
+    refreshFilm();
+  });
+}
+
+export function removeSoundClip(track: number, clip: number): void {
+  guard(() => {
+    requireEngine().removeClip(track, clip);
+    state.status = "Sound clip removed";
+    refreshFilm();
+  });
+}
+
+/** The waveform data for a loaded sound, for the Sound panel's canvas. */
+export function soundPeaks(sound: number, buckets = 240): Float32Array {
+  try {
+    return requireEngine().peaks(sound, buckets);
+  } catch {
+    return new Float32Array(buckets);
+  }
+}
+
+/** The whole scene's mix and its peak/RMS, for the sound panel's export meter. */
+export function checkSoundLevels(): MixLevels | null {
+  const film = state.film;
+  if (!film) return null;
+  try {
+    return requireEngine().mixSceneLevels(activeScene(film).id, 48_000);
+  } catch (error) {
+    fail(error);
+    return null;
+  }
+}
+
+/** Mouth shapes for one dialogue cue on the sheet. */
+export function lipSyncCue(cue: Cue, framesPerSyllable = 2): void {
+  guard(() => {
+    const film = state.film;
+    if (!film || cue.kind !== "dialogue" || cue.text.trim().length === 0) return;
+    const scene = activeScene(film);
+    requireEngine().lipSyncWith(
+      scene.id,
+      cue.frame,
+      cue.text,
+      Math.min(6, Math.max(1, framesPerSyllable)),
+      1,
+      true,
+      false,
+      true,
+    );
+    state.status = `Mouth shapes for “${cue.text}”`;
+    refreshFilm();
+  });
+}
+
+export function toggleRecording(): void {
+  if (takeActive()) {
+    finishTake();
+    return;
+  }
+  void beginTake();
+}
+
+async function beginTake(): Promise<void> {
+  const film = state.film;
+  if (!film || !engine || takeActive() || state.recording) return;
+  try {
+    const started = await startTake(requireEngine(), activeScene(film).id, 0, 48_000, 60);
+    if (!started) return;
+    state.recording = true;
+    gotoFrame(0);
+    togglePlay();
+    state.status = "Recording: the film plays under the take";
+    emit();
+  } catch (error) {
+    state.recording = false;
+    fail(error);
+  }
+}
+
+function finishTake(): void {
+  if (!takeActive()) {
+    state.recording = false;
+    emit();
+    return;
+  }
+  if (state.playing) stopPlay();
+  const result: RecordingResult | null = stopTake(requireEngine());
+  state.recording = false;
+  if (!result) {
+    state.status = "Recording stopped";
+    emit();
+    return;
+  }
+  state.status = "Recorded a take on the scratch track";
+  refreshFilm();
 }
 
 // ------------------------------------------------------------------ history
@@ -1401,6 +1583,23 @@ function fileStem(film: Film): string {
 export function setFilmTitle(title: string): void {
   state.title = title;
   emit();
+}
+
+/** Write the title into the document as one undoable step, when the field is committed. */
+export function commitFilmTitle(): void {
+  const film = state.film;
+  if (!film || !engine) return;
+  const title = state.title.trim();
+  if (title === film.meta.title) {
+    state.title = title || "Untitled film";
+    emit();
+    return;
+  }
+  guard(() => {
+    requireEngine().setTitle(title);
+    state.status = title.length > 0 ? `Title: ${title}` : "Title cleared";
+    refreshFilm();
+  });
 }
 
 /**
@@ -1646,9 +1845,15 @@ export function importFile(bytes: Uint8Array, kind: ImportOpts["kind"], name: st
       hold: 2,
       channel: state.channel,
       name,
-    });
+    }) as unknown as ImportReport;
 
-    state.status = `Imported ${String(report["drawings"] ?? 0)} drawings`;
+    const sounds = Number(report.sounds ?? 0);
+    const drawings = Number(report.drawings ?? 0);
+    const firstWarning = Array.isArray(report.warnings) ? report.warnings[0] : null;
+    state.status =
+      sounds > 0
+        ? `Imported ${sounds} ${sounds === 1 ? "sound" : "sounds"}${firstWarning ? ` · ${firstWarning}` : ""}`
+        : `Imported ${drawings} ${drawings === 1 ? "drawing" : "drawings"}`;
     // The import is one history op; write the whole film so a reload keeps it and Undo still
     // removes the whole import in one step.
     sessionCleared = true;
