@@ -311,3 +311,23 @@ is applied, `SheetIssue` can be deleted and `Sheet::validate_sheet` returns `Vec
 **Why:** the studio has to select the exact drawing cell a validator is complaining about, and a
 message string cannot do that. Keeping `Issue` serialisable is required by the journal, the wasm
 bridge and every save round-trip, so this is a field on the existing type, not a parallel type.
+
+## Decisions
+
+The orchestrator applies proposals; this is where each one stands and why.
+
+- **ink 1, 3, 4 — applied.** `FillStyle` on `FillOpts`, `FillRun` with `Ink::fill_run`, and
+  `Ink::recolour_near` are on `crates/pegbar-core/src/traits.rs`, wired through `session` and the
+  wasm boundary (`fillRun`, `recolourNear`).
+- **ink 2 — deferred to the milestone that needs piece 12.** A palette per plane changes the
+  document model for a piece that can be made with the film's palette, so it waits. The likely
+  shape is `Plane.palette: Option<PaletteId>` with `Film.palettes: Vec<Palette>`.
+- **ink 5 — noted.** The texture store arrives with the library's scanned stock.
+- **sheet 1, 2, 3 — applied with the sheet interface, not before.** `crates/sheet` has the work
+  merged and tested (51 tests, including a 400-step property test), but the numbering scheme and
+  the retired numbers live on `Sheet` rather than in `FilmSettings`, the timing operations are
+  inherent methods rather than `SheetOps`, and the drawing is folded into `SheetIssue`. No
+  showcase piece in M2 depends on any of them, and applying the contract without the session and
+  wasm passthroughs would leave the operations just as unreachable. Apply all three in one pass
+  together with the passthroughs, when the exposure sheet gains a numbering choice, run timing and
+  a scene cut.
