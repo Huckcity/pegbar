@@ -88,7 +88,7 @@ export interface State {
   /** Export size as a fraction of the field: 1, 0.5 or 0.25. */
   exportScale: number;
   /** Which film export the general Export button makes. */
-  exportFormat: "gif" | "pngSequence" | "spriteSheet";
+  exportFormat: "gif" | "pngSequence" | "spriteSheet" | "apng" | "webp" | "psd" | "ora";
   /** A sprite sheet's atlas is ready for the second click. */
   atlasReady: boolean;
   /** Export with no paper behind the drawing. */
@@ -349,7 +349,21 @@ export function cameraPoseNow(): CameraPose | null {
   if (!film || !engine) return null;
   const scene = activeScene(film);
   if (state.frame < 0 || state.frame >= scene.length) return null;
-  return engine.poseAt(scene.id, state.frame);
+  return cameraPoseAt(scene, state.frame);
+}
+
+/**
+ * A scene with no camera keys has not moved yet: the sensible start is the middle of the field at
+ * 100%. The engine's empty pose is the zero default, which would read as a 0% zoom and a corner
+ * centre; the studio's first key should not be a black shot.
+ */
+function cameraPoseAt(scene: Scene, frame: number): CameraPose {
+  const film = state.film;
+  const pose = requireEngine().poseAt(scene.id, frame);
+  if (scene.camera.keys.length === 0 && film) {
+    return { x: film.field.w / 2, y: film.field.h / 2, zoom: 1, rotation: 0 };
+  }
+  return pose;
 }
 
 function syncActive(film: Film): void {
@@ -999,7 +1013,7 @@ export function keyCamera(): void {
     if (!film) return;
     const scene = activeScene(film);
     const engine_ = requireEngine();
-    const pose = engine_.poseAt(scene.id, state.frame);
+    const pose = cameraPoseAt(scene, state.frame);
     engine_.setKey(scene.id, {
       frame: state.frame,
       x: pose.x,
@@ -1029,7 +1043,7 @@ function writeCameraKey(change: Partial<CameraKey>): void {
   if (!film) return;
   const scene = activeScene(film);
   const engine_ = requireEngine();
-  const pose = engine_.poseAt(scene.id, state.frame);
+  const pose = cameraPoseAt(scene, state.frame);
   const existing = cameraKeyAt(film);
   engine_.setKey(scene.id, {
     frame: state.frame,
@@ -1054,6 +1068,30 @@ export function setCameraRotation(degrees: number): void {
   guard(() => {
     writeCameraKey({ rotation: degrees });
     state.status = `Camera rotation ${Math.round(degrees)}°`;
+    refreshFilm();
+  });
+}
+
+/** The camera's centre across the field, in field pixels. */
+export function setCameraX(x: number): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const next = Math.min(film.field.w, Math.max(0, x));
+    writeCameraKey({ x: next });
+    state.status = `Camera centre ${Math.round(next)} px across`;
+    refreshFilm();
+  });
+}
+
+/** The camera's centre down the field, in field pixels. */
+export function setCameraY(y: number): void {
+  guard(() => {
+    const film = state.film;
+    if (!film) return;
+    const next = Math.min(film.field.h, Math.max(0, y));
+    writeCameraKey({ y: next });
+    state.status = `Camera centre ${Math.round(next)} px down`;
     refreshFilm();
   });
 }
@@ -1435,7 +1473,7 @@ function exportOpts(format: string, overrides: Record<string, unknown> = {}): Re
 
 /** Choose the export size as a fraction of the field. */
 export function setExportScale(scale: number): void {
-  state.exportScale = Math.min(Math.max(scale, 0.05), 1);
+  state.exportScale = Math.min(Math.max(scale, 0.05), 2);
   emit();
 }
 
@@ -1520,7 +1558,7 @@ export function cancelExport(): void {
 }
 
 export async function exportFilm(
-  format: "gif" | "pngSequence" | "spriteSheet" | "pegbar",
+  format: "gif" | "pngSequence" | "spriteSheet" | "pegbar" | "apng" | "webp" | "psd" | "ora",
 ): Promise<void> {
   const film = state.film;
   if (!film || state.exporting) return;

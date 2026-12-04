@@ -187,16 +187,16 @@ export const Tools = memo(function Tools() {
             onClick={() => {
               const input = document.createElement("input");
               input.type = "file";
-              input.accept = "image/png";
+              input.accept = "image/png,.psd,.ora,image/vnd.adobe.photoshop,image/openraster";
               input.onchange = async () => {
                 const file = input.files?.[0];
                 if (!file) return;
-                importFile(await bytesOf(file), "image", file.name);
+                importFile(await bytesOf(file), "auto", file.name);
               };
               input.click();
             }}
           >
-            Import PNG
+            Import image
           </button>
           <button type="button" className="button" onClick={() => sequence.current?.click()}>
             Import sequence
@@ -216,7 +216,8 @@ export const Tools = memo(function Tools() {
           />
         </div>
         <p className="panel__note">
-          A PNG sequence is a .zip of frames; each frame becomes a drawing held for two frames.
+          Import a PNG, a layered PSD or an OpenRaster; a Pegbar PSD or ORA comes back with its
+          planes. A PNG sequence is a .zip of frames, each held for two frames.
         </p>
       </section>
 

@@ -32,12 +32,25 @@ export function ExportBar() {
           aria-label="Export format"
           value={format}
           onChange={(event) =>
-            setExportFormat(event.target.value as "gif" | "pngSequence" | "spriteSheet")
+            setExportFormat(
+              event.target.value as
+                | "gif"
+                | "pngSequence"
+                | "spriteSheet"
+                | "apng"
+                | "webp"
+                | "psd"
+                | "ora",
+            )
           }
         >
           <option value="gif">GIF</option>
+          <option value="apng">APNG</option>
+          <option value="webp">Animated WebP</option>
           <option value="pngSequence">PNG sequence</option>
           <option value="spriteSheet">Sprite sheet</option>
+          <option value="psd">PSD (layered)</option>
+          <option value="ora">OpenRaster</option>
         </select>
       </label>
       <label className="inline-field">
@@ -48,6 +61,7 @@ export function ExportBar() {
           value={String(scale)}
           onChange={(event) => setExportScale(Number(event.target.value))}
         >
+          <option value="2">Double (4K)</option>
           <option value="1">Field size</option>
           <option value="0.5">Half</option>
           <option value="0.25">Quarter</option>

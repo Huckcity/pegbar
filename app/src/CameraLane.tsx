@@ -7,7 +7,7 @@
  */
 
 import { memo } from "react";
-import { activeScene, cameraPoseNow, gotoFrame, keyCamera, removeCameraKey, setCameraEase, setCameraRotation, setCameraZoom, useStoreSelector } from "./store";
+import { activeScene, cameraPoseNow, gotoFrame, keyCamera, removeCameraKey, setCameraEase, setCameraRotation, setCameraX, setCameraY, setCameraZoom, useStoreSelector } from "./store";
 import type { CameraKey, Ease } from "./model";
 
 const EASES: Ease[] = [
@@ -45,6 +45,10 @@ export const CameraLane = memo(function CameraLane() {
   const pose = cameraPoseNow();
   const zoom = pose?.zoom ?? 1;
   const rotation = pose?.rotation ?? 0;
+  const fieldW = film.field.w;
+  const fieldH = film.field.h;
+  const centreX = Math.min(fieldW, Math.max(0, pose?.x ?? fieldW / 2));
+  const centreY = Math.min(fieldH, Math.max(0, pose?.y ?? fieldH / 2));
   const length = Math.max(1, scene.length);
 
   return (
@@ -157,7 +161,38 @@ export const CameraLane = memo(function CameraLane() {
           />
           <output>{Math.round(rotation)}°</output>
         </label>
+        <label className="inline-field">
+          <span>Centre across</span>
+          <input
+            type="range"
+            min={0}
+            max={fieldW}
+            step={1}
+            value={centreX}
+            aria-label="Camera centre across"
+            aria-describedby="camera-centre-hint"
+            onChange={(event) => setCameraX(Number(event.target.value))}
+          />
+          <output>{Math.round(centreX)} px</output>
+        </label>
+        <label className="inline-field">
+          <span>Centre down</span>
+          <input
+            type="range"
+            min={0}
+            max={fieldH}
+            step={1}
+            value={centreY}
+            aria-label="Camera centre down"
+            aria-describedby="camera-centre-hint"
+            onChange={(event) => setCameraY(Number(event.target.value))}
+          />
+          <output>{Math.round(centreY)} px</output>
+        </label>
       </div>
+      <p className="camera__hint" id="camera-centre-hint">
+        The camera centre is in field pixels; 0 is the left or top edge.
+      </p>
     </section>
   );
 });
