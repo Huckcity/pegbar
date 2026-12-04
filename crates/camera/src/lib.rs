@@ -858,6 +858,28 @@ mod tests {
     }
 
     #[test]
+    fn the_frame_cache_is_bounded_by_its_count() {
+        let (mut film, mut store, _engine, _comp) = world();
+        // Eight frames, each with a different drawing, so none shares a cache entry.
+        for frame in 0..8u32 {
+            let id = square(&mut film, &mut store, ((frame * 4) as i32, 0), 4);
+            film.scenes[0].planes[0].splice(frame, 1, Some(id));
+        }
+        let mut comp =
+            Compositor::with_budgets(3, 4 * 1024 * 1024, 4 * 1024 * 1024, 4 * 1024 * 1024);
+        let opts = RenderOpts::export(64, 64);
+        for frame in 0..8 {
+            comp.render(&film, &store, SCENE, frame, &opts)
+                .expect("render");
+            assert!(
+                comp.cache_stats().frames <= 3,
+                "the frame count bound holds at frame {frame}"
+            );
+        }
+        assert_eq!(comp.cache_stats().frames, 3);
+    }
+
+    #[test]
     fn the_second_render_of_a_frame_comes_from_the_cache() {
         let (mut film, mut store, _engine, mut comp) = world();
         let id = square(&mut film, &mut store, (0, 0), 4);
@@ -1480,6 +1502,43 @@ mod tests {
         }
         let elapsed = start.elapsed();
         let mean = elapsed / FRAMES;
+        // A stroke's first repaint: the drawing the character is showing on the last frame
+        // changes, the cache invalidates it, and the frame is rendered again.
+        let mut engine = Engine::new();
+        let drawn = film.scenes[0]
+            .plane(character)
+            .expect("character")
+            .drawing_at(FRAMES - 1)
+            .expect("a drawing on the last frame");
+        store
+            .canvas_mut(drawn, Channel::Pencil)
+            .expect("canvas")
+            .take_dirty();
+        let stroke = engine
+            .begin(
+                &mut store,
+                RasterTarget {
+                    drawing: drawn,
+                    channel: Channel::Pencil,
+                },
+                &Brush::pencil(BrushId(1)),
+                Color::BLACK,
+                &Sample::mouse(40.0, 44.0, 0.0),
+            )
+            .expect("begin");
+        engine
+            .extend(&mut store, stroke, &Sample::mouse(220.0, 44.0, 16.0))
+            .expect("extend");
+        let op = engine.finish(&mut store, stroke).expect("finish");
+        comp.invalidate(&op.invalidation().expect("drawing invalidated"));
+        let at = Instant::now();
+        comp.render_into(&film, &store, SCENE, FRAMES - 1, &opts, &mut frame)
+            .expect("repaint");
+        let stroke_repaint = at.elapsed();
+        let at = Instant::now();
+        comp.render_into(&film, &store, SCENE, FRAMES - 1, &opts, &mut frame)
+            .expect("cache hit");
+        let cache_hit = at.elapsed();
         let mut sorted = times.clone();
         sorted.sort_unstable();
         let p95 = sorted[sorted.len() * 95 / 100];
@@ -1498,6 +1557,7 @@ mod tests {
             stats.hits,
             stats.misses,
         );
+        println!("stroke first repaint: {stroke_repaint:?}; cached repaint: {cache_hit:?}");
         assert!(
             mean < Duration::from_millis(20),
             "mean frame time {mean:?} is over the 20 ms budget"
