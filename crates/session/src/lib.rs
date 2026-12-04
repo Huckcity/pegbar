@@ -1349,6 +1349,78 @@ mod tests {
     }
 
     #[test]
+    fn a_fill_stays_inside_a_closed_outline() {
+        let mut session = session();
+        let id = session.new_drawing(None).expect("drawing");
+        session
+            .set_exposure(SCENE, PLANE, 0, 12, Some(id))
+            .expect("expose");
+        // A stroke is a path of samples, so a square is four dense sides rather than five points:
+        // five samples are five dots, and a fill walks straight between them.
+        let mut path: Vec<(f32, f32)> = Vec::new();
+        for x in (10..=50).step_by(2) {
+            path.push((x as f32, 10.0));
+        }
+        for y in (10..=50).step_by(2) {
+            path.push((50.0, y as f32));
+        }
+        for x in (10..=50).rev().step_by(2) {
+            path.push((x as f32, 50.0));
+        }
+        for y in (10..=50).rev().step_by(2) {
+            path.push((10.0, y as f32));
+        }
+        path.push((10.0, 10.0));
+        draw(&mut session, id, &path);
+        // Is the outline really closed in the raster? Count the perimeter pixels that carry ink.
+        let outline = session
+            .render_frame(SCENE, 0, &RenderOpts::export(64, 64))
+            .expect("render")
+            .to_vec();
+        let mut inked = 0;
+        let mut perimeter = 0;
+        for (x, y) in (10..=50)
+            .flat_map(|x| [(x, 10u32), (x, 50u32)])
+            .chain((10..=50).flat_map(|y| [(10u32, y), (50u32, y)]))
+        {
+            perimeter += 1;
+            let i = (y as usize * 64 + x as usize) * 4;
+            if outline[i + 3] >= 32 {
+                inked += 1;
+            }
+        }
+        assert_eq!(
+            inked, perimeter,
+            "the outline is closed before the fill ({inked} of {perimeter} perimeter pixels carry ink)"
+        );
+        session
+            .fill(
+                RasterTarget {
+                    drawing: id,
+                    channel: Channel::Pencil,
+                },
+                Point::new(30.0, 30.0),
+                Color::rgb(255, 0, 0),
+                &FillOpts::default(),
+            )
+            .expect("fill");
+        let opts = RenderOpts::export(64, 64);
+        let filled = session
+            .render_frame(SCENE, 0, &opts)
+            .expect("render")
+            .to_vec();
+        let inside = (30 * 64 + 30) * 4;
+        assert_eq!(&filled[inside..inside + 3], &[255, 0, 0], "the fill is red inside");
+        // The corner of the field is outside the outline: a fill that reaches it has flooded.
+        let outside = (2 * 64 + 2) * 4;
+        assert_ne!(
+            &filled[outside..outside + 3],
+            &[255, 0, 0],
+            "the fill left the outline and flooded the sheet"
+        );
+    }
+
+    #[test]
     fn a_scene_can_be_added_and_removed_and_the_film_stays_valid() {
         let mut session = session();
         let second = session
