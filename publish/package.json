@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "wrangler dev --local --port 8787",
     "test": "node --test test/*.test.mjs",
-    "check": "node --check src/index.js && node --check src/licence.js && node --check src/stripe.js && node --check src/db.js && node --check src/email.js && node --check src/pages.js && node --check src/util.js && node --check test/licence.test.mjs && node --check test/stripe.test.mjs && node --check test/purchase.test.mjs && node --check test/isolation.test.mjs && node --check test/d1.mjs && node --check test/helpers.mjs && node --check tools/stripe-proxy.mjs && node --check tools/verify-engine.mjs && node --check tools/sandbox-pay.mjs && node --check tools/read-key-email.mjs && bash -n tools/sandbox-tunnel.sh"
+    "check": "node --check src/index.js && node --check src/licence.js && node --check src/stripe.js && node --check src/db.js && node --check src/email.js && node --check src/pages.js && node --check src/util.js && node --check test/licence.test.mjs && node --check test/stripe.test.mjs && node --check test/purchase.test.mjs && node --check test/isolation.test.mjs && node --check test/proxy.test.mjs && node --check test/d1.mjs && node --check test/helpers.mjs && node --check tools/stripe-proxy.mjs && node --check tools/verify-engine.mjs && node --check tools/sandbox-pay.mjs && node --check tools/read-key-email.mjs && bash -n tools/sandbox-tunnel.sh"
   },
   "devDependencies": {
     "wrangler": "4.171.0"

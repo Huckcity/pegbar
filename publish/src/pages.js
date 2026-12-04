@@ -56,10 +56,21 @@ ${body}
 </html>`;
 }
 
+/** Only a Stripe-hosted payment link is rendered as a buy button. */
+function stripeLink(value) {
+  try {
+    const url = new URL(String(value || ""));
+    if (url.protocol !== "https:" || url.hostname !== "buy.stripe.com") return "";
+    return url.href;
+  } catch {
+    return "";
+  }
+}
+
 /** The Worker's own small shop front. The product page can link straight to the payment links. */
 export function landingPage(env) {
-  const pro = String(env.PAYMENT_LINK_PRO || "");
-  const studio = String(env.PAYMENT_LINK_STUDIO || "");
+  const pro = stripeLink(env.PAYMENT_LINK_PRO);
+  const studio = stripeLink(env.PAYMENT_LINK_STUDIO);
   const direct = pro || studio
     ? `<div class="card">
   <h2>Buy with a card</h2>
@@ -111,6 +122,7 @@ ${direct}
 }
 
 function statusLine(licence) {
+  if (licence.revoked_unix) return `<p class="bad">This licence was refunded or disputed on ${htmlEscape(utcDay(licence.revoked_unix))}. Its key no longer unlocks the paid features.</p>`;
   if (licence.status === "cancelled") return `<p class="bad">This licence was cancelled on ${htmlEscape(utcDay(licence.expires_unix))}. Its key no longer unlocks the paid features.</p>`;
   if (licence.status === "past_due") return `<p class="bad">The last payment did not go through. The key works until ${htmlEscape(utcDay(licence.expires_unix))}; update the card to keep it.</p>`;
   if (licence.expires_unix === null) return `<p class="muted">Pro, no expiry.</p>`;
@@ -125,7 +137,7 @@ export function claimPage({ licence, key, claimed, message }) {
     ? `<pre class="key" id="licence-key">${htmlEscape(key)}</pre>
 <p class="muted">This key is shown once. Copy it now; if you lose it, ask for it again below.</p>`
     : ended
-      ? `<p class="muted">There is no key to show because this licence has ended. <a href="/licence">Ask for the last key</a> if you need it for your records.</p>`
+      ? `<p class="muted">There is no key to show because this licence has ended.</p>`
       : `<p>This key was already shown once. If you need it again, enter the email you paid with and we will send it.</p>`;
   return {
     title,
@@ -147,6 +159,46 @@ ${keyBlock}
 </div>
 <h2>Using the key</h2>
 <p>Open Pegbar, choose Licence, and paste the key. It is checked on your own machine, so it keeps working offline until the date shown.</p>`,
+    ),
+  };
+}
+
+/**
+ * The page Stripe redirects to. The session id arrives in the fragment, which browsers
+ * never send in an HTTP request, and a tiny nonce'd script POSTs it to /api/claim.
+ * That keeps the bearer capability out of the Worker's request logs and tail consumer.
+ */
+export function claimBootPage(nonce) {
+  const script = `(async () => {
+  const view = document.getElementById("view");
+  const match = location.hash.match(/^#session_id=(cs_(?:test|live)_[A-Za-z0-9]{10,200})$/);
+  history.replaceState(null, "", "/claim");
+  if (!match) {
+    view.textContent = "This claim link is missing its checkout session. Open the link from your payment confirmation.";
+    return;
+  }
+  try {
+    const response = await fetch("/api/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ session_id: match[1] }),
+    });
+    document.open();
+    document.write(await response.text());
+    document.close();
+  } catch (error) {
+    view.textContent = "We could not read your purchase. Try again in a minute.";
+  }
+})();`;
+  return {
+    title: "Your Pegbar licence",
+    csp: `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+    html: page(
+      "Your Pegbar licence",
+      `<h1>Your Pegbar licence</h1>
+<p id="view" class="lede">Reading your purchase…</p>
+<noscript><p>This page needs JavaScript to read the checkout session. Open the link from your payment confirmation again, or <a href="/licence">ask for your key by email</a>.</p></noscript>
+<script nonce="${htmlEscape(nonce)}">${script}</script>`,
     ),
   };
 }

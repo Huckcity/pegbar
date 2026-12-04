@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS licences (
   stripe_session_id TEXT NOT NULL UNIQUE,
   stripe_subscription_id TEXT UNIQUE,
   stripe_customer_id TEXT,
+  stripe_payment_intent_id TEXT,
+  stripe_invoice_id TEXT,
+  revoked_unix INTEGER,
   checkout_email TEXT NOT NULL,
   claimed_unix INTEGER,
   emailed_revision TEXT,
@@ -33,6 +36,9 @@ CREATE TABLE IF NOT EXISTS licences (
 CREATE INDEX IF NOT EXISTS licences_account ON licences (account_id);
 CREATE INDEX IF NOT EXISTS licences_email ON licences (checkout_email);
 CREATE INDEX IF NOT EXISTS licences_subscription ON licences (stripe_subscription_id);
+CREATE INDEX IF NOT EXISTS licences_payment_intent ON licences (stripe_payment_intent_id);
+CREATE INDEX IF NOT EXISTS licences_invoice ON licences (stripe_invoice_id);
+CREATE INDEX IF NOT EXISTS licences_revoked ON licences (revoked_unix);
 
 -- Fixed-window counters. One row per route + caller, reset when the window ends.
 CREATE TABLE IF NOT EXISTS rate_limits (

@@ -72,9 +72,10 @@ export async function recordPurchase(db, purchase, accountId, now) {
       `INSERT INTO licences (
          id, account_id, tier, seats, status, issued_unix, expires_unix,
          stripe_session_id, stripe_subscription_id, stripe_customer_id,
+         stripe_payment_intent_id, stripe_invoice_id, revoked_unix,
          checkout_email, claimed_unix, emailed_revision, last_email_id,
          cancel_at_period_end, updated_unix
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, ?, ?)
        ON CONFLICT (stripe_session_id) DO UPDATE SET
          seats = CASE WHEN licences.status = 'cancelled' THEN licences.seats ELSE excluded.seats END,
          status = CASE WHEN licences.status = 'cancelled' THEN 'cancelled' ELSE excluded.status END,
@@ -87,6 +88,8 @@ export async function recordPurchase(db, purchase, accountId, now) {
          END,
          stripe_subscription_id = COALESCE(excluded.stripe_subscription_id, licences.stripe_subscription_id),
          stripe_customer_id = COALESCE(excluded.stripe_customer_id, licences.stripe_customer_id),
+         stripe_payment_intent_id = COALESCE(licences.stripe_payment_intent_id, excluded.stripe_payment_intent_id),
+         stripe_invoice_id = COALESCE(licences.stripe_invoice_id, excluded.stripe_invoice_id),
          cancel_at_period_end = CASE WHEN licences.status = 'cancelled' THEN 0 ELSE excluded.cancel_at_period_end END,
          updated_unix = excluded.updated_unix
        RETURNING *`,
@@ -102,6 +105,8 @@ export async function recordPurchase(db, purchase, accountId, now) {
       purchase.sessionId,
       purchase.subscriptionId || null,
       purchase.customerId || null,
+      purchase.paymentIntentId || null,
+      purchase.invoiceId || null,
       purchase.email,
       purchase.cancelAtPeriodEnd ? 1 : 0,
       now,
@@ -171,6 +176,62 @@ export async function cancelSubscription(db, subscriptionId, now) {
     .first();
 }
 
+/**
+ * A refund or chargeback. The row is marked revoked and any key signed from it from
+ * now on is already expired. An already-issued perpetual key cannot be recalled
+ * offline; the README records that residual risk.
+ */
+export async function revokeLicenceByPaymentIntent(db, paymentIntentId, now) {
+  if (!paymentIntentId) return null;
+  return db
+    .prepare(
+      `UPDATE licences
+       SET status = 'cancelled', revoked_unix = ?,
+           expires_unix = CASE
+             WHEN expires_unix IS NULL OR expires_unix > ? THEN ?
+             ELSE expires_unix
+           END,
+           cancel_at_period_end = 0, updated_unix = ?
+       WHERE stripe_payment_intent_id = ? AND revoked_unix IS NULL
+       RETURNING *`,
+    )
+    .bind(now, now - 1, now - 1, now, paymentIntentId)
+    .first();
+}
+
+export async function revokeLicenceBySubscription(db, subscriptionId, now) {
+  if (!subscriptionId) return null;
+  return db
+    .prepare(
+      `UPDATE licences
+       SET status = 'cancelled', revoked_unix = ?,
+           expires_unix = CASE
+             WHEN expires_unix IS NULL OR expires_unix > ? THEN ?
+             ELSE expires_unix
+           END,
+           cancel_at_period_end = 0, updated_unix = ?
+       WHERE stripe_subscription_id = ? AND revoked_unix IS NULL
+       RETURNING *`,
+    )
+    .bind(now, now - 1, now - 1, now, subscriptionId)
+    .first();
+}
+
+/** A failed renewal: the key still runs to its signed period end, then stops. */
+export async function markInvoiceFailed(db, subscriptionId, now) {
+  if (!subscriptionId) return null;
+  return db
+    .prepare(
+      `UPDATE licences
+       SET status = CASE WHEN status = 'cancelled' THEN 'cancelled' ELSE 'past_due' END,
+           updated_unix = ?
+       WHERE stripe_subscription_id = ?
+       RETURNING *`,
+    )
+    .bind(now, subscriptionId)
+    .first();
+}
+
 /** Claim the one-time display. Returns false when someone already claimed it. */
 export async function claimLicence(db, licenceId, now) {
   const row = await db
@@ -189,6 +250,41 @@ export function revisionOf(licence) {
   return `${licence.tier}:${licence.seats}:${licence.expires_unix ?? "none"}:${licence.status}`;
 }
 
+/**
+ * Atomically take the right to email this revision. Two concurrent webhook deliveries
+ * see the same licence; only the one whose UPDATE matches sends the message.
+ */
+export async function claimEmailRevision(db, licenceId, revision, now) {
+  const row = await db
+    .prepare(
+      `UPDATE licences SET emailed_revision = ?, updated_unix = ?
+       WHERE id = ? AND (emailed_revision IS NULL OR emailed_revision <> ?)
+       RETURNING *`,
+    )
+    .bind(revision, now, licenceId, revision)
+    .first();
+  return row || null;
+}
+
+/** Give the claim back when the provider refused the message, so a retry can send. */
+export async function releaseEmailRevision(db, licenceId, revision, now) {
+  await db
+    .prepare(
+      `UPDATE licences SET emailed_revision = NULL, updated_unix = ?
+       WHERE id = ? AND emailed_revision = ?`,
+    )
+    .bind(now, licenceId, revision)
+    .run();
+}
+
+export async function recordEmailMessage(db, licenceId, messageId, now) {
+  await db
+    .prepare(`UPDATE licences SET last_email_id = ?, updated_unix = ? WHERE id = ?`)
+    .bind(messageId || null, now, licenceId)
+    .run();
+}
+
+/** Used by the resend path, which deliberately sends a new copy of an existing key. */
 export async function markEmailed(db, licenceId, revision, messageId, now) {
   await db
     .prepare(
@@ -205,6 +301,12 @@ export async function markEmailed(db, licenceId, revision, messageId, now) {
  * { limited, retryAfter }.
  */
 export async function rateLimit(db, bucket, limit, windowSeconds, now) {
+  const row = await rateLimitHit(db, bucket, windowSeconds, now);
+  return { limited: row.count > limit, retryAfter: row.retryAfter };
+}
+
+/** Increment one fixed-window bucket and return its new count. */
+export async function rateLimitHit(db, bucket, windowSeconds, now) {
   const window = Math.floor(now / windowSeconds);
   const key = `${bucket}:${window}`;
   const expires = (window + 1) * windowSeconds;
@@ -217,14 +319,20 @@ export async function rateLimit(db, bucket, limit, windowSeconds, now) {
     )
     .bind(key, expires)
     .first();
-  const count = Number(row?.count || 1);
   const retryAfter = Math.max(1, Number(row?.expires_unix || expires) - now);
   // Keep the table from growing forever without a cron. A rare delete is enough.
   const chance = crypto.getRandomValues(new Uint8Array(1))[0];
   if (chance < 3) {
     await db.prepare("DELETE FROM rate_limits WHERE expires_unix < ?").bind(now).run();
   }
-  return { limited: count > limit, retryAfter };
+  return { count: Number(row?.count || 1), retryAfter };
+}
+
+/** Read the current window's count without counting an attempt. */
+export async function rateLimitCount(db, bucket, windowSeconds, now) {
+  const key = `${bucket}:${Math.floor(now / windowSeconds)}`;
+  const row = await db.prepare("SELECT count FROM rate_limits WHERE bucket = ?").bind(key).first();
+  return Number(row?.count || 0);
 }
 
 /**
