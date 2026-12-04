@@ -1,0 +1,271 @@
+{
+  "format": 1,
+  "name": "Pegbar starter library",
+  "version": "1.0.0",
+  "licence": "CC0-1.0",
+  "brushes": [
+    {
+      "id": "hard-pencil",
+      "name": "Hard pencil",
+      "licence": "CC0-1.0",
+      "path": "brushes/hard-pencil.json",
+      "defaultColor": "#2b2a27",
+      "blurb": "A sharp HB: crisp at the point, a little tooth on the edge."
+    },
+    {
+      "id": "soft-pencil",
+      "name": "Soft pencil",
+      "licence": "CC0-1.0",
+      "path": "brushes/soft-pencil.json",
+      "defaultColor": "#3b3833",
+      "blurb": "A 4B that blooms under pressure and leaves a soft grey shoulder."
+    },
+    {
+      "id": "non-photo-blue",
+      "name": "Non-photo-blue roughing pencil",
+      "licence": "CC0-1.0",
+      "path": "brushes/non-photo-blue.json",
+      "defaultColor": "#78b9dd",
+      "blurb": "The blue that disappears from a photocopy, for roughs under the clean line."
+    },
+    {
+      "id": "technical-pen",
+      "name": "Technical pen",
+      "licence": "CC0-1.0",
+      "path": "brushes/technical-pen.json",
+      "defaultColor": "#111111",
+      "blurb": "A fixed-width 0.3 pen for clean-up, borders and lettering guides."
+    },
+    {
+      "id": "brush-pen",
+      "name": "Brush pen",
+      "licence": "CC0-1.0",
+      "path": "brushes/brush-pen.json",
+      "defaultColor": "#1a1714",
+      "blurb": "A flexible nib that swells on the downstroke and tapers on the lift."
+    },
+    {
+      "id": "charcoal",
+      "name": "Charcoal",
+      "licence": "CC0-1.0",
+      "path": "brushes/charcoal.json",
+      "defaultColor": "#33312e",
+      "blurb": "A broken stick: broad, dry and darker where the hand lingers."
+    },
+    {
+      "id": "chalk",
+      "name": "Chalk",
+      "licence": "CC0-1.0",
+      "path": "brushes/chalk.json",
+      "defaultColor": "#9a9388",
+      "blurb": "A pale, crumbly stick for texture, highlights and rubbing."
+    },
+    {
+      "id": "marker",
+      "name": "Marker",
+      "licence": "CC0-1.0",
+      "path": "brushes/marker.json",
+      "defaultColor": "#d9772f",
+      "blurb": "A broad chisel tip that lays a flat translucent band without build-up."
+    },
+    {
+      "id": "airbrush",
+      "name": "Airbrush",
+      "licence": "CC0-1.0",
+      "path": "brushes/airbrush.json",
+      "defaultColor": "#5a6b7a",
+      "blurb": "A wide, faint cone for gradients, glows and soft shading."
+    },
+    {
+      "id": "watercolour",
+      "name": "Watercolour",
+      "licence": "CC0-1.0",
+      "path": "brushes/watercolour.json",
+      "defaultColor": "#4d7fa6",
+      "blurb": "A loaded mop: uneven edges, a pale wash and a dark settling edge."
+    },
+    {
+      "id": "smudge",
+      "name": "Smudge",
+      "licence": "CC0-1.0",
+      "path": "brushes/smudge.json",
+      "defaultColor": "#6b6259",
+      "blurb": "A soft blender that drags existing pigment instead of adding new colour."
+    },
+    {
+      "id": "kneaded-eraser",
+      "name": "Kneaded eraser",
+      "licence": "CC0-1.0",
+      "path": "brushes/kneaded-eraser.json",
+      "defaultColor": "#000000",
+      "blurb": "A soft putty eraser: lifts a little at a time and never tears the tooth."
+    },
+    {
+      "id": "vinyl-eraser",
+      "name": "Vinyl eraser",
+      "licence": "CC0-1.0",
+      "path": "brushes/vinyl-eraser.json",
+      "defaultColor": "#000000",
+      "blurb": "A hard block for a clean, decisive hole in the drawing."
+    },
+    {
+      "id": "pencil-eraser",
+      "name": "Pencil eraser",
+      "licence": "CC0-1.0",
+      "path": "brushes/pencil-eraser.json",
+      "defaultColor": "#000000",
+      "blurb": "The small eraser on the end of the pencil: precise, pressure-sensitive."
+    },
+    {
+      "id": "fine-liner",
+      "name": "Fine liner",
+      "licence": "CC0-1.0",
+      "path": "brushes/fine-liner.json",
+      "defaultColor": "#0b0b0b",
+      "blurb": "A 0.1 line for details, cross-hatching and tiny lettering."
+    },
+    {
+      "id": "dry-brush",
+      "name": "Dry brush",
+      "licence": "CC0-1.0",
+      "path": "brushes/dry-brush.json",
+      "defaultColor": "#4a4038",
+      "blurb": "A starved bristle brush: skips, streaks and catches only the peaks."
+    }
+  ],
+  "papers": [
+    {
+      "id": "plain",
+      "name": "Studio plain",
+      "licence": "CC0-1.0",
+      "path": "papers/plain.png",
+      "paperId": 1,
+      "width": 512,
+      "height": 512,
+      "tileable": true,
+      "baseColor": "#f6f1e6",
+      "blurb": "A warm, almost smooth sheet for pencil tests and clean line work."
+    },
+    {
+      "id": "toothy",
+      "name": "Toothy watercolour",
+      "licence": "CC0-1.0",
+      "path": "papers/toothy.png",
+      "paperId": 2,
+      "width": 512,
+      "height": 512,
+      "tileable": true,
+      "baseColor": "#efe8d8",
+      "blurb": "A rough cold-press surface that breaks crayon, charcoal and dry brush."
+    },
+    {
+      "id": "laid",
+      "name": "Laid cartridge",
+      "licence": "CC0-1.0",
+      "path": "papers/laid.png",
+      "paperId": 3,
+      "width": 512,
+      "height": 512,
+      "tileable": true,
+      "baseColor": "#f2ebdd",
+      "blurb": "Ruled laid lines with heavier chain lines, for storyboard and lettering."
+    },
+    {
+      "id": "blueprint",
+      "name": "Blueprint grid",
+      "licence": "CC0-1.0",
+      "path": "papers/blueprint.png",
+      "paperId": 4,
+      "width": 512,
+      "height": 512,
+      "tileable": true,
+      "baseColor": "#1f4e79",
+      "blurb": "A cyan grid on blue stock for camera plots, field guides and plans."
+    }
+  ],
+  "palettes": [
+    {
+      "id": "pencil-test",
+      "name": "Pencil test",
+      "licence": "CC0-1.0",
+      "path": "palettes/pencil-test.json",
+      "paletteId": 1,
+      "blurb": "Graphite, non-photo blue and a red construction pencil for roughs."
+    },
+    {
+      "id": "cel-paint",
+      "name": "Cel paint",
+      "licence": "CC0-1.0",
+      "path": "palettes/cel-paint.json",
+      "paletteId": 2,
+      "blurb": "Flat animation paint: skin, hair, shirt, trousers and their shadows."
+    },
+    {
+      "id": "storyboard",
+      "name": "Storyboard",
+      "licence": "CC0-1.0",
+      "path": "palettes/storyboard.json",
+      "paletteId": 3,
+      "blurb": "Card white, graphite, blue pencil, red marker and three greys."
+    },
+    {
+      "id": "blueprint",
+      "name": "Blueprint",
+      "licence": "CC0-1.0",
+      "path": "palettes/blueprint.json",
+      "paletteId": 4,
+      "blurb": "White and cyan lines on blueprint blue, with a revision red."
+    },
+    {
+      "id": "pastel-wash",
+      "name": "Pastel wash",
+      "licence": "CC0-1.0",
+      "path": "palettes/pastel-wash.json",
+      "paletteId": 5,
+      "blurb": "Soft peach, rose, lavender, sky and sage for gentle colour scripts."
+    },
+    {
+      "id": "ink-and-wash",
+      "name": "Ink and wash",
+      "licence": "CC0-1.0",
+      "path": "palettes/ink-and-wash.json",
+      "paletteId": 6,
+      "blurb": "Black ink, warm and cool greys, sepia, indigo and ochre washes."
+    }
+  ],
+  "templates": [
+    {
+      "id": "bouncing-ball",
+      "name": "Bouncing ball practice sheet",
+      "licence": "CC0-1.0",
+      "path": "templates/bouncing-ball.pegbar",
+      "frames": 24,
+      "fps": 12,
+      "width": 1920,
+      "height": 1080,
+      "blurb": "Twelve sheets on twos, a ground line, a dashed bounce path and the ball positions marked."
+    },
+    {
+      "id": "walk-cycle",
+      "name": "Walk cycle sheet",
+      "licence": "CC0-1.0",
+      "path": "templates/walk-cycle.pegbar",
+      "frames": 16,
+      "fps": 12,
+      "width": 1920,
+      "height": 1080,
+      "blurb": "Eight sheets on twos, a ground line, centre line and a construction figure to start from."
+    },
+    {
+      "id": "title-card",
+      "name": "Title card",
+      "licence": "CC0-1.0",
+      "path": "templates/title-card.pegbar",
+      "frames": 48,
+      "fps": 24,
+      "width": 1920,
+      "height": 1080,
+      "blurb": "A hand-lettered PEGBAR title that writes itself on over two seconds, with a ruled card and a slow push-in."
+    }
+  ]
+}

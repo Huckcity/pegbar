@@ -6,21 +6,25 @@ from the next actions. Do not re-plan from scratch.
 ## Now
 
 - **Milestone:** M1, "First film". Gate: end of day 1, 4 Dec 2026.
-- **Phase:** wave 1 is running (eight workstreams on their own worktrees).
-- **Showcase:** piece 1 (the bouncing ball) is `good`, made in the deployed build. Pieces 2 to 8
-  have journeys written and waiting for the interface's controls.
+- **Phase:** wave 1 is landing. Merged: `paper`, `camera`, `library`. Still running: `ink`,
+  `files`, `studio`, `site`, `publish`, and a cold-user pass.
+- **Showcase:** piece 1 (the bouncing ball) is `good`. Pieces 2 to 8 have journeys written and
+  waiting for the interface's controls.
 
 ## What works
 
-The walking skeleton, end to end, in a real browser and on a deployed URL:
+The spine, end to end, in a real browser and on a deployed URL:
 
-- **Engines** (Rust, 148 tests, clippy clean): `paper`, `sheet`, `camera`, `ink`, `sound`,
-  `files`, `session`. See `docs/WORKSTREAMS.md` for what each owns.
-- **Browser boundary:** `pegbar-wasm` builds for `wasm32-unknown-unknown` (1.6 MB, 499 KB
+- **Engines** (Rust): `paper`, `sheet`, `camera`, `ink`, `sound`, `files`, `session`. The paper
+  crate now stores tiled canvases, the full brush set and real selection; the camera crate reads
+  tiles, caches per plane and channel, and invalidates precisely.
+- **Browser boundary:** `pegbar-wasm` builds for `wasm32-unknown-unknown` (1.68 MB, 508 KB
   gzipped).
 - **Application:** `app/` draws on the light table with real pointer events, flips, plays,
-  undoes, saves, opens and exports; 563 KB gzipped with the engine.
+  undoes, saves, opens and exports; 588 KB gzipped with the engine.
 - **Command line:** `pegbar new|info|list|validate|export`.
+- **Library:** `library/` has 16 brushes, 4 papers, 6 palettes and 3 real `.pegbar` templates,
+  all CC0, all loading through the engine (`node library/tools/check.mjs --strict`).
 - **Journey rig:** `journeys/run.mjs` drives the built application (or a deployed one with
   `PEGBAR_URL`) and updates `docs/SHOWCASE.md`. `journeys/feel.mjs` measures the charter's feel
   budgets.
@@ -31,39 +35,51 @@ The walking skeleton, end to end, in a real browser and on a deployed URL:
 
 ## What the feel check says
 
-`node journeys/feel.mjs`, against the spine build:
+`node journeys/feel.mjs` against main, with `paper` and `camera` merged:
 
 | Budget | Measured | Limit |
 |---|---|---|
-| Cold start to a ready light table | 147 ms | 2500 ms |
-| Pointer down to the stroke on screen | 249 ms | 50 ms |
-| New sheet | 596 ms | 80 ms |
-| Undo a stroke | 603 ms | 60 ms |
-| Playback frames in two seconds | 4 | 48 |
-| GIF export of 61 frames at 960x540 | 3.8 s | 7.6 s |
-| Application and engine, gzipped | 563 KB | 3500 KB |
+| Cold start to a ready light table | 123 ms | 2500 ms |
+| Pointer down to the stroke on screen | 23 ms | 50 ms |
+| New sheet | 50 ms | 80 ms |
+| Undo a stroke | 45 ms | 60 ms |
+| Playback frames in two seconds | 48 | 40 |
+| GIF export of 61 frames at 960x540 | 915 ms | 7625 ms |
+| Application and engine, gzipped | 588 KB | 3500 KB |
 
-Four budgets are missed and the fixes are owned: the compositor reads whole drawings and samples
-every output pixel (camera), a stroke snapshots the whole canvas (paper), and the interface
-converts every pixel in JavaScript on each repaint and re-fetches the whole document on each
-change (studio). All three were told the numbers.
+Every budget holds. The compositor was the whole cost: before it landed the same script measured
+242 ms, 615 ms, 634 ms and 4 frames. The interface's paint path is not a bottleneck, and the
+interface workstream has been told not to regress these numbers.
+
+## Open merges and contract work
+
+- **`contract/ink` branch** (`ff5397b`): Ink's approved proposals are applied to
+  `crates/pegbar-core/src/traits.rs` — `FillStyle` on `FillOpts`, `FillRun` with `Ink::fill_run`,
+  and `Ink::recolour_near`. Main deliberately stays on the old traits so it keeps compiling; the
+  branch merges once `ink` implements the two methods. Then wire `session` and `pegbar-wasm` to
+  `fill_run` and `recolour_near`.
+- **Deferred contract:** a palette per plane (Ink's proposal 2) is for the milestone that needs
+  piece 12; the likely shape is `Plane.palette: Option<PaletteId>` with `Film.palettes`.
+- **Main's CI is red until `files` merges.** `crates/files` fails
+  `cargo clippy --workspace --all-targets -- -D warnings` from the spine commit: `add_drawing`
+  takes 9 arguments, and four test helpers (`PLANE`, `stroked`, `alpha_at`, `render`) are dead.
+  The `files` workstream owns that crate and has the list.
+- **`RenderOpts.paper` is not composited yet** (camera's note): paper stock in exports is an M2
+  item.
+- Wave 1's worktrees are `~/unpane/streams/sjg7qk/worktrees/<name>` on branches `wave1/<name>`.
 
 ## What each workstream is doing
 
 See `docs/WORKSTREAMS.md`. Wave 1: `paper`, `camera`, `files`, `ink`, `studio`, `library`,
 `site`, `publish`. Wave 2: `sheet`, `sound`. Wave 4: `script`.
 
-## Open merges
-
-None yet; wave 1's worktrees are `~/unpane/streams/sjg7qk/worktrees/<name>` on branches
-`wave1/<name>`.
-
 ## Next three actions
 
-1. Merge wave 1 worktree by worktree, reviewing each diff, then rebuild and run every journey and
-   the feel check on main.
+1. Merge `ink`, `files`, `studio`, `site` and `publish` as they land, wiring `session` and the
+   wasm boundary to the new fill and recolour methods, then run every journey and the feel check
+   on main.
 2. Ship M1: deploy the application and the product page, prove the sandbox purchase, make the
-   repository public, tag `v0.1.0`, run a cold-user pass.
+   repository public, tag `v0.1.0`, fold in the cold-user pass.
 3. Start wave 2 (`sheet`, `sound`) on whatever the M1 gate shows is furthest from good.
 
 ## Approvals Adam owes
