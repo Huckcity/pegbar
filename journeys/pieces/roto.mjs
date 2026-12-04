@@ -72,7 +72,9 @@ export default {
         28,
       );
       await h.stroke(points, { steps: 3 });
-      await h.hold(frame.len - 1);
+      // A reference frame is one film frame here, and the hold control adds at least one frame,
+      // so there is nothing to hold.
+      if (frame.len > 1) await h.hold(frame.len - 1);
     }
 
     const film = await h.film();
@@ -114,13 +116,19 @@ export default {
 
 /**
  * Where the reference's figure is on the light table, in film pixels. The reference is a dark
- * frame with one warm figure in it, so the figure is the only place on the table where red
- * exceeds blue by a wide margin, whatever the paper does to the colour.
+ * frame with one warm figure in it, so the figure is where red exceeds blue by a wide margin,
+ * whatever the paper does to the colour. Only ink that is still warm four pixels away counts,
+ * which leaves out the light table's thin field guide and peg bar and keeps the solid figure.
  */
 function referenceFigure(h) {
   return h.page.evaluate(() => {
     const canvas = document.querySelector('[data-testid="light-table"]');
     const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+    const warm = (x, y) => {
+      if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return false;
+      const i = (y * canvas.width + x) * 4;
+      return data[i + 3] > 100 && data[i] - data[i + 2] > 60;
+    };
     let minX = canvas.width;
     let maxX = -1;
     let minY = canvas.height;
@@ -128,8 +136,13 @@ function referenceFigure(h) {
     let count = 0;
     for (let y = 0; y < canvas.height; y += 1) {
       for (let x = 0; x < canvas.width; x += 1) {
-        const i = (y * canvas.width + x) * 4;
-        if (data[i + 3] > 100 && data[i] - data[i + 2] > 60) {
+        if (
+          warm(x, y) &&
+          warm(x - 4, y) &&
+          warm(x + 4, y) &&
+          warm(x, y - 4) &&
+          warm(x, y + 4)
+        ) {
           count += 1;
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;

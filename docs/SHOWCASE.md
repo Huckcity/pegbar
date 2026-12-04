@@ -23,9 +23,9 @@ the released build and worth showing).
 | 11 | A character saying one line, with the mouth shapes on the exposure sheet | M2 | `lipsync` | good |
 | 12 | A paper cut-out scene: a background painted once and held, a camera pan across it | M2 | `cutout` | good |
 | 13 | A looping hand-drawn pattern that boils, exported at 4K | M2 | `boil` | good |
-| 14 | A rotoscope: a video of a hand traced over twenty-four frames | M2 | `roto` | not started |
+| 14 | A rotoscope: a video of a hand traced over twenty-four frames | M2 | `roto` | good |
 | 15 | A film exported as a layered PSD that opens with its planes intact | M2 | `psd` | good |
-| 16 | A 1080p WebM with alpha for a game cutscene | M2 | `webm` | not started |
+| 16 | A 1080p WebM with alpha for a game cutscene | M2 | `webm` | good |
 | 17 | A fifteen-second animated logo made from a template, in my own colours | M3 | `logo` | not started |
 | 18 | A birthday card made from a template and published as a link that plays on a phone | M3 | `card` | not started |
 | 19 | A four-panel comic strip that animates, published to the gallery | M3 | `comic` | not started |

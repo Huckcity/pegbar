@@ -1993,11 +1993,16 @@ const TABLE_PAPER: Color = { r: 242, g: 236, b: 221, a: 255 };
  * How the editor renders a frame: paper behind everything, overlays on, and the light table when
  * it is switched on. The screen render is opaque, so the engine's premultiplied pixels are also
  * straight alpha and need no per-pixel conversion before they reach the canvas.
+ *
+ * The light table asks for the reference planes, because tracing over one is what a reference is
+ * for. A caller that wants a picture of the film rather than of the table passes `false`: the
+ * film strip's thumbnails do, and every export leaves references out on its own.
  */
 function editorRenderOpts(
   film: Film,
   width = film.field.w,
   height = film.field.h,
+  reference = true,
 ): RenderOpts {
   return {
     width,
@@ -2006,7 +2011,7 @@ function editorRenderOpts(
     paper: true,
     onion: state.onion && !state.playing ? { ...state.onionSkin } : null,
     channels: { pencil: true, ink: true, paint: true },
-    reference: false,
+    reference,
     guides: true,
     pegbar: true,
     onlyPlane: null,
@@ -2059,7 +2064,8 @@ export function thumbnailUrl(scene: number, frame: number, drawing: number | nul
     const pixels = engine.renderFrame(
       scene,
       frame,
-      editorRenderOpts(film, width, height),
+      // A thumbnail is a picture of the film, so it leaves a reference out.
+      editorRenderOpts(film, width, height, false),
     );
     const canvas = document.createElement("canvas");
     putPixels(canvas, pixels, width, height);
