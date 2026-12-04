@@ -25,6 +25,74 @@ Release `v0.2.0`. Showcase pieces 9 to 16:
 Already in place from wave 1: the camera engine (keys, easing, tile caches, 136 MiB ceiling), the
 ink and paint set, every export format except audio muxing, video and PSD/OpenRaster import.
 
+## Landed since this file was written
+
+- **Piece 9 is made** (`journeys/pieces/pushin.mjs`, `good`): three planes at different depths, one
+  drawing each held for 720 frames, the camera keyed home and pushed in, and a thirty-second GIF.
+- **The boundary exposes the video muxers.** `WasmMp4Muxer` (H.264 from an `avcC` description, or
+  VP9) and `WasmWebmMuxer` (VP9 with an alpha plane) take encoded frames and audio packets and
+  return the finished file. The browser has no ffmpeg, so the studio encodes with WebCodecs and
+  the engine owns the container; that is pieces 10 and 16.
+- **A plane kind on `SheetOps::add_plane`**, with `addReferencePlane` on the boundary, so the
+  studio can add a reference plane to trace over; that is piece 14.
+- **The camera lane has zoom, rotation and a scrubbable playhead**; a pan needs the two centre
+  sliders the studio workstream is adding, which is what piece 12 waits for.
+- **The studio is adding** APNG, WebP, PSD and OpenRaster export, a 4K export size, PSD and
+  OpenRaster import, and a contrast audit; those are pieces 13 and 15.
+
+## Still to schedule for M2
+
+- **The sound interface**: waveform, tracks, recording, and mouth shapes on the exposure sheet's cue
+  column, once the sound workstream lands. Pieces 10 and 11.
+- **Video in the browser**: decode a video to frames and import them onto a reference plane
+  (piece 14), and WebCodecs encoding for MP4 and WebM (pieces 10 and 16).
+- **A session setter for the film title and the active scene**, so both are saved with the
+  project.
+
+## Interface passes for M2
+
+### Pass A — formats, sizes and contrast (in flight)
+
+APNG, animated WebP, layered PSD and OpenRaster in the format select with the engine's own names
+(`apng`, `webp`, `psd`, `ora`); a double (4K) export size that the free tier refuses and Pro
+allows; PSD and OpenRaster import; a machine contrast audit at 1280×900 and 380×800; and the two
+camera centre sliders (`Camera centre across`, `Camera centre down`) that piece 12 needs.
+
+### Pass B — sound (after the sound workstream lands)
+
+**Goal:** pieces 10 and 11.
+
+1. A sound panel: tracks (add, rename, gain, pan, mute), clips placed against the exposure sheet,
+   and a waveform drawn from the engine's `peaks`.
+2. Playback of the scene's mix in time with the frames, from the engine's chunked mix.
+3. Recording: a record button that captures the microphone into a clip on a scratch track while
+   the film plays. Nothing records without a user gesture, and no automated run may open a
+   microphone.
+4. Import: WAV through the engine; MP3 and OGG decoded in the browser and handed to the engine.
+5. Mouth shapes: the exposure sheet's cue column shows viseme cues (`CueKind::Viseme`), and a
+   "Lip-sync this line" action calls the engine's `lip_sync` for a dialogue cue.
+6. Export with sound: MP4 and WebM carry the mix.
+
+Test ids to provide: `sound-panel`, `track-add`, `track-remove`, `clip-add`, `record`,
+`sound-import`, `waveform`, `lipsync`.
+
+### Pass C — video (the boundary is ready)
+
+**Goal:** pieces 10, 14 and 16.
+
+1. MP4 export: encode each rendered frame with WebCodecs `VideoEncoder` (H.264), collect the
+   chunks, and hand them to `WasmMp4Muxer` with the `avcC` description from the first chunk's
+   metadata. Audio goes through `AudioEncoder` (AAC) when the film has sound.
+2. WebM with alpha: encode the colour frames and the alpha frames as two VP9 streams and hand both
+   to `WasmWebmMuxer.addFrameWithAlpha`.
+3. Video reference import: decode a video file in the browser to frames, add a reference plane
+   with `engine.addReferencePlane`, and import the frames onto it as a sequence. A reference is
+   drawn under the working plane and never in an export.
+4. The export panel offers `mp4` and `webm`; the import panel accepts a video file.
+
+Test ids to provide: `export-format` values `mp4` and `webm`, `import-video`,
+`add-reference-plane`.
+
 ## Brief: sound
 
 **Target:** `crates/sound` only, plus `docs/PROPOSALS.md` for anything it needs from the contract.

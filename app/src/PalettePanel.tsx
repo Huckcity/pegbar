@@ -9,6 +9,21 @@ import { memo, useEffect, useState } from "react";
 import { colorToHex, hexToColor } from "./colour";
 import { addSwatch, removeSwatch, selectSwatch, setColor, setColourHex, useStoreSelector } from "./store";
 
+/**
+ * The studio's working inks, always on the palette even when the film has not saved any of its
+ * own yet. A new film should open with colours to draw with, not an empty row and an Add button.
+ */
+const STARTER_SWATCHES = [
+  { name: "Graphite", hex: "#1c1b18" },
+  { name: "Grease pencil red", hex: "#e2643f" },
+  { name: "Blue pencil", hex: "#4c84d6" },
+  { name: "Green pencil", hex: "#3f9d77" },
+  { name: "Ochre", hex: "#b98d4a" },
+  { name: "Violet", hex: "#7c5cbf" },
+  { name: "Paper", hex: "#f2ecdd" },
+  { name: "White", hex: "#ffffff" },
+] as const;
+
 export const PalettePanel = memo(function PalettePanel() {
   const film = useStoreSelector((s) => s.film);
   const color = useStoreSelector((s) => s.color);
@@ -23,6 +38,7 @@ export const PalettePanel = memo(function PalettePanel() {
   const swatches = film?.palette.swatches ?? [];
   const hex = colorToHex(color);
   const selected = swatches.findIndex((swatch) => colorToHex(swatch.color) === hex);
+  const filmActive = selected >= 0;
 
   return (
     <section className="panel" aria-labelledby="palette-title">
@@ -32,6 +48,26 @@ export const PalettePanel = memo(function PalettePanel() {
       </header>
 
       <div className="swatches" role="group" aria-label="Colour swatches">
+        {STARTER_SWATCHES.map((starter) => {
+          const active = !filmActive && starter.hex === hex;
+          return (
+            <button
+              key={starter.hex}
+              type="button"
+              className={active ? "swatch swatch--active" : "swatch"}
+              style={{ background: starter.hex }}
+              aria-pressed={active}
+              aria-label={`${starter.name}, ${starter.hex}${active ? ", in hand" : ""}`}
+              title={`${starter.name} ${starter.hex}`}
+              onClick={() => {
+                const parsed = hexToColor(starter.hex);
+                if (parsed) setColor(parsed);
+              }}
+            >
+              {active ? <span aria-hidden="true">✓</span> : null}
+            </button>
+          );
+        })}
         {swatches.map((swatch, index) => {
           const swatchHex = colorToHex(swatch.color);
           const active = index === selected;

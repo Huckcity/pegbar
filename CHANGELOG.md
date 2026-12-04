@@ -41,3 +41,21 @@ table on, time them on the exposure sheet, play the film, save it, reopen it and
 
 The camera's moves, sound, the remaining export formats, accounts, the gallery, the desktop
 application and scripting. See `docs/CHARTER.md` for the milestones that bring them.
+
+### What was proven for this release
+
+- **The pieces.** `journeys/run.mjs` makes all eight in the real product, against the deployed
+  build: 8 good, 0 rough, 0 failed.
+- **The feel budgets.** `journeys/feel.mjs` against the deployed build: cold start 715 ms over the
+  network, pointer down to pixels 15 ms, new sheet 55 ms, undo 37 ms, playback 46 frames in two
+  seconds, a 61-frame GIF export in 1.4 s, 699 KB for the application and the engine.
+- **The paid tier.** `journeys/licence-proof.mjs` pastes a key minted by the deployed licence
+  Worker into the studio: the tier changes to Pro, a full-size GIF exports with no mark, and Pro
+  survives a reload. The purchase itself was made in the ALGD Tests sandbox, and a refund was
+  issued to prove revocation.
+- **A first-time user.** A cold-user pass made a thirty-second title card with a camera push-in
+  and exported it. What they found is in `docs/SHOWCASE.md`, and all of it is fixed here.
+- **The parsers.** Six fuzz targets ran for 666 seconds and 4,125,177 executions with no crash.
+- **The paid path.** An independent security review of the licence Worker found two high
+  findings, both fixed: the licence is bound to the payer rather than to whoever started the
+  checkout, and refunds and disputes revoke it.

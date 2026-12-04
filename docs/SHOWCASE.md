@@ -18,7 +18,7 @@ the released build and worth showing).
 | 6 | A twenty-second film of a figure crossing a hill: saved, closed, reopened, exported as a PNG sequence | M1 | `hill` | good |
 | 7 | A pencil test made from scans of paper drawings | M1 | `scans` | good |
 | 8 | A twelve-panel storyboard that plays back as a silent animatic | M1 | `animatic` | good |
-| 9 | A thirty-second title sequence with a camera push-in over three planes | M2 | `pushin` | not started |
+| 9 | A thirty-second title sequence with a camera push-in over three planes | M2 | `pushin` | good |
 | 10 | A sixty-second short film with a sound track, exported as 1080p MP4 | M2 | `short` | not started |
 | 11 | A character saying one line, with the mouth shapes on the exposure sheet | M2 | `lipsync` | not started |
 | 12 | A paper cut-out scene: a background painted once and held, a camera pan across it | M2 | `cutout` | not started |

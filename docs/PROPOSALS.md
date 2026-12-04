@@ -304,3 +304,173 @@ them, and the finished take must be one undo step. The studio starts `start_play
 same frame before the first `push_recording`, which is the "film playing underneath" the brief
 asks for.
 
+## sheet
+
+### 1. Numbering and retired numbers in the film — proposed
+
+`crates/sheet` keeps the numbering scheme and the set of numbers belonging to removed drawings
+in its `Sheet`. That works for one open session, but a new `Sheet` is created when a project is
+reopened, so the choice and the bookkeeping do not travel with the `.pegbar` file. Move both into
+`FilmSettings`, whose changes already revert through `Op::Settings`:
+
+```rust
+/// How drawings are numbered on the exposure sheet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Numbering {
+    /// `1`, `2`, `3`.
+    Plain,
+    /// `A1`, `A2`, `A3`: the plane's column letter and then the number.
+    #[default]
+    Lettered,
+    /// `001`, `002`, `003`.
+    Padded,
+}
+
+pub struct FilmSettings {
+    // Every existing field is unchanged.
+    /// How drawings are numbered when the sheet renumbers them.
+    #[serde(default)]
+    pub numbering: Numbering,
+    /// Numbers of drawings that have been removed while undo can still restore them.
+    #[serde(default)]
+    pub retired_drawing_names: std::collections::BTreeSet<String>,
+}
+```
+
+`FilmSettings::new` sets `numbering: Numbering::default()` and an empty set; `numbering` and the
+set need `pub use crate::model::Numbering;` in `prelude.rs`.
+
+**Why:** the numbering scheme is part of the document, not of one editing session, and the retired
+set is the only way `renumber_drawings` can keep a removed drawing's number free after the drawing
+has left `Film.drawings`. `remove_drawing` and `remove_scene` wrap their retirement in an
+`Op::Settings` snapshot (before/after the set), so undoing the removal restores both the drawing
+and the availability of its number with the same history step.
+
+### 2. The timing operations on `SheetOps` — proposed
+
+The operations are implemented as inherent methods on `Sheet` today, under the frozen trait. The
+session and the wasm bridge call subsystems through the traits, so these signatures belong in
+`SheetOps`. The two scheme accessors are temporarily named `numbering_scheme` and
+`set_numbering_scheme` on the concrete type so these trait names stay free; applying the contract
+replaces them.
+
+```rust
+pub trait SheetOps {
+    // Every existing method is unchanged.
+
+    /// The scheme drawing numbers are written in.
+    fn numbering(&self, film: &Film) -> Numbering;
+    /// Choose the numbering scheme; returns the op that restores the previous one.
+    fn set_numbering(&mut self, film: &mut Film, numbering: Numbering) -> Result<Op>;
+    /// Renumber one plane in `numbering`, in exposure order, skipping retired numbers.
+    fn renumber_drawings_with(
+        &mut self,
+        film: &mut Film,
+        scene: SceneId,
+        plane: PlaneId,
+        numbering: Numbering,
+    ) -> Result<Op>;
+    /// Slide the run starting at `start` by `by` frames without changing the scene's length.
+    fn slip_run(
+        &mut self,
+        film: &mut Film,
+        scene: SceneId,
+        plane: PlaneId,
+        start: u32,
+        by: i32,
+    ) -> Result<Op>;
+    /// Merge the run starting at `start` with the one after it into one hold.
+    fn merge_runs(
+        &mut self,
+        film: &mut Film,
+        scene: SceneId,
+        plane: PlaneId,
+        start: u32,
+    ) -> Result<Op>;
+    /// Split the run starting at `start` at frame `at` into two runs.
+    fn split_run(
+        &mut self,
+        film: &mut Film,
+        scene: SceneId,
+        plane: PlaneId,
+        start: u32,
+        at: u32,
+    ) -> Result<Op>;
+    /// Move the run starting at `start` to another plane.
+    fn move_run(
+        &mut self,
+        film: &mut Film,
+        scene: SceneId,
+        from: PlaneId,
+        start: u32,
+        to: PlaneId,
+    ) -> Result<Op>;
+    /// Cut a scene in two at `at`; returns the new scene and the op that rejoins them.
+    fn insert_cut(
+        &mut self,
+        film: &mut Film,
+        scene: SceneId,
+        at: u32,
+    ) -> Result<(SceneId, Op)>;
+    /// Every finding with its drawing attached (see the next proposal).
+    fn validate_sheet(&self, film: &Film) -> Vec<crate::model::Issue>;
+}
+```
+
+**Why:** the sheet is the timing tool, and every one of these edits is one undo step returning one
+`Op`. `renumber_drawings` keeps its current meaning (the film's chosen scheme); the explicit
+`_with` form lets a script or a menu preview a scheme without changing the document. The studio
+already needs `insert_cut` and the run operations for pieces 6, 8 and 11, and none of them may be
+reached through a concrete `sheet::Sheet` from another subsystem.
+
+### 3. The drawing on `Issue` — proposed
+
+Validation names the scene, plane, frame and drawing a finding is about. The first three fields
+exist; the fourth is folded into `SheetIssue` in `crates/sheet` and into the message of a frozen
+`Issue`:
+
+```rust
+pub struct Issue {
+    // Every existing field is unchanged.
+    /// Where: the drawing, when the finding is about one.
+    #[serde(default)]
+    pub drawing: Option<DrawingId>,
+}
+```
+
+`Film::validate` fills it for a run that shows a drawing not in the film and for an empty run that
+still names one. `#[serde(default)]` keeps every existing project and journal readable. Once this
+is applied, `SheetIssue` can be deleted and `Sheet::validate_sheet` returns `Vec<Issue>`.
+
+**Why:** the studio has to select the exact drawing cell a validator is complaining about, and a
+message string cannot do that. Keeping `Issue` serialisable is required by the journal, the wasm
+bridge and every save round-trip, so this is a field on the existing type, not a parallel type.
+
+## Decisions
+
+The orchestrator applies proposals; this is where each one stands and why.
+
+- **ink 1, 3, 4 — applied.** `FillStyle` on `FillOpts`, `FillRun` with `Ink::fill_run`, and
+  `Ink::recolour_near` are on `crates/pegbar-core/src/traits.rs`, wired through `session` and the
+  wasm boundary (`fillRun`, `recolourNear`).
+- **ink 2 — deferred to the milestone that needs piece 12.** A palette per plane changes the
+  document model for a piece that can be made with the film's palette, so it waits. The likely
+  shape is `Plane.palette: Option<PaletteId>` with `Film.palettes: Vec<Palette>`.
+- **ink 5 — noted.** The texture store arrives with the library's scanned stock.
+- **sheet 1, 2, 3 — applied with the sheet interface, not before.** `crates/sheet` has the work
+  merged and tested (51 tests, including a 400-step property test), but the numbering scheme and
+  the retired numbers live on `Sheet` rather than in `FilmSettings`, the timing operations are
+  inherent methods rather than `SheetOps`, and the drawing is folded into `SheetIssue`. No
+  showcase piece in M2 depends on any of them, and applying the contract without the session and
+  wasm passthroughs would leave the operations just as unreachable. Apply all three in one pass
+  together with the passthroughs, when the exposure sheet gains a numbering choice, run timing and
+  a scene cut.
+- **sound 1, 2, 3 — proposed with working machinery behind them.** The engine already measures
+  levels, decodes MP3 and Ogg, and owns a lifetime-free `Playback`; the proposals add the fields
+  and entry points the contract and the host need. Sound 1 changes a frozen struct, so it waits
+  for the orchestrator; sound 2 and 3 are ordinary wiring in `files` and `session`.
+
+**One consequence of a cut, for whoever builds the sheet interface:** `insert_cut` gives the new
+scene's planes new ids, so the film's active plane still names the old scene's plane. Switching to
+the new scene has to re-pick an active plane, and undoing the cut has to restore the previous one.

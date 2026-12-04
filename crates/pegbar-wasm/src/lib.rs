@@ -309,7 +309,22 @@ impl WasmSession {
     ) -> Result<u32, JsValue> {
         Ok(self
             .inner
-            .add_plane(scene(scene_id), name, index)
+            .add_plane(scene(scene_id), name, PlaneKind::Character, index)
+            .map_err(err)?
+            .0 as u32)
+    }
+
+    /// Add a reference plane: a guide to draw over, never rendered in the film.
+    #[wasm_bindgen(js_name = addReferencePlane)]
+    pub fn add_reference_plane(
+        &mut self,
+        scene_id: u32,
+        name: String,
+        index: Option<usize>,
+    ) -> Result<u32, JsValue> {
+        Ok(self
+            .inner
+            .add_plane(scene(scene_id), name, PlaneKind::Reference, index)
             .map_err(err)?
             .0 as u32)
     }
@@ -894,4 +909,251 @@ impl WasmSession {
 #[wasm_bindgen(js_name = formatVersion)]
 pub fn format_version() -> u32 {
     pegbar_core::FORMAT_VERSION
+}
+
+// ---------------------------------------------------------------------------------------------
+// video muxers
+// ---------------------------------------------------------------------------------------------
+
+/// The SPS and PPS inside an `avcC` decoder configuration record, which is what WebCodecs reports
+/// for an H.264 stream.
+fn split_avcc(description: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let short = || "this is not an avcC decoder configuration record".to_string();
+    // version, profile, compatibility, level, length size, 0xE0 | SPS count.
+    if description.len() < 7 || description[0] != 1 {
+        return Err(short());
+    }
+    let mut at = 6;
+    let mut sps = Vec::new();
+    for _ in 0..usize::from(description[5] & 0x1f) {
+        if at + 2 > description.len() {
+            return Err(short());
+        }
+        let len = usize::from(u16::from_be_bytes([description[at], description[at + 1]]));
+        at += 2;
+        if at + len > description.len() {
+            return Err(short());
+        }
+        if sps.is_empty() {
+            sps = description[at..at + len].to_vec();
+        }
+        at += len;
+    }
+    if at >= description.len() {
+        return Err(short());
+    }
+    let count = usize::from(description[at]);
+    at += 1;
+    let mut pps = Vec::new();
+    for _ in 0..count {
+        if at + 2 > description.len() {
+            return Err(short());
+        }
+        let len = usize::from(u16::from_be_bytes([description[at], description[at + 1]]));
+        at += 2;
+        if at + len > description.len() {
+            return Err(short());
+        }
+        if pps.is_empty() {
+            pps = description[at..at + len].to_vec();
+        }
+        at += len;
+    }
+    if sps.is_empty() || pps.is_empty() {
+        return Err("the avcC record holds no sequence or picture parameter set".to_string());
+    }
+    Ok((sps, pps))
+}
+
+/// Split a buffer of packets that arrive one after another, by their lengths.
+fn split_packets(packets: &[u8], lengths: &[u32]) -> Result<Vec<Vec<u8>>, String> {
+    let mut out = Vec::with_capacity(lengths.len());
+    let mut at = 0usize;
+    for length in lengths {
+        let end = at + *length as usize;
+        if end > packets.len() {
+            return Err("a packet runs past the buffer".to_string());
+        }
+        out.push(packets[at..end].to_vec());
+        at = end;
+    }
+    if at != packets.len() {
+        return Err("the packet lengths do not cover the buffer".to_string());
+    }
+    Ok(out)
+}
+
+/// Muxes H.264 or VP9 video, and AAC audio, into an MP4 file.
+///
+/// The browser has no ffmpeg, so the studio encodes with WebCodecs and hands the chunks here; the
+/// engine owns the container.
+#[wasm_bindgen]
+pub struct WasmMp4Muxer {
+    inner: files::Mp4Muxer,
+}
+
+#[wasm_bindgen]
+impl WasmMp4Muxer {
+    /// An H.264 muxer. `description` is the `avcC` decoder configuration WebCodecs reports for the
+    /// stream.
+    #[wasm_bindgen(js_name = h264)]
+    pub fn h264(
+        width: u32,
+        height: u32,
+        fps_num: u32,
+        fps_den: u32,
+        description: &[u8],
+    ) -> Result<WasmMp4Muxer, JsValue> {
+        let (sps, pps) = split_avcc(description).map_err(|m| JsValue::from_str(&m))?;
+        let inner = files::Mp4Muxer::h264(width, height, Fps::new(fps_num, fps_den), &sps, &pps)
+            .map_err(err)?;
+        Ok(WasmMp4Muxer { inner })
+    }
+
+    /// A VP9 muxer.
+    #[wasm_bindgen(js_name = vp9)]
+    pub fn vp9(
+        width: u32,
+        height: u32,
+        fps_num: u32,
+        fps_den: u32,
+    ) -> Result<WasmMp4Muxer, JsValue> {
+        let inner = files::Mp4Muxer::vp9(width, height, Fps::new(fps_num, fps_den)).map_err(err)?;
+        Ok(WasmMp4Muxer { inner })
+    }
+
+    /// Add one encoded frame.
+    #[wasm_bindgen(js_name = addFrame)]
+    pub fn add_frame(&mut self, data: &[u8], keyframe: bool) -> Result<(), JsValue> {
+        self.inner.add_frame(data, keyframe).map_err(err)
+    }
+
+    /// Add an AAC track. `description` is the AudioSpecificConfig, `packets` the AAC frames one
+    /// after another, and `packet_lengths` how long each one is.
+    #[wasm_bindgen(js_name = setAudio)]
+    pub fn set_audio(
+        &mut self,
+        sample_rate: u32,
+        channels: u16,
+        description: &[u8],
+        packets: &[u8],
+        packet_lengths: &[u32],
+        delta: u32,
+    ) -> Result<(), JsValue> {
+        let frames = split_packets(packets, packet_lengths).map_err(|m| JsValue::from_str(&m))?;
+        self.inner
+            .set_aac_audio(sample_rate, channels, description.to_vec(), frames, delta)
+            .map_err(err)
+    }
+
+    /// The finished file.
+    pub fn finish(self) -> Result<Vec<u8>, JsValue> {
+        self.inner.finish().map_err(err)
+    }
+}
+
+/// Muxes VP9 video, with an optional alpha plane, and Opus audio, into a WebM file.
+#[wasm_bindgen]
+pub struct WasmWebmMuxer {
+    inner: files::WebmMuxer,
+}
+
+#[wasm_bindgen]
+impl WasmWebmMuxer {
+    /// A VP9 muxer.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        width: u32,
+        height: u32,
+        fps_num: u32,
+        fps_den: u32,
+    ) -> Result<WasmWebmMuxer, JsValue> {
+        let inner =
+            files::WebmMuxer::vp9(width, height, Fps::new(fps_num, fps_den)).map_err(err)?;
+        Ok(WasmWebmMuxer { inner })
+    }
+
+    /// Add one encoded frame.
+    #[wasm_bindgen(js_name = addFrame)]
+    pub fn add_frame(&mut self, data: &[u8], keyframe: bool) -> Result<(), JsValue> {
+        self.inner.add_frame(data, keyframe).map_err(err)
+    }
+
+    /// Add one encoded frame and its alpha plane, which is also an encoded VP9 frame.
+    #[wasm_bindgen(js_name = addFrameWithAlpha)]
+    pub fn add_frame_with_alpha(
+        &mut self,
+        data: &[u8],
+        alpha: &[u8],
+        keyframe: bool,
+    ) -> Result<(), JsValue> {
+        self.inner
+            .add_frame_with_alpha(data, alpha, keyframe)
+            .map_err(err)
+    }
+
+    /// Add an Opus track. `head` is the OpusHead identification header, `packets` the audio
+    /// packets one after another, and `packet_lengths` how long each one is.
+    #[wasm_bindgen(js_name = setAudio)]
+    pub fn set_audio(
+        &mut self,
+        sample_rate: u32,
+        channels: u16,
+        head: &[u8],
+        packets: &[u8],
+        packet_lengths: &[u32],
+        packet_ms: u32,
+    ) -> Result<(), JsValue> {
+        let frames = split_packets(packets, packet_lengths).map_err(|m| JsValue::from_str(&m))?;
+        self.inner
+            .set_opus_audio(sample_rate, channels, head.to_vec(), frames, packet_ms)
+            .map_err(err)
+    }
+
+    /// The finished file.
+    pub fn finish(self) -> Result<Vec<u8>, JsValue> {
+        self.inner.finish().map_err(err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A minimal avcC record: version 1, one SPS of three bytes, one PPS of two.
+    fn avcc() -> Vec<u8> {
+        vec![
+            1, 0x64, 0, 0x28, 0xff, 0xe1, 0x00, 0x03, 0x67, 0x64, 0x00, 0x01, 0x00, 0x02, 0x68,
+            0xee,
+        ]
+    }
+
+    #[test]
+    fn an_avcc_record_yields_its_first_sps_and_pps() {
+        let (sps, pps) = split_avcc(&avcc()).expect("avcc");
+        assert_eq!(sps, vec![0x67, 0x64, 0x00]);
+        assert_eq!(pps, vec![0x68, 0xee]);
+    }
+
+    #[test]
+    fn a_record_that_is_not_avcc_is_refused() {
+        assert!(split_avcc(&[]).is_err());
+        assert!(split_avcc(&[2, 0, 0, 0, 0xff, 0xe1, 0, 3, 1, 2, 3, 1, 0, 2, 4, 5]).is_err());
+        // A record with no PPS is refused too.
+        assert!(split_avcc(&[1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 3, 0x67, 0x64, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn packets_split_by_their_lengths() {
+        let packets = [1u8, 2, 3, 4, 5];
+        assert_eq!(
+            split_packets(&packets, &[2, 3]).expect("packets"),
+            vec![vec![1, 2], vec![3, 4, 5]]
+        );
+        assert!(
+            split_packets(&packets, &[2, 4]).is_err(),
+            "runs past the end"
+        );
+        assert!(split_packets(&packets, &[2]).is_err(), "leaves bytes over");
+    }
 }

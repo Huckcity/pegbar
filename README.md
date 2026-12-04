@@ -21,10 +21,29 @@ like, which is how timing is done, and the sheets around the one you are on show
 | `crates/session` | One open film with every engine attached, the undo history and the crash-recovery journal. |
 | `crates/pegbar-wasm` | The browser boundary. |
 | `crates/pegbar-cli` | The same session on the command line: `pegbar new`, `info`, `list`, `validate`, `export`. |
-| `app/` | The studio: the light table, the tools and the film strip. |
-| `journeys/` | The rig that drives the real application through the showcase pieces and saves what it made. |
+| `app/` | The studio: the light table, the tools, the exposure sheet, the film strip, the panels and the licence panel. |
+| `site/` | The product page, the manual and the legal pages, and the Worker that serves them and the studio. |
+| `publish/` | The licence Worker: checkout, the one-time claim page, signed keys, webhooks. |
+| `journeys/` | The rig that drives the real application through the showcase pieces and saves what it made, measures the feel budgets and proves the paid tier. |
 | `library/` | What comes in the box: brushes, papers, palettes, templates. |
-| `docs/` | The pick, the charter, the showcase, the workstreams and the resume point. |
+| `docs/` | The pick, the charter, the showcase, the workstreams, the release runbook, the wave-2 briefs and the resume point. |
+
+## What you can make with it
+
+Eight pieces are made in the real product by the journey rig and kept as release assets; the
+full list, with what each one proves, is in `docs/SHOWCASE.md`:
+
+1. A bouncing ball drawn on twos that loops without a seam.
+2. A pencil test of a walk cycle, onion skin on, played at twelve drawings a second.
+3. A coloured three-second looping sticker with a transparent background.
+4. A hand-lettered title card that writes itself on.
+5. A run cycle exported as a sprite sheet with a JSON atlas.
+6. A twenty-second film of a figure crossing a hill, saved, reopened and exported as a PNG sequence.
+7. A pencil test made from scans of paper drawings.
+8. A twelve-panel storyboard that plays back as a silent animatic.
+
+The studio is at `https://pegbar-site.adam-p-gibbons.workers.dev/app/` until the product domain is
+registered.
 
 ## Build it
 
@@ -39,6 +58,13 @@ cd app && npm install && npm run dev
 
 # the journeys, against the built application
 cd app && npm run build && cd ../journeys && npm install && node run.mjs
+
+# the feel budgets and the paid-tier proof
+cd journeys && node feel.mjs
+PEGBAR_LICENCE_KEY=<a key> node licence-proof.mjs
+
+# the product site and the studio, deployed together
+./scripts/deploy-site.sh
 ```
 
 ## Licence
