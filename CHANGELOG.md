@@ -3,6 +3,38 @@
 Each milestone is a tagged release. The pieces named here are made in that release's build by the
 journey rig and kept under `journeys/out/`; `docs/SHOWCASE.md` holds their current state.
 
+## v0.3.1 — A clearer desk (4 Dec 2026)
+
+No new pieces. The same twenty-one are made in this build; what changed is how the studio, the
+film pages and the site meet a person who has not seen them before.
+
+- **The studio is rearranged around the paper.** The header is one row, and Export's format, size
+  and background are behind its button. The left column is four tabs (Draw, Film, Sound, Library)
+  instead of one long scroll. Play, step, new sheet, duplicate, hold, undo and redo sit under the
+  paper. The camera lane and the exposure sheet's plane and cue controls fold away until they are
+  wanted, and the paper takes the room the window has.
+- **The first export works.** A free film's export size starts at the largest one the free tier
+  writes, with a new 1280×720 size, and sizes the tier does not write are marked Pro. Before, the
+  size started at 1080 and the first export was refused.
+- **Space plays** after a button has been clicked with the pointer.
+- **A link can start from a template:** `/app/?template=walk-cycle`. On a studio with work on the
+  table it opens the Templates dialog with that template chosen, and replaces nothing by itself.
+- **The Templates dialog offers to save the open film first.**
+- **Export progress and its Cancel hang under the Export button**, where nothing covers them.
+- **The error banner's buttons have a focus ring that can be seen** (ink on the red, was 1.25:1).
+- **The gallery and the player page look like Pegbar**: the site's paper, type, peg marks, header
+  and footer; a film is a sheet pinned on the wall; Open Graph tags and a favicon; unlisted films
+  are not indexed.
+- **Six finished films in the library and the gallery**, four of them new.
+- **Eight pages for the jobs people search for** (sprite sheets, GIFs, frame-by-frame, rotoscoping,
+  storyboards and animatics, stick figures, beginners, Chromebook and Linux), and the switching
+  page answers "Adobe Animate alternative".
+- **The manual, getting started and the price table describe this release.** They had described
+  the first one.
+- **For the journeys:** a closed tab, menu or fold stays mounted and names its opener in
+  `data-reveal-by`; `app/scripts/reveal.mjs` opens it before acting, the way a person would. The
+  contrast audit opens every one of them too.
+
 ## v0.3.0 — Publish and start from something (4 Dec 2026)
 
 M3, "Publish and start from something". A film starts from a template, a brush or a pack, and
