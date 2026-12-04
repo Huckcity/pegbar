@@ -54,6 +54,10 @@ The M3 pieces publish to the deployed films Worker and open the share links they
 this run also proves the Worker end to end. Leave the gallery as the pieces leave it: every piece
 unpublishes what it made.
 
+The gallery is then empty, and an empty gallery linked from the product page is worse than none.
+Before the release goes out, seed it with three films made in Pegbar, and keep their manage links
+in `publish/.sandbox/gallery-seeds.json` (gitignored) so they can be taken down later.
+
 Then, by hand in a browser against the deployed URL:
 
 1. Buy Pro in the sandbox from the product page's button.
