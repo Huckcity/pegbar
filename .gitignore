@@ -23,3 +23,8 @@
 !.github/**/*.pub
 .DS_Store
 journeys/out-live
+
+# Fuzzing: corpora and crash artefacts are machine state, never committed.
+/crates/*/fuzz/corpus
+/crates/*/fuzz/artifacts
+/crates/*/target-*

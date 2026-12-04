@@ -646,6 +646,16 @@ pub fn mixer() -> Mixer {
     Mixer::default()
 }
 
+/// Entry points for the fuzz targets: every function takes arbitrary bytes and returns without
+/// panicking. They are public because the fuzz crate is a separate package.
+#[doc(hidden)]
+pub mod fuzz {
+    /// Decode an MP3 or Ogg Vorbis file.
+    pub fn audio(bytes: &[u8]) {
+        let _ = crate::decode_audio(bytes);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

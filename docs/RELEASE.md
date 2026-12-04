@@ -14,7 +14,10 @@ Every item must hold, or the piece is cut or moved to a later milestone rather t
 - `cd journeys && node feel.mjs` holds every budget in `docs/CHARTER.md`.
 - `node library/tools/check.mjs --strict` loads every library asset through the engine.
 - The parsers are fuzzed (`cargo fuzz run <target> -- -max_total_time=600` for each target under
-  `crates/files/fuzz`), and the hosted pieces have had a security review.
+  `crates/files/fuzz`, and `audio` under `crates/sound/fuzz`), and the hosted pieces have had a
+  security review. Seed the audio target from the decoder's own fixtures first, so the fuzzer
+  starts from real MP3 and Ogg files and never writes into the fixtures folder:
+  `mkdir -p crates/sound/fuzz/corpus/audio && cp crates/sound/tests/fixtures/* crates/sound/fuzz/corpus/audio/`.
 - A cold-user pass has been run against the release build, and its findings are fixed or written
   down as known problems.
 

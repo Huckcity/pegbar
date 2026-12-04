@@ -8,13 +8,12 @@
 use std::io::Cursor;
 
 use pegbar_core::prelude::*;
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 
 /// The largest number of samples an import will decode, across every channel.
 pub const MAX_SAMPLES: usize = 96_000_000;
@@ -100,34 +99,38 @@ fn decode_symphonia(bytes: &[u8], container: Container) -> Result<AudioBuffer> {
     } else {
         hint.with_extension("ogg");
     }
-    let probed = symphonia::default::get_probe()
-        .format(
+    let mut format = symphonia::default::get_probe()
+        .probe(
             &hint,
             source,
-            &FormatOptions {
-                enable_gapless: true,
-                ..FormatOptions::default()
-            },
-            &MetadataOptions::default(),
+            FormatOptions::default(),
+            MetadataOptions::default(),
         )
         .map_err(|error| read_error(container, error))?;
-    let mut format = probed.format;
-    let (track_id, codec_params) = {
+    let (track_id, mut decoder) = {
         let track = format
-            .default_track()
+            .default_track(TrackType::Audio)
             .ok_or_else(|| PegbarError::format("the file holds no audio track"))?;
-        (track.id, track.codec_params.clone())
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(|params| params.audio())
+            .ok_or_else(|| PegbarError::format("the file holds no audio track"))?;
+        let decoder = symphonia::default::get_codecs()
+            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .map_err(|error| read_error(container, error))?;
+        (track.id, decoder)
     };
-    let mut decoder = symphonia::default::get_codecs()
-        .make(&codec_params, &DecoderOptions::default())
-        .map_err(|error| read_error(container, error))?;
 
     let mut sample_rate = 0u32;
     let mut channels = 0usize;
     let mut data: Vec<f32> = Vec::new();
     loop {
         let packet = match format.next_packet() {
-            Ok(packet) => packet,
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
+            // A chained Ogg stream changes the track list under the reader; its seam is the end.
+            Err(SymphoniaError::ResetRequired) => break,
             Err(SymphoniaError::IoError(error))
                 if error.kind() == std::io::ErrorKind::UnexpectedEof =>
             {
@@ -135,21 +138,21 @@ fn decode_symphonia(bytes: &[u8], container: Container) -> Result<AudioBuffer> {
             }
             Err(error) => return Err(read_error(container, error)),
         };
-        if packet.track_id() != track_id {
+        if packet.track_id != track_id {
             continue;
         }
         let decoded = match decoder.decode(&packet) {
             Ok(decoded) => decoded,
             // A damaged frame in a stream that otherwise decodes is skipped, not fatal.
-            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(SymphoniaError::DecodeError(_)) | Err(SymphoniaError::IoError(_)) => continue,
             Err(error) => return Err(read_error(container, error)),
         };
-        let spec = *decoded.spec();
+        let spec = decoded.spec();
         if sample_rate == 0 {
-            sample_rate = spec.rate;
-            channels = spec.channels.count();
+            sample_rate = spec.rate();
+            channels = spec.channels().count();
         }
-        if spec.rate != sample_rate || spec.channels.count() != channels {
+        if spec.rate() != sample_rate || spec.channels().count() != channels {
             return Err(PegbarError::format(format!(
                 "the {} changes its sample rate or channel count part way through",
                 label(container)
@@ -160,17 +163,16 @@ fn decode_symphonia(bytes: &[u8], container: Container) -> Result<AudioBuffer> {
                 "the audio has no sample rate or no channels",
             ));
         }
-        let will_hold = data
-            .len()
-            .saturating_add(decoded.capacity().saturating_mul(channels));
+        let count = decoded.samples_interleaved();
+        let will_hold = data.len().saturating_add(count);
         if will_hold > MAX_SAMPLES {
             return Err(PegbarError::OutOfMemory(format!(
                 "the audio is longer than this build imports ({MAX_SAMPLES} samples)"
             )));
         }
-        let mut samples = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
-        samples.copy_interleaved_ref(decoded);
-        data.extend_from_slice(samples.samples());
+        let mut samples = vec![0f32; count];
+        decoded.copy_to_slice_interleaved(&mut samples);
+        data.extend_from_slice(&samples);
     }
 
     if data.is_empty() || sample_rate == 0 || channels == 0 {
