@@ -7,12 +7,9 @@
  * left in memory, opens the file again, and exports the frames.
  */
 
-import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { promisify } from "node:util";
 import { Harness, check, checkEqual } from "../lib/harness.mjs";
-
-const run = promisify(execFile);
+import { listZip } from "../lib/zip.mjs";
 
 const POSES = 12;
 const HOLD = 40;
@@ -99,13 +96,9 @@ export default {
     // Export a PNG sequence at half size and count the frames in the zip.
     await h.page.getByTestId("export-size").selectOption("0.5");
     const zip = await h.download(() => h.press("export-png-sequence"), "hill.zip");
-    const count = await run("python3", [
-      "-c",
-      "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); print(len([n for n in z.namelist() if n.endswith('.png')]))",
-      zip,
-    ]);
-    checkEqual(Number(count.stdout.trim()), FRAMES, "the zip holds one PNG per frame");
-    h.note(`PNG sequence with ${count.stdout.trim()} frames`);
+    const pngs = listZip(await readFile(zip)).filter((entry) => entry.name.endsWith(".png"));
+    checkEqual(pngs.length, FRAMES, "the zip holds one PNG per frame");
+    h.note(`PNG sequence with ${pngs.length} frames`);
 
     await h.gotoFrame(FRAMES - 1);
     await h.shot("04-end");
@@ -115,7 +108,7 @@ export default {
       state: "good",
       notes: [
         `${FRAMES} frames: twenty seconds, a hill plane held under twelve figure drawings`,
-        `saved, closed, reopened and exported ${count.stdout.trim()} PNG frames`,
+        `saved, closed, reopened and exported ${pngs.length} PNG frames`,
       ],
     };
   },

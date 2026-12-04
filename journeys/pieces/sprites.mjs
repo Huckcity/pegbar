@@ -6,12 +6,8 @@
  * frames the film holds.
  */
 
-import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { promisify } from "node:util";
 import { Harness, check, checkEqual } from "../lib/harness.mjs";
-
-const run = promisify(execFile);
 
 const FRAMES = 6;
 const HOLD = 2;
@@ -81,47 +77,33 @@ export default {
     h.note(`atlas ${atlas.width}x${atlas.height} with ${frames.length} frames`);
 
     // The sheet is a PNG of the size the atlas says.
-    const probe = await run("ffprobe", [
-      "-v",
-      "error",
-      "-select_streams",
-      "v:0",
-      "-show_entries",
-      "stream=width,height",
-      "-of",
-      "csv=p=0",
-      sheet,
-    ]);
-    const [width, height] = probe.stdout.trim().split(",").map(Number);
-    checkEqual(width, atlas.width, "the sheet is as wide as the atlas says");
-    checkEqual(height, atlas.height, "the sheet is as tall as the atlas says");
+    const sheetSize = await h.decodeImage(sheet);
+    checkEqual(sheetSize.width, atlas.width, "the sheet is as wide as the atlas says");
+    checkEqual(sheetSize.height, atlas.height, "the sheet is as tall as the atlas says");
 
-    // Each cell holds a different pose: no two neighbouring cells are identical.
-    const cells = [];
-    for (let index = 0; index < FRAMES; index += 1) {
-      const cell = await run(
-        "ffmpeg",
-        [
-          "-v",
-          "error",
-          "-i",
-          sheet,
-          "-vf",
-          `crop=${SIZE.w}:${SIZE.h}:${(index % 3) * SIZE.w}:${Math.floor(index / 3) * SIZE.h}`,
-          "-frames:v",
-          "1",
-          "-f",
-          "rawvideo",
-          "-pix_fmt",
-          "gray",
-          "-",
-        ],
-        { encoding: "buffer", maxBuffer: 4 * 1024 * 1024 },
-      );
-      cells.push(Buffer.from(cell.stdout));
-    }
-    for (let index = 1; index < cells.length; index += 1) {
-      check(!cells[index].equals(cells[index - 1]), `cell ${index} differs from cell ${index - 1}`);
+    // Each cell holds a different pose: no two neighbouring cells are identical. The browser
+    // decodes the sheet, and each cell is hashed in the page so nothing large crosses the wire.
+    const hashes = await h.page.evaluate(
+      ({ size, frames, columns }) => {
+        const { context } = window.__probe;
+        const out = [];
+        for (let index = 0; index < frames; index += 1) {
+          const x = (index % columns) * size.w;
+          const y = Math.floor(index / columns) * size.h;
+          const pixels = context.getImageData(x, y, size.w, size.h).data;
+          let hash = 2166136261;
+          for (let i = 0; i < pixels.length; i += 1) {
+            hash ^= pixels[i];
+            hash = Math.imul(hash, 16777619);
+          }
+          out.push(hash >>> 0);
+        }
+        return out;
+      },
+      { size: SIZE, frames: FRAMES, columns: 3 },
+    );
+    for (let index = 1; index < hashes.length; index += 1) {
+      check(hashes[index] !== hashes[index - 1], `cell ${index} differs from cell ${index - 1}`);
     }
     h.note("every cell of the sheet holds a different pose");
 

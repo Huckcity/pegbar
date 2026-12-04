@@ -7,11 +7,9 @@
  * transparent and that the loop closes on itself.
  */
 
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { readFile } from "node:fs/promises";
+import { readGif } from "../lib/gif.mjs";
 import { Harness, check, checkEqual } from "../lib/harness.mjs";
-
-const run = promisify(execFile);
 
 const HEAD = { x: 960, y: 540, r: 300 };
 const FRAMES = 72;
@@ -113,44 +111,16 @@ export default {
     await h.setTransparent(true);
     await h.page.getByTestId("export-size").selectOption("0.25");
     const gif = await h.download(() => h.press("export-gif"), "sticker.gif");
-    const probe = await run("ffprobe", [
-      "-v",
-      "error",
-      "-count_frames",
-      "-select_streams",
-      "v:0",
-      "-show_entries",
-      "stream=nb_read_frames,width,height",
-      "-of",
-      "csv=p=0",
-      gif,
-    ]);
-    const [width, height, frames] = probe.stdout.trim().split(",");
-    checkEqual(Number(frames), FRAMES, "the GIF has a frame per film frame");
+    const info = readGif(await readFile(gif));
+    checkEqual(info.frameCount, FRAMES, "the GIF has a frame per film frame");
 
     // The corner of the exported frame is transparent.
-    const corner = await run(
-      "ffmpeg",
-      [
-        "-v",
-        "error",
-        "-i",
-        gif,
-        "-vf",
-        "select=eq(n\\,0),crop=8:8:0:0",
-        "-frames:v",
-        "1",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgba",
-        "-",
-      ],
-      { encoding: "buffer", maxBuffer: 1024 * 1024 },
+    await h.decodeImage(gif);
+    const alpha = await h.page.evaluate(
+      () => window.__probe.context.getImageData(0, 0, 8, 8).data[3],
     );
-    const alpha = corner.stdout[3];
     checkEqual(alpha, 0, "the exported frame's corner is transparent");
-    h.note(`GIF ${width}x${height}, ${frames} frames, transparent background`);
+    h.note(`GIF ${info.width}x${info.height}, ${info.frameCount} frames, transparent background`);
 
     await h.gotoFrame(0);
     await h.shot("03-studio");

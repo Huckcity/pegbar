@@ -7,12 +7,9 @@
  * the exported GIF has the frames the film has.
  */
 
-import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { promisify } from "node:util";
+import { readGif } from "../lib/gif.mjs";
 import { Harness, check, checkEqual } from "../lib/harness.mjs";
-
-const run = promisify(execFile);
 
 const BALL = { r: 63, g: 157, b: 119 };
 const RADIUS = 92;
@@ -137,49 +134,28 @@ export default {
     const gif = await h.download(() => h.press("export-gif"), "ball.gif");
     const bytes = await readFile(gif);
     checkEqual(bytes.subarray(0, 6).toString("latin1"), "GIF89a", "the export is a GIF");
-    const probe = await run("ffprobe", [
-      "-v",
-      "error",
-      "-count_frames",
-      "-select_streams",
-      "v:0",
-      "-show_entries",
-      "stream=nb_read_frames,width,height",
-      "-of",
-      "csv=p=0",
-      gif,
-    ]);
-    const [width, height, frames] = probe.stdout.trim().split(",");
-    checkEqual(Number(frames), scene.length, "the GIF has a frame per film frame");
-    checkEqual(Number(width), film.field.w / 2, "the GIF is half the field's width");
-    checkEqual(Number(height), film.field.h / 2, "the GIF is half the field's height");
-    h.note(`GIF ${width}x${height}, ${frames} frames`);
+    const info = readGif(bytes);
+    checkEqual(info.frameCount, scene.length, "the GIF has a frame per film frame");
+    checkEqual(info.width, film.field.w / 2, "the GIF is half the field's width");
+    checkEqual(info.height, film.field.h / 2, "the GIF is half the field's height");
+    h.note(`GIF ${info.width}x${info.height}, ${info.frameCount} frames`);
 
-    // The free tier's mark is on the exported frame: its corner is not plain white.
-    const corner = await run(
-      "ffmpeg",
-      [
-        "-v",
-        "error",
-        "-i",
-        gif,
-        "-vf",
-        "select=eq(n\\,0),crop=110:24:iw-110:ih-24",
-        "-frames:v",
-        "1",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgba",
-        "-",
-      ],
-      { encoding: "buffer", maxBuffer: 8 * 1024 * 1024 },
-    );
-    const pixels = corner.stdout;
-    let marked = 0;
-    for (let i = 0; i + 3 < pixels.length; i += 4) {
-      if (pixels[i] !== 255 || pixels[i + 1] !== 255 || pixels[i + 2] !== 255) marked += 1;
-    }
+    // The free tier's mark is on the exported frame: its corner is not plain white. The browser
+    // decodes the GIF, so the rig needs no external tool to look at an export.
+    await h.decodeImage(gif);
+    const marked = await h.page.evaluate(() => {
+      const { canvas, context } = window.__probe;
+      const width = Math.min(110, canvas.width);
+      const height = Math.min(24, canvas.height);
+      const pixels = context.getImageData(canvas.width - width, canvas.height - height, width, height).data;
+      let count = 0;
+      for (let i = 0; i + 3 < pixels.length; i += 4) {
+        const opaque = pixels[i + 3] > 200;
+        const white = pixels[i] > 250 && pixels[i + 1] > 250 && pixels[i + 2] > 250;
+        if (opaque && !white) count += 1;
+      }
+      return count;
+    });
     check(marked > 100, `the free tier's mark is on the exported frame (${marked} marked pixels)`);
     h.note(`the exported frame carries the free tier's mark (${marked} pixels in the corner)`);
 
@@ -200,7 +176,7 @@ export default {
       state: "good",
       notes: [
         `${SHEETS} drawings on twos, ${scene.length} frames, looping`,
-        `GIF ${width}x${height} with ${frames} frames`,
+        `GIF ${info.width}x${info.height} with ${info.frameCount} frames`,
         `seam step ${seam.toFixed(0)}px against a median step of ${median.toFixed(0)}px`,
       ],
     };

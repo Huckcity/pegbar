@@ -5,11 +5,9 @@
  * Eight letters held for six frames each is forty-eight frames, which is two seconds.
  */
 
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { readFile } from "node:fs/promises";
+import { readGif } from "../lib/gif.mjs";
 import { Harness, check, checkEqual } from "../lib/harness.mjs";
-
-const run = promisify(execFile);
 
 /** The word, as strokes in a 1920x1080 field. Each letter is a list of polylines. */
 const LETTERS = {
@@ -166,19 +164,8 @@ export default {
 
     await h.page.getByTestId("export-size").selectOption("0.5");
     const gif = await h.download(() => h.press("export-gif"), "title.gif");
-    const probe = await run("ffprobe", [
-      "-v",
-      "error",
-      "-count_frames",
-      "-select_streams",
-      "v:0",
-      "-show_entries",
-      "stream=nb_read_frames",
-      "-of",
-      "csv=p=0",
-      gif,
-    ]);
-    checkEqual(Number(probe.stdout.trim()), scene.length, "the GIF has a frame per film frame");
+    const info = readGif(await readFile(gif));
+    checkEqual(info.frameCount, scene.length, "the GIF has a frame per film frame");
 
     await h.gotoFrame(scene.length - 1);
     await h.shot("03-finished-card");

@@ -6,13 +6,11 @@
  * the zip as a run of drawings, and the journey flips them and exports a GIF.
  */
 
-import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import { promisify } from "node:util";
+import { readFile, writeFile } from "node:fs/promises";
 import zlib from "node:zlib";
+import { readGif } from "../lib/gif.mjs";
 import { Harness, check, checkEqual } from "../lib/harness.mjs";
-
-const run = promisify(execFile);
+import { writeZip } from "../lib/zip.mjs";
 
 const SCANS = 12;
 const WIDTH = 960;
@@ -115,12 +113,11 @@ export default {
       paths.push(path);
     }
     const zipPath = `${h.outDir}/scans.zip`;
-    await run("python3", [
-      "-c",
-      "import sys, zipfile, os\nz = zipfile.ZipFile(sys.argv[1], 'w')\nfor p in sys.argv[2:]:\n    z.write(p, arcname=os.path.basename(p))\nz.close()",
-      zipPath,
-      ...paths,
-    ]);
+    const entries = [];
+    for (const path of paths) {
+      entries.push({ name: path.split("/").pop(), data: await readFile(path) });
+    }
+    await writeFile(zipPath, writeZip(entries));
     h.note(`${SCANS} scans written and zipped`);
 
     await h.importSequence(zipPath);
@@ -165,19 +162,8 @@ export default {
     const gif = await h.download(() => h.press("export-gif"), "scans.gif");
     const bytes = await readFile(gif);
     checkEqual(bytes.subarray(0, 6).toString("latin1"), "GIF89a", "the export is a GIF");
-    const probe = await run("ffprobe", [
-      "-v",
-      "error",
-      "-count_frames",
-      "-select_streams",
-      "v:0",
-      "-show_entries",
-      "stream=nb_read_frames",
-      "-of",
-      "csv=p=0",
-      gif,
-    ]);
-    checkEqual(Number(probe.stdout.trim()), scene.length, "the GIF has a frame per film frame");
+    const info = readGif(bytes);
+    checkEqual(info.frameCount, scene.length, "the GIF has a frame per film frame");
 
     await h.gotoFrame(scene.length - 1);
     await h.shot("04-last-scan");

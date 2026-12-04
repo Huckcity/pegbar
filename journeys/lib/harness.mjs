@@ -7,7 +7,7 @@
  * already exposes, so a journey can assert on the result of what it did.
  */
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export class Harness {
@@ -85,6 +85,31 @@ export class Harness {
     const path = join(this.outDir, name);
     await writeFile(path, contents);
     return path;
+  }
+
+  /**
+   * Decode an image file in the page and leave it on `window.__probe` for a follow-up
+   * `page.evaluate`. The browser already decodes GIF and PNG, so a journey can look at what an
+   * export contains without an external tool.
+   *
+   * @returns {Promise<{ width: number, height: number }>}
+   */
+  async decodeImage(path) {
+    const bytes = await readFile(path);
+    const type = path.endsWith(".gif") ? "image/gif" : "image/png";
+    const source = `data:${type};base64,${bytes.toString("base64")}`;
+    return this.page.evaluate(async (url) => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      window.__probe = { canvas, context };
+      return { width: canvas.width, height: canvas.height };
+    }, source);
   }
 
   /** The light table's box on screen, and the scale from film pixels to screen pixels. */

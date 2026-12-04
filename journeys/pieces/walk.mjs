@@ -7,12 +7,9 @@
  * piece asks for.
  */
 
-import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { promisify } from "node:util";
+import { readGif } from "../lib/gif.mjs";
 import { Harness, check, checkEqual } from "../lib/harness.mjs";
-
-const run = promisify(execFile);
 
 const POSES = 8;
 const HIP = { x: 960, y: 560 };
@@ -120,19 +117,8 @@ export default {
     const gif = await h.download(() => h.press("export-gif"), "walk.gif");
     const bytes = await readFile(gif);
     checkEqual(bytes.subarray(0, 6).toString("latin1"), "GIF89a", "the export is a GIF");
-    const probe = await run("ffprobe", [
-      "-v",
-      "error",
-      "-count_frames",
-      "-select_streams",
-      "v:0",
-      "-show_entries",
-      "stream=nb_read_frames",
-      "-of",
-      "csv=p=0",
-      gif,
-    ]);
-    checkEqual(Number(probe.stdout.trim()), scene.length, "the GIF has a frame per film frame");
+    const info = readGif(bytes);
+    checkEqual(info.frameCount, scene.length, "the GIF has a frame per film frame");
 
     await h.gotoFrame(0);
     await h.shot("04-studio");
@@ -142,7 +128,7 @@ export default {
       notes: [
         `${POSES} drawings on twos, ${scene.length} frames, light table on`,
         `twelve drawings a second in a ${film.fps.num} frame a second film`,
-        `GIF with ${probe.stdout.trim()} frames`,
+        `GIF with ${info.frameCount} frames`,
       ],
     };
   },
