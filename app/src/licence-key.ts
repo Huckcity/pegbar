@@ -5,11 +5,12 @@
  * repository. The key format is fixed by `crates/pegbar-core/src/licence.rs`:
  * `PEGBAR1.<base64url payload>.<base64url Ed25519 signature over the payload>`.
  *
- * Generated 4 December 2026. If it is ever rotated, replace this constant and the
+ * This is the production key, generated 4 December 2026 when sales went live; the sandbox key
+ * that came before it no longer unlocks anything. If it is ever rotated, replace this constant and the
  * Worker's `LICENCE_PUBLIC_KEY` together; keys already sold stop verifying otherwise.
  */
 export const LICENCE_PUBLIC_KEY =
-  "3JsqIjI25CFcG9tmr7Lu7tgpyXSNS9NCeMSNnLFJs7g";
+  "IDKiDYwdz0SttSeTWeo1JJ3RwRLXVVe-fdpGG75_38Q";
 
 /** The same key as the 32 bytes `session.setLicence` expects. */
 export const LICENCE_PUBLIC_KEY_BYTES: Uint8Array = (() => {

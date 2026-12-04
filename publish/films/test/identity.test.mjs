@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { FONT_FILES, STYLE } from "../src/styles.js";
 import { makeWorld, mp4, partsFor, png } from "./world.mjs";
 
-const SITE = "https://pegbar-site.adam-p-gibbons.workers.dev";
+const SITE = "https://pegbar.app";
 const publicFile = (path) => readFileSync(new URL(`../public${path}`, import.meta.url));
 const metaOf = (html, key) => {
   const match = new RegExp(`<meta (?:name|property)="${key}" content="([^"]*)">`).exec(html);
@@ -251,9 +251,9 @@ test("every page links back to the studio, and SITE_ORIGIN moves the links", asy
   );
   assert.match(player, /<a class="link-arrow" href="\/gallery">See the gallery<\/a>/);
 
-  const moved = await makeWorld({ env: { SITE_ORIGIN: "https://pegbar.app/" } });
+  const moved = await makeWorld({ env: { SITE_ORIGIN: "https://studio.example/" } });
   const gallery = (await moved.send("/gallery")).text;
-  assert.ok(gallery.includes('<a class="buy buy--small" href="https://pegbar.app/app/">Make your own</a>'));
+  assert.ok(gallery.includes('<a class="buy buy--small" href="https://studio.example/app/">Make your own</a>'));
   assert.equal(gallery.includes(SITE), false);
 
   // A value that is not an https origin is ignored, never written into a link.
@@ -267,10 +267,10 @@ test("every page links back to the studio, and SITE_ORIGIN moves the links", asy
 });
 
 test("SITE_ORIGIN moves links only: it does not widen who may call the API", async () => {
-  const world = await makeWorld({ env: { SITE_ORIGIN: "https://pegbar.app" } });
+  const world = await makeWorld({ env: { SITE_ORIGIN: "https://studio.example" } });
   const allowed = await world.send("/api/films", { headers: { origin: SITE } });
   assert.equal(allowed.headers.get("access-control-allow-origin"), SITE);
-  const other = await world.send("/api/films", { headers: { origin: "https://pegbar.app" } });
+  const other = await world.send("/api/films", { headers: { origin: "https://studio.example" } });
   assert.equal(other.headers.get("access-control-allow-origin"), null);
 });
 

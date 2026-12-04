@@ -418,6 +418,20 @@ test('the worker redirects www to the apex and preserves the path and query', as
   assert.equal(apex.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
 });
 
+test('the address the site had before its domain redirects to the apex, and a preview is served', async () => {
+  const assets = {
+    fetch: async () => new Response('<html>asset</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+  };
+  const old = 'https://pegbar-site.adam-p-gibbons.workers.dev';
+  for (const path of ['/', '/app/', '/app/?template=walk-cycle', '/prices/']) {
+    const response = await worker.fetch(new Request(`${old}${path}`), { ASSETS: assets });
+    assert.equal(response.status, 301);
+    assert.equal(response.headers.get('location'), `https://pegbar.app${path}`);
+  }
+  const preview = await worker.fetch(new Request(`${old}/`), { ASSETS: assets, PREVIEW: '1' });
+  assert.equal(preview.status, 200);
+});
+
 test('the share image is a 1200 by 630 PNG and the fonts are bundled', () => {
   const png = readFileSync(join(out, 'og.png'));
   assert.equal(png.toString('ascii', 1, 4), 'PNG');
@@ -479,7 +493,7 @@ test("the studio's own paths allow blob media and the microphone, and the site d
   // is refused by the browser before it leaves the page.
   assert.match(
     studio.headers.get('content-security-policy'),
-    /connect-src[^;]*https:\/\/pegbar-films\.adam-p-gibbons\.workers\.dev/,
+    /connect-src[^;]*https:\/\/films\.pegbar\.app/,
   );
   assert.equal(studio.headers.get('permissions-policy'), 'camera=(), microphone=(self), geolocation=()');
 

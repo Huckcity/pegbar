@@ -33,7 +33,7 @@ import { T0, newAssets, newD1, newR2 } from "../test/world.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cache = join(here, ".cache");
-const LIVE = "https://pegbar-films.adam-p-gibbons.workers.dev";
+const LIVE = "https://films.pegbar.app";
 export const MANAGE_KEY = "preview-key";
 
 const LIVE_FILES = {

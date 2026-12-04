@@ -1,6 +1,6 @@
 // Pegbar's product site. Build dist/ first: `npm run build`.
 // The apex and www hostnames are both custom domains; the Worker redirects www to the apex.
-// The domain is not registered yet (approval owed), so workers_dev stays on for a sandbox deploy.
+// workers_dev stays on so the address the site had before the domain redirects to it.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "pegbar-site",

@@ -16,7 +16,7 @@ cd "$root"
 account="${CLOUDFLARE_ACCOUNT_ID:-e94a36090777d8eea8968737e7c9ffe8}"
 wrangler_version="${WRANGLER_VERSION:-4.45.0}"
 config="$root/publish/films/wrangler.jsonc"
-origin="${PEGBAR_FILMS_ORIGIN:-https://pegbar-films.adam-p-gibbons.workers.dev}"
+origin="${PEGBAR_FILMS_ORIGIN:-https://films.pegbar.app}"
 
 wrangler() {
   secrets run CLOUDFLARE_TOKEN -- \
@@ -35,11 +35,6 @@ trap 'rm -f "$output"' EXIT
 wrangler deploy --config "$config" | tee "$output"
 
 version="$(grep -oE 'Version ID:[[:space:]]*[0-9a-f-]+' "$output" | tail -n 1 | sed -E 's/.*:[[:space:]]*//' || true)"
-deployed_origin="$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' "$output" | tail -n 1 || true)"
-if [ -n "$deployed_origin" ]; then
-  origin="$deployed_origin"
-fi
-
 if [ -z "$version" ]; then
   echo "deploy-films: wrangler did not print a version id" >&2
   exit 1

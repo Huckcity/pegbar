@@ -25,7 +25,7 @@ import { buildCaptions, captionCues } from "./captions";
 export type PublishFormat = "mp4" | "webm" | "gif";
 
 /** Where the films Worker lives unless the build names another origin. */
-export const DEFAULT_PUBLISH_ORIGIN = "https://pegbar-films.adam-p-gibbons.workers.dev";
+export const DEFAULT_PUBLISH_ORIGIN = "https://films.pegbar.app";
 
 /** A record of one published film, as the studio keeps it in the browser. */
 export interface PublishRecord {

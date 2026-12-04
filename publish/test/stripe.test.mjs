@@ -252,3 +252,24 @@ test("a cancelled or trialing subscription is only issued when it is live", asyn
   const purchase = await purchaseFromSession(world.env, session, world.fetchFn, world.clock());
   assert.equal(purchase.plan, "studio");
 });
+
+test("a request names the account and the API version when the key is an organisation's", async () => {
+  const { stripeRequest } = await import("../src/stripe.js");
+  const seen = [];
+  const fetchFn = async (url, init) => {
+    seen.push(init.headers);
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const base = { STRIPE_SECRET_KEY: "sk_test_x", LIVEMODE: "false" };
+  await stripeRequest(base, fetchFn, "GET", "/v1/prices/price_x");
+  assert.equal(seen[0]["Stripe-Context"], undefined);
+  assert.equal(seen[0]["Stripe-Version"], undefined);
+  await stripeRequest(
+    { ...base, STRIPE_CONTEXT: "acct_123", STRIPE_VERSION: "2025-08-27.basil" },
+    fetchFn,
+    "GET",
+    "/v1/prices/price_x",
+  );
+  assert.equal(seen[1]["Stripe-Context"], "acct_123");
+  assert.equal(seen[1]["Stripe-Version"], "2025-08-27.basil");
+});

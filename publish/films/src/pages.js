@@ -17,7 +17,7 @@ export const PAGE_CSP =
   "base-uri 'none'; frame-ancestors 'none'";
 
 /** Where the product site lives when the caller does not say. */
-export const DEFAULT_SITE_ORIGIN = "https://pegbar-site.adam-p-gibbons.workers.dev";
+export const DEFAULT_SITE_ORIGIN = "https://pegbar.app";
 
 const TAGLINE = "A hand-drawn animation studio for the browser.";
 

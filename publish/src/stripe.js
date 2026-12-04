@@ -59,6 +59,9 @@ export async function stripeRequest(env, fetchFn, method, path, { form = null, i
   }
   if (idempotencyKey) headers["Idempotency-Key"] = String(idempotencyKey).slice(0, 255);
   if (env.STRIPE_CONTEXT) headers["Stripe-Context"] = String(env.STRIPE_CONTEXT);
+  // An organisation key has no account default to fall back on: Stripe refuses a request from
+  // one that names no API version.
+  if (env.STRIPE_VERSION) headers["Stripe-Version"] = String(env.STRIPE_VERSION);
   let body;
   if (form) {
     headers["Content-Type"] = "application/x-www-form-urlencoded";

@@ -13,7 +13,7 @@ import {
 } from "./world.mjs";
 
 const MB = 1024 * 1024;
-const SITE = "https://pegbar-site.adam-p-gibbons.workers.dev";
+const SITE = "https://pegbar.app";
 
 test("a film over 32 MB is 413", async () => {
   const world = await makeWorld();

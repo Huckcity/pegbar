@@ -1,5 +1,7 @@
-// The Pegbar site Worker. It redirects www to the apex and serves dist/ through ASSETS.
-// The www-to-apex redirect is here because _redirects cannot match a hostname on Workers.
+// The Pegbar site Worker. It redirects www, and the workers.dev address the site lived at before
+// it had a domain, to the apex, and serves dist/ through ASSETS. The redirects are here because
+// _redirects cannot match a hostname on Workers. A preview deploy (scripts/deploy-site.sh with an
+// empty PEGBAR_DOMAIN) sets PREVIEW and is served where it is.
 import { PRODUCT } from './src/config.mjs';
 
 const APEX = PRODUCT.domain;
@@ -12,7 +14,7 @@ const WWW = `www.${APEX}`;
 const STUDIO_CSP =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
   "img-src 'self' data: blob:; media-src 'self' blob:; " +
-  "connect-src 'self' blob: https://pegbar-films.adam-p-gibbons.workers.dev; " +
+  "connect-src 'self' blob: https://films.pegbar.app; " +
   "worker-src 'self' blob:; font-src 'self'; " +
   "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
@@ -20,7 +22,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    if (url.hostname.toLowerCase() === WWW) {
+    const host = url.hostname.toLowerCase();
+    if (host === WWW || (host.endsWith('.workers.dev') && !env.PREVIEW)) {
       url.protocol = 'https:';
       url.hostname = APEX;
       return Response.redirect(url.toString(), 301);
