@@ -1424,6 +1424,176 @@ mod tests {
         assert!(alpha_at(&frame, 32, 32) > 0, "the line is in the frame");
     }
 
+    /// An opaque drawing covering the whole field, on the scene's first plane.
+    fn full_field(film: &mut Film, store: &mut Store, frames: u32) -> DrawingId {
+        let size = film.field.size();
+        let id = film.next_drawing_id();
+        film.drawings.push(Drawing::new(id, "BG", size));
+        store.create(id, Channel::Paint, size).expect("create");
+        let mut pixels = vec![0u8; size.area() as usize * 4];
+        for px in pixels.chunks_exact_mut(4) {
+            px.copy_from_slice(&[52, 68, 86, 255]);
+        }
+        store
+            .canvas_mut(id, Channel::Paint)
+            .expect("canvas")
+            .write_rect(Rect::new(0, 0, size.w, size.h), &pixels)
+            .expect("write");
+        film.scenes[0].planes[0].splice(0, frames, Some(id));
+        id
+    }
+
+    /// Every output pixel whose centre lands inside the drawing must be opaque. Returns the
+    /// holes as (x, y, alpha).
+    fn holes(film: &Film, frame_index: u32, frame: &Frame, depth: f32) -> Vec<(u32, u32, u8)> {
+        let scene = &film.scenes[0];
+        let pose = scene.camera.pose_at(frame_index);
+        let t = Track::transform_at_depth_with_pose(film, pose, depth, frame.size());
+        let inv = t.invert().expect("invertible");
+        let (a, b, c, d, tx, ty) = (
+            f64::from(inv.a),
+            f64::from(inv.b),
+            f64::from(inv.c),
+            f64::from(inv.d),
+            f64::from(inv.tx),
+            f64::from(inv.ty),
+        );
+        let (w, h) = (f64::from(film.field.w), f64::from(film.field.h));
+        let mut out = Vec::new();
+        for y in 0..frame.height {
+            for x in 0..frame.width {
+                let px = f64::from(x) + 0.5;
+                let py = f64::from(y) + 0.5;
+                let sx = a * px + c * py + tx;
+                let sy = b * px + d * py + ty;
+                let margin = 0.01;
+                if sx < margin || sx > w - margin || sy < margin || sy > h - margin {
+                    continue;
+                }
+                let alpha = alpha_at(frame, x, y);
+                if alpha != 255 {
+                    out.push((x, y, alpha));
+                }
+            }
+        }
+        out
+    }
+
+    /// A camera move over a wide strip of opaque paint, rendered at the strip's own size. The
+    /// strip is wide so the move crosses many tile edges at drawing coordinates in the thousands,
+    /// and short so every frame of the move can be checked.
+    fn strip_move(keys: &[(u32, f32, f32, f32)], depth: f32) -> (Film, Store, u32) {
+        let frames = keys.last().expect("keys").0 + 1;
+        let mut film = Film::new("t", Fps::new(24, 1), Field::new(1920, 16, 96.0), frames);
+        film.settings.show_field = false;
+        let mut store = Store::new();
+        full_field(&mut film, &mut store, frames);
+        film.scenes[0].planes[0].depth = depth;
+        film.scenes[0].camera.keys = keys
+            .iter()
+            .map(|&(frame, x, zoom, rotation)| CameraKey {
+                frame,
+                x,
+                y: 8.0,
+                zoom,
+                rotation,
+                ease: Ease::InOutSine,
+            })
+            .collect();
+        (film, store, frames)
+    }
+
+    /// Render every frame of a strip move and insist that the paint has no hole in it.
+    fn assert_no_holes(keys: &[(u32, f32, f32, f32)], depth: f32) {
+        let (film, store, frames) = strip_move(keys, depth);
+        let opts = RenderOpts::export(1920, 16);
+        let mut comp = Compositor::new(4);
+        for index in 0..frames {
+            let frame = comp
+                .render(&film, &store, SCENE, index, &opts)
+                .expect("render");
+            let found = holes(&film, index, &frame, depth);
+            assert!(
+                found.is_empty(),
+                "frame {index}: {} pixels inside the paint are not opaque, the first at ({}, {}) with alpha {}",
+                found.len(),
+                found[0].0,
+                found[0].1,
+                found[0].2,
+            );
+        }
+    }
+
+    #[test]
+    fn a_zoom_and_pan_leave_no_transparent_column_in_an_opaque_plane() {
+        // The move of the library's Kite film, along its long axis.
+        assert_no_holes(
+            &[
+                (0, 960.0, 1.0, 0.0),
+                (96, 960.0, 1.05, 0.0),
+                (191, 1000.0, 1.08, 0.0),
+            ],
+            1.0,
+        );
+    }
+
+    #[test]
+    fn a_far_plane_under_a_moving_camera_has_no_transparent_column() {
+        // The plane's share of the pan is the camera's divided by its depth, so it sits on other
+        // fractions of a pixel than the camera does.
+        assert_no_holes(
+            &[
+                (0, 960.0, 1.0, 0.0),
+                (60, 990.0, 1.04, 0.0),
+                (119, 1010.0, 1.08, 0.0),
+            ],
+            2.6,
+        );
+    }
+
+    #[test]
+    fn a_rotating_camera_leaves_no_hole_in_an_opaque_plane() {
+        assert_no_holes(&[(0, 960.0, 1.0, 0.0), (47, 980.0, 1.06, 4.0)], 1.0);
+    }
+
+    #[test]
+    fn sampled_tiles_served_from_the_cache_match_a_fresh_render() {
+        let (film, store, frames) =
+            strip_move(&[(0, 960.0, 1.0, 0.0), (23, 975.0, 1.05, 1.5)], 1.0);
+        let opts = RenderOpts::export(1920, 16);
+        // One frame of capacity: the second pass finds its sampled tiles in the cache, and has
+        // to composite them again because the finished frames are gone.
+        let mut comp = Compositor::new(1);
+        let first: Vec<Frame> = (0..frames)
+            .map(|index| {
+                comp.render(&film, &store, SCENE, index, &opts)
+                    .expect("render")
+            })
+            .collect();
+        let sampled = comp.rendered_tiles();
+        for (index, expected) in first.iter().enumerate() {
+            let again = comp
+                .render(&film, &store, SCENE, index as u32, &opts)
+                .expect("render");
+            assert!(
+                again == *expected,
+                "frame {index} changed when it came from cached tiles"
+            );
+            let fresh = Compositor::new(1)
+                .render(&film, &store, SCENE, index as u32, &opts)
+                .expect("render");
+            assert!(
+                fresh == *expected,
+                "frame {index} differs from a fresh compositor's"
+            );
+        }
+        assert_eq!(
+            comp.rendered_tiles(),
+            sampled,
+            "the second pass sampled nothing new"
+        );
+    }
+
     // ------------------------------------------------------------------ benchmark
 
     /// 48 frames of a 1080p scene with five visible planes at 24 fps: a painted background held

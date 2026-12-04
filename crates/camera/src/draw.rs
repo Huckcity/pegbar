@@ -44,13 +44,14 @@ pub fn build_rendered(
     let mut opaque = true;
     let mut used: Option<(u32, u32, u32, u32)> = None;
     for y in y0..y1 {
-        let mut src_x = inverse.a * (x0 as f32 + 0.5) + inverse.c * (y as f32 + 0.5) + inverse.tx;
-        let mut src_y = inverse.b * (x0 as f32 + 0.5) + inverse.d * (y as f32 + 0.5) + inverse.ty;
+        let (row_x, row_y) = source_row(inverse, y);
         let row = (y - y0) as usize * w as usize * 4;
+        // Half-integer pixel centres are exact in f32, so counting them is the same as
+        // converting each column.
+        let mut px = x0 as f32 + 0.5;
         for x in x0..x1 {
-            let at = Point::new(src_x, src_y);
-            src_x += inverse.a;
-            src_y += inverse.b;
+            let at = source_point(inverse, row_x, row_y, px);
+            px += 1.0;
             if at.x < core.x as f32
                 || at.x >= core.right() as f32
                 || at.y < core.y as f32
@@ -103,6 +104,26 @@ pub fn build_rendered(
         rgba,
         opaque,
     })
+}
+
+/// The part of an output row's source point that does not depend on the column.
+#[inline(always)]
+fn source_row(inverse: Transform, y: u32) -> (f32, f32) {
+    let py = y as f32 + 0.5;
+    (inverse.c * py + inverse.tx, inverse.d * py + inverse.ty)
+}
+
+/// Where the centre of output pixel `x` on a row falls in the drawing.
+///
+/// The point is worked out from the pixel's own coordinates and never stepped along the row from
+/// wherever a tile happens to start. Every source tile therefore agrees, to the bit, on where an
+/// output pixel falls, and the tile cores split the drawing without overlap, so exactly one tile
+/// draws the pixel. Stepping would let the rounding error grow with the distance from a tile's
+/// first column, and two tiles that disagree about a pixel next to their shared edge either both
+/// leave it out, which is a transparent line through the plane, or both draw it.
+#[inline(always)]
+fn source_point(inverse: Transform, row_x: f32, row_y: f32, px: f32) -> Point {
+    Point::new(inverse.a * px + row_x, inverse.b * px + row_y)
 }
 
 /// True when the transform only moves a pixel by whole output pixels, so the drawing can be
@@ -562,6 +583,65 @@ mod tests {
             build_rendered(&tile, Transform::translate(1.0, 0.0), Size::new(8, 4)).expect("tile");
         assert_eq!((shifted.x, shifted.w), (1, 4));
         assert_eq!(shifted.rgba[3], 255);
+    }
+
+    #[test]
+    fn neighbouring_tiles_agree_on_which_of_them_draws_an_output_pixel() {
+        use crate::cache::TILE;
+
+        // A strip of opaque paint as wide as a 1080p field, cut into tiles as the compositor
+        // cuts it, through a camera 91 frames into the library's Kite film at 1280 pixels wide.
+        // The centre of output column 953 falls 0.0005 of a drawing pixel short of the edge
+        // between the tiles at 1344 and 1408.
+        let size = Size::new(1920, 8);
+        let transform = Transform {
+            a: 0.699_777_36,
+            b: 0.0,
+            c: 0.0,
+            d: 0.699_777_36,
+            tx: -31.786_255,
+            ty: 0.0,
+        };
+        let out = Size::new(1280, 6);
+        let mut drawn = vec![0u8; out.area() as usize];
+        for tx in 0..size.w / TILE {
+            let core = Rect::new((tx * TILE) as i32, 0, TILE, size.h);
+            let x = (core.x - 1).max(0);
+            let right = (core.right() + 1).min(size.w as i32);
+            let read = Rect::new(x, 0, (right - x) as u32, size.h);
+            let tile = SourceTile {
+                read,
+                core,
+                size,
+                data: [40, 80, 120, 255].repeat(read.area() as usize),
+            };
+            let Some(rendered) = build_rendered(&tile, transform, out) else {
+                continue;
+            };
+            for y in 0..rendered.h {
+                for x in 0..rendered.w {
+                    let alpha = rendered.rgba[((y * rendered.w + x) * 4 + 3) as usize];
+                    assert!(
+                        alpha == 0 || alpha == 255,
+                        "opaque paint sampled to alpha {alpha}"
+                    );
+                    if alpha == 255 {
+                        drawn[((rendered.y + y) * out.w + rendered.x + x) as usize] += 1;
+                    }
+                }
+            }
+        }
+        // The strip is wider and taller than the output through this camera, so every output
+        // pixel is inside the paint and exactly one tile must draw it.
+        for y in 0..out.h {
+            for x in 0..out.w {
+                assert_eq!(
+                    drawn[(y * out.w + x) as usize],
+                    1,
+                    "output pixel ({x}, {y}) should be drawn by exactly one tile"
+                );
+            }
+        }
     }
 
     #[test]
