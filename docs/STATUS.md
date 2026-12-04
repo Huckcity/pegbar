@@ -107,10 +107,13 @@ Two defects the passes did not find were found by the release proofs and are fix
 
 ## Next three actions
 
-1. When Studio's pass B lands, review and merge it, then write pieces 10 and 11 and brief pass C
-   (video: MP4, WebM with alpha, the video reference import) from `docs/WAVE2.md`.
-2. Prove pieces 14 and 16 against pass C, then cut M2: deploy, run every journey against the
-   deployed build, write the release notes, tag `v0.2.0` and attach the films.
+1. When Studio's pass C lands, review and merge it, then move `journeys/drafts/short.mjs`,
+   `roto.mjs` and `webm.mjs` into `journeys/pieces` and prove pieces 10, 14 and 16 against it. The
+   drafts already drive the film and sound halves that exist; only the export formats are new.
+   MP4's audio track is Opus here, because neither browser on this machine has an AAC encoder.
+2. Run a cold-user pass against the local build with every M2 feature in it, fix what it finds,
+   then cut M2: deploy, run every journey and the feel budgets against the deployed build, write
+   the release notes, tag `v0.2.0` and attach the films.
 3. When Adam answers the approvals below, buy the domain, create the live Stripe objects and
    switch the licence Worker to live mode.
 
