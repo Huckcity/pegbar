@@ -323,7 +323,7 @@
       "width": 1920,
       "height": 1080,
       "durationMs": 10000,
-      "blurb": "A finished ten-second film: a paper boat crosses a grey sea while the camera follows and the gulls keep their own time."
+      "blurb": "A finished ten-second film: a paper boat drifts across a pond at first light on threes, over its own broken reflection and ripples, while a dragonfly follows it and settles on its peak and a frog watches from a lily pad."
     },
     {
       "id": "kite",
@@ -335,19 +335,19 @@
       "width": 1920,
       "height": 1080,
       "durationMs": 8000,
-      "blurb": "A finished eight-second film: a kite works a figure eight above the hill while the grass moves in the foreground."
+      "blurb": "A finished eight-second loop: a child on a hilltop flies a kite through two figures of eight on twos, leaning into each pull, while the tail follows a beat behind and the wind takes the scarf and the grass."
     },
     {
       "id": "bouncing-ball",
       "name": "Bouncing ball",
       "licence": "CC0-1.0",
       "path": "films/bouncing-ball.pegbar",
-      "frames": 84,
+      "frames": 114,
       "fps": 24,
       "width": 1920,
       "height": 1080,
-      "durationMs": 3500,
-      "blurb": "A finished three-and-a-half-second loop: a striped ball bounces across a sunlit room on twos, squashing on each landing and stretching in flight while its shadow tightens beneath it."
+      "durationMs": 4750,
+      "blurb": "A finished film of four and three-quarter seconds: a striped ball bounces across a sunlit room on twos, squashing on each landing and stretching in flight, rolls into a tower of blocks and rocks to rest while the top block teeters and falls."
     },
     {
       "id": "walk-cycle",
