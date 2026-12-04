@@ -68,7 +68,7 @@ ${body}
   <div class="wrap foot__inner">
     <div class="foot__brand">
       <a class="brand" href="/">${mark()}<span>${esc(PRODUCT.name)}</span></a>
-      <p>A hand-drawn animation studio for the browser, and the desktop app with Pro.</p>
+      <p>A hand-drawn animation studio for the browser.</p>
     </div>
     <nav class="foot__nav" aria-label="Footer">
       <a href="/start/">Getting started</a>

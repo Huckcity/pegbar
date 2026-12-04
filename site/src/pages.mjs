@@ -1,9 +1,9 @@
 // The pages. Copy is plain and complete; every price and capability comes from docs/CHARTER.md.
 import { PRODUCT, LEGAL_SELLER, LEGAL_ADDRESS } from './config.mjs';
+import { TIERS } from './tiers.mjs';
 import { bounceSheet } from './layout.mjs';
 
 const support = `<a href="mailto:${PRODUCT.support}">${PRODUCT.support}</a>`;
-const buyLink = `<a class="buy" href="${PRODUCT.proLink}">Buy Pro, ${PRODUCT.prices.pro} once</a>`;
 
 const iconTable = `<svg class="equipment__icon" viewBox="0 0 80 64" aria-hidden="true"><rect x="15" y="8" width="50" height="44" rx="2" class="th"/> <rect x="22" y="14" width="50" height="44" rx="2" class="th"/> <rect x="9" y="20" width="50" height="36" rx="2" class="glass"/> <path d="M22 34c6-10 11 8 17-2s9 6 13-2" class="line"/></svg>`;
 const iconSheet = `<svg class="equipment__icon" viewBox="0 0 80 64" aria-hidden="true"><rect x="10" y="8" width="60" height="48" rx="1" class="paper"/><path d="M10 22h60M10 34h60M10 46h60M52 8v48" class="line"/><text x="18" y="19" class="svg-text">1</text><text x="18" y="31" class="svg-text">3</text><text x="18" y="43" class="svg-text">3</text><text x="58" y="19" class="svg-text">BG</text><text x="58" y="31" class="svg-text">BG</text><text x="58" y="43" class="svg-text">BG</text></svg>`;
@@ -49,74 +49,14 @@ function exposureTable() {
 </div>`;
 }
 
-const tiers = [
-  {
-    n: '01',
-    name: 'Free',
-    price: PRODUCT.prices.free,
-    unit: 'to start',
-    body: 'The browser studio, with no account and no time limit.',
-    includes: [
-      'Draw, flip, onion skin and fill',
-      'Exposure sheet timing, playback and sound',
-      'Unlimited local projects and 100 MB hosted',
-      'Publish a share link',
-      'GIF, MP4 and PNG sequence export up to 720p with a small Pegbar mark',
-    ],
-    action: `<a class="buy buy--ghost" href="${PRODUCT.appPath}">Start drawing</a>`,
-  },
-  {
-    n: '02',
-    name: 'Pro',
-    price: PRODUCT.prices.pro,
-    unit: 'once',
-    body: 'The full studio, without the mark, on the web and on your desktop.',
-    includes: [
-      'Everything in Free, without the Pegbar mark',
-      '1080p and 4K export, sprite sheets, WebM with alpha and APNG',
-      'WebP, PSD and OpenRaster in and out',
-      'Rotoscope and lip-sync',
-      'Every brush and paper pack',
-      'Scripting, and the desktop app with an offline licence key',
-    ],
-    action: buyLink,
-    best: true,
-  },
-  {
-    n: '03',
-    name: 'Studio',
-    price: PRODUCT.prices.studio,
-    unit: 'per seat, per month',
-    body: 'For a small team working on the same film.',
-    includes: [
-      'Pro for every seat',
-      'A shared library',
-      'Review links with comments pinned to a frame',
-      '8K export and batch rendering',
-      '100 GB per seat',
-    ],
-    action: `<a class="buy buy--ghost" href="mailto:${PRODUCT.support}?subject=Pegbar%20Studio">Ask about Studio</a>`,
-  },
-  {
-    n: '04',
-    name: 'Content packs',
-    price: PRODUCT.prices.packs,
-    unit: 'each',
-    body: 'Brushes, paper stocks and sounds for the studio.',
-    includes: ['Brush packs', 'Paper stocks', 'Sound packs', 'Every pack is included with Pro'],
-    action: '',
-  },
-];
-
 function pricing() {
   return `<section class="section wrap" id="prices" aria-labelledby="prices-title">
   <div class="section__number">05</div>
   <div class="section__body">
     <h2 id="prices-title">Prices</h2>
     <p class="lede">Free is a working studio, Pro is one payment, and Studio is for a team.</p>
-    <ol class="tiers">${tiers
-      .map(
-        (t) => `<li class="tier${t.best ? ' tier--best' : ''}">
+    <ol class="tiers">${TIERS.map(
+      (t) => `<li class="tier${t.best ? ' tier--best' : ''}">
       <span class="tier__n">${t.n}</span>
       <div class="tier__head">
         <h3>${t.name}</h3>
@@ -124,12 +64,22 @@ function pricing() {
         <p class="tier__body">${t.body}</p>
       </div>
       <div class="tier__detail">
-        <ul class="tier__includes">${t.includes.map((i) => `<li>${i}</li>`).join('')}</ul>
+        ${t.groups
+          .map(
+            (g) => `<div class="tier__group${g.label === 'Included today' ? ' tier__group--now' : ''}">
+          <h4>${g.label}</h4>
+          <ul class="tier__includes">${g.items.map((i) => `<li>${i}</li>`).join('')}</ul>
+        </div>`,
+          )
+          .join('')}
         ${t.action ? `<p class="tier__action">${t.action}</p>` : ''}
       </div>
     </li>`,
-      )
-      .join('')}</ol>
+    ).join('')}</ol>
+    <aside class="not-yet" aria-labelledby="not-yet-title">
+      <h3 id="not-yet-title">What is not here yet</h3>
+      <p>Everything under “Included today” is in the M1 release. Sound, MP4, WebM with alpha, APNG and WebP are M2. Accounts, publishing, 4K, camera moves, rotoscope, lip-sync and the first packs are M3. Scripting, the desktop app and batch rendering are M4. A feature moves into “Included today” when its milestone ships.</p>
+    </aside>
     <p class="price-note">Prices are in pounds sterling. Studio is billed per seat each month.</p>
   </div>
 </section>`;
@@ -157,17 +107,17 @@ export function homeLd() {
         '@type': 'SoftwareApplication',
         name: PRODUCT.name,
         applicationCategory: 'DesignApplication',
-        operatingSystem: 'Web browser, Linux, macOS, Windows',
+        operatingSystem: 'Web browser',
         url: `${PRODUCT.url}/`,
         image: `${PRODUCT.url}/og.png`,
         description:
-          'A hand-drawn animation studio for the browser and the desktop: sheets, a light table, an exposure sheet, a peg bar and a rostrum camera.',
+          'A hand-drawn animation studio for the browser: sheets, a light table, an exposure sheet and a peg bar.',
         publisher: { '@id': `${PRODUCT.url}/#studio` },
         offers: [
           { '@type': 'Offer', name: 'Free', price: '0', priceCurrency: 'GBP', description: 'The browser studio up to 720p with a small Pegbar mark.' },
-          { '@type': 'Offer', name: 'Pro', price: '79', priceCurrency: 'GBP', description: 'One payment for the full studio and the desktop app.' },
-          { '@type': 'Offer', name: 'Studio', price: '12', priceCurrency: 'GBP', description: 'Per seat per month, with a shared library and review links.' },
-          { '@type': 'AggregateOffer', name: 'Content packs', lowPrice: '9', highPrice: '19', priceCurrency: 'GBP', description: 'Brush packs, paper stocks and sound packs, each.' },
+          { '@type': 'Offer', name: 'Pro', price: '79', priceCurrency: 'GBP', description: 'One payment for the full studio and export up to 1080p.' },
+          { '@type': 'Offer', name: 'Studio', price: '12', priceCurrency: 'GBP', description: 'Per seat per month for a small team.' },
+          { '@type': 'AggregateOffer', name: 'Content packs', lowPrice: '9', highPrice: '19', priceCurrency: 'GBP', description: 'Brush packs and paper stocks, each.' },
         ],
       },
     ],
@@ -179,7 +129,7 @@ export function home() {
   <div class="hero__copy">
     <p class="kicker"><span class="pencil-line" aria-hidden="true"></span>A hand-drawn animation studio</p>
     <h1>A film is a stack of paper.</h1>
-    <p class="lede">Pegbar is a studio for drawing animation frame by frame. You draw on sheets, flip them on a light table, time them on an exposure sheet and film them with a rostrum camera. It runs in a browser tab, and the Pro licence adds the desktop app.</p>
+    <p class="lede">Pegbar is a studio for drawing animation frame by frame. You draw on sheets, flip them on a light table, and time them on an exposure sheet. It runs in a browser tab, and the drawings stay on your machine until you export the film.</p>
     <p class="hero__price">Free to use, and Pro is ${PRODUCT.prices.pro} once.</p>
     <div class="actions"><a class="buy" href="${PRODUCT.appPath}">Start drawing</a><a class="link-arrow" href="#prices">See the prices</a></div>
   </div>
@@ -210,8 +160,8 @@ export function home() {
       <div>
         <h3>Time and send</h3>
         <ul class="ticks">
-          <li>Play at 24 frames a second, step one frame at a time, and undo the last stroke.</li>
-          <li>Save a <code>.pegbar</code> project, open it again, and export a GIF or a sprite sheet.</li>
+          <li>Play at 12 or 24 frames a second, step one frame at a time, and undo the last stroke.</li>
+          <li>Save a <code>.pegbar</code> project, open it again, and export a GIF, a PNG sequence or a sprite sheet.</li>
           <li>Import a PNG drawing and place it on the current frame.</li>
         </ul>
       </div>
@@ -225,7 +175,7 @@ export function home() {
     <div class="two-col two-col--wide">
       <div>
         <p>A film is one or more planes. Each plane is a stack of drawings, and each drawing is held for as many frames as the timing needs. A background is drawn once and held for the whole scene; a character changes drawing by drawing.</p>
-        <p>The exposure sheet is the timeline: one row for every frame, one column for every plane, and the drawing’s number in the cell. A run of the same number is a hold. The camera sits over the planes, so a move over a stack with depth has parallax.</p>
+        <p>The exposure sheet is the timeline: one row for every frame, one column for every plane, and the drawing’s number in the cell. A run of the same number is a hold.</p>
         <p>When the stack plays, the drawings become a film. Save the project to keep the drawings and the timing together, then export a GIF, a sprite sheet or a PNG sequence.</p>
       </div>
       ${exposureTable()}
@@ -247,7 +197,7 @@ export function home() {
       </article>
       <article>
         <h3>Small studios</h3>
-        <p>Studio adds a shared library, review links with comments pinned to a frame, 8K export and batch rendering. Pro is a one-off licence for the people who draw the frames.</p>
+        <p>Studio is planned for M3 and M4, with a shared library, review links with comments pinned to a frame, 8K export and batch rendering. Pro is a one-off licence for the people who draw the frames.</p>
       </article>
     </div>
   </div>
@@ -291,9 +241,9 @@ export function start() {
     ${step('02', 'Draw the first pose', 'The pencil is selected to start. Set a size and a colour, then draw on the paper. A pen tablet gives you pressure; a mouse or a finger draws at one weight. The eraser rubs out, and Fill drops colour into a closed shape.')}
     ${step('03', 'Draw the next pose', 'Choose New sheet to add a sheet after this one. Draw the next position of the same figure. The light table is on, so the drawings either side show through in two tints; turn it off to see the current drawing alone.')}
     ${step('04', 'Time it', 'Hold 1 and Hold 2 keep the drawing on screen for one or two more frames. The film strip shows the drawing’s number in every cell, so a held drawing repeats down the column. Delete removes one frame at the current position.')}
-    ${step('05', 'Play it', 'Play runs the film at 24 frames a second and loops back to the start. Space does the same. The left and right arrow keys step one frame at a time.')}
+    ${step('05', 'Play it', 'Play runs the film at 12 or 24 frames a second and loops back to the start. Space does the same. The left and right arrow keys step one frame at a time.')}
     ${step('06', 'Save the film', 'Save downloads a <code>.pegbar</code> project file. Open loads a project back into the studio. Keep the file; it holds the drawings and the timing together.')}
-    ${step('07', 'Export a GIF', 'Export GIF writes an animated GIF. Sprite sheet writes every frame into one image, in order. Size chooses field size, half or quarter. On the free tier, exports stop at 720 lines and carry a small Pegbar mark.')}
+    ${step('07', 'Export a film', 'Export GIF writes an animated GIF. PNG sequence writes one file per frame. Sprite sheet writes every frame into one image, in order. Size chooses field size, half or quarter. On the free tier, exports stop at 720 lines and carry a small Pegbar mark.')}
   </ol>
   <aside class="recipe" aria-labelledby="recipe-title">
     <div class="recipe__head">
@@ -363,7 +313,7 @@ const manualSections = [
   {
     id: 'playback',
     title: 'Playback and stepping',
-    body: `<p>Play runs the film at 24 frames a second and loops. Stop stops it on the current frame. The left and right arrow keys step one frame at a time, and Space plays or stops.</p>
+    body: `<p>Play runs the film at 12 or 24 frames a second and loops. Stop stops it on the current frame. The left and right arrow keys step one frame at a time, and Space plays or stops.</p>
 <p>Playback follows the exposure sheet, so a drawing held for two frames stays on screen for two frames and a drawing held for ten stays for ten.</p>`,
   },
   {
@@ -380,8 +330,8 @@ const manualSections = [
   {
     id: 'exporting',
     title: 'Exporting',
-    body: `<p>Export GIF writes an animated GIF of the whole film. Sprite sheet writes one image with every frame in a grid, with a JSON atlas beside it. Size chooses the field size, half or quarter.</p>
-<p>The tools column shows the tier and the largest export. On Free, exports stop at 720 lines and carry a small Pegbar mark. Pro exports go to 1080p and 4K and leave the mark off.</p>`,
+    body: `<p>Export GIF writes an animated GIF of the whole film. PNG sequence writes one PNG per frame. Sprite sheet writes one image with every frame in a grid, with a JSON atlas beside it. Size chooses the field size, half or quarter.</p>
+<p>The tools column shows the tier and the largest export. On Free, exports stop at 720 lines and carry a small Pegbar mark. Pro exports go to 1080p and leave the mark off. 4K export is M3.</p>`,
   },
   {
     id: 'importing',
@@ -403,13 +353,13 @@ const manualSections = [
   {
     id: 'licence',
     title: 'Licence and tiers',
-    body: `<p>Free is the browser studio. Pro is ${PRODUCT.prices.pro} once and arrives as an offline licence key by email after checkout. The key unlocks the desktop application and the Pro exports, and the app checks it on your machine, so the desktop application works without a connection.</p>
-<p>Studio is ${PRODUCT.prices.studio} per seat per month and adds a shared library, review links with comments pinned to a frame, 8K export, batch rendering and 100 GB per seat.</p>`,
+    body: `<p>Free is the browser studio. Pro is ${PRODUCT.prices.pro} once and arrives as an offline licence key by email after checkout. The key unlocks the Pro exports, including 1080p and the mark-free output, and the app checks it on your machine.</p>
+<p>Studio is ${PRODUCT.prices.studio} per seat per month. Studio billing, the shared library, review links, 8K export and 100 GB per seat are M3; batch rendering is M4.</p>`,
   },
   {
     id: 'files',
     title: 'Files this release reads',
-    body: `<p>Pegbar reads PNG images and <code>.pegbar</code> projects. It writes GIF, sprite sheets and <code>.pegbar</code> projects. It does not read PSD, OpenRaster, Harmony or Animate project files. The switching page has the export path for Harmony and Animate.</p>`,
+    body: `<p>Pegbar reads PNG images and <code>.pegbar</code> projects. It writes GIF, PNG sequences, sprite sheets with a JSON atlas, and <code>.pegbar</code> projects. It does not read PSD, OpenRaster, Harmony or Animate project files. The switching page has the export path for Harmony and Animate.</p>`,
   },
 ];
 

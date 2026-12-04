@@ -60,11 +60,13 @@ Don't:
 - "No subscriptions. Just art." (set-up-and-twist)
 - "The future of animation is here." (a claim with nothing behind it)
 - "Cancel any time. No contracts. No surprises." (three fragments saying one thing)
-- "Coming soon" or "on the roadmap" (the page ships what exists)
+- "Coming soon" or "on the roadmap" (name the milestone instead: "Coming in M2")
 
 ## Verification
 
 - 1280 px and 380 px screenshots of all seven pages in `site/docs/`.
 - `npm run build` writes the static site, and the price is on the first screen and in the price table.
+- The price table keeps M1 under “Included today” and names M2, M3 or M4 for every later feature; the hero and footer describe the browser studio, not the M4 desktop app.
+- The built studio is mounted at `/app/` when `../app/dist` exists; the site CSP and the app CSP are separate rules in `_headers`.
 - `~/.agents/skills/tools/copy-lint.sh --file` clean on every rendered page.
 - No paragraph has a measure cap; the container is the only width limit.

@@ -1,9 +1,10 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from '../tools/build.mjs';
+import { TIERS } from '../src/tiers.mjs';
 import worker from '../worker.js';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -46,8 +47,27 @@ test('the product page states every price and the Pro link placeholder', () => {
   const text = visible(home);
   for (const price of ['£0', '£79', '£12', '£9 to £19']) assert.ok(text.includes(price), `price ${price}`);
   for (const tier of ['Free', 'Pro', 'Studio', 'Content packs']) assert.ok(text.includes(tier), `tier ${tier}`);
+  for (const label of ['Included today', 'Coming in M2', 'Coming in M3', 'Coming in M4', 'What is not here yet']) {
+    assert.ok(text.includes(label), label);
+  }
   assert.ok(home.includes('href="{{PEGBAR_PRO_LINK}}"'));
+  assert.ok(!text.includes('adds the desktop app'));
+  assert.ok(!text.includes('desktop app with Pro'));
   assert.ok(!text.includes('VAT'), 'no VAT line');
+});
+
+test('the price table keeps M1 and every milestone separate', () => {
+  const allowed = new Set(['Included today', 'Coming in M2', 'Coming in M3', 'Coming in M4']);
+  const later = /desktop app|4K|8K|sound|MP4|WebM|APNG|WebP|PSD|OpenRaster|share link|hosted|rotoscope|lip-sync|scripting|camera that moves|batch rendering/i;
+  for (const tier of TIERS) {
+    const labels = tier.groups.map((group) => group.label);
+    assert.ok(labels.includes('Included today'), `${tier.name} has Included today`);
+    for (const label of labels) assert.ok(allowed.has(label), `${tier.name}: ${label}`);
+    const included = tier.groups.find((group) => group.label === 'Included today').items.join(' ');
+    assert.ok(!later.test(included), `${tier.name} Included today claims a later feature: ${included}`);
+  }
+  const pro = TIERS.find((tier) => tier.name === 'Pro');
+  assert.ok(pro.groups.find((group) => group.label === 'Coming in M4').items.some((item) => /desktop app/i.test(item)));
 });
 
 test('the legal pages carry the settled seller block and terms', () => {
@@ -173,6 +193,35 @@ test('the share image is a 1200 by 630 PNG and the fonts are bundled', () => {
   ]) {
     assert.ok(existsSync(join(out, file)), file);
   }
+});
+
+test('a built studio is mounted at /app/ and an absent one is skipped', () => {
+  const appSrc = mkdtempSync(join(tmpdir(), 'pegbar-app-src-'));
+  mkdirSync(join(appSrc, 'assets'), { recursive: true });
+  writeFileSync(join(appSrc, 'index.html'), '<!doctype html><p>studio</p>');
+  writeFileSync(join(appSrc, 'assets/app.js'), 'console.log(1)');
+
+  const mounted = mkdtempSync(join(tmpdir(), 'pegbar-site-app-'));
+  const result = build({ out: mounted, appDist: appSrc });
+  assert.equal(result.app, true);
+  assert.match(readFileSync(join(mounted, 'app/index.html'), 'utf8'), /studio/);
+  assert.ok(existsSync(join(mounted, 'app/assets/app.js')));
+
+  const skipped = mkdtempSync(join(tmpdir(), 'pegbar-site-noapp-'));
+  const missing = build({ out: skipped, appDist: join(appSrc, 'missing') });
+  assert.equal(missing.app, false);
+  assert.ok(!existsSync(join(skipped, 'app')));
+
+  for (const dir of [appSrc, mounted, skipped]) rmSync(dir, { recursive: true, force: true });
+});
+
+test('the app has its own CSP and the site policy stays strict', () => {
+  const headers = read('_headers');
+  assert.ok(headers.includes('/app/*'));
+  assert.ok(headers.includes("script-src 'self' 'wasm-unsafe-eval'"));
+  assert.ok(headers.includes("style-src 'self' 'unsafe-inline'"));
+  assert.ok(headers.includes("connect-src 'self' blob:"));
+  assert.ok(headers.includes("object-src 'none'"));
 });
 
 test('the Worker config has observability and the lookout tail consumer', () => {

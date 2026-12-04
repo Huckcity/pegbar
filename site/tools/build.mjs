@@ -1,6 +1,6 @@
 // Builds the static site into dist/. No dependencies: node tools/build.mjs.
 // The Worker serves dist/ through ASSETS; the asset layer applies _headers.
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRODUCT } from '../src/config.mjs';
@@ -43,7 +43,7 @@ const meta = {
   },
 };
 
-export function build({ out = join(ROOT, 'dist') } = {}) {
+export function build({ out = join(ROOT, 'dist'), appDist = join(ROOT, '..', 'app', 'dist') } = {}) {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
 
@@ -61,7 +61,7 @@ export function build({ out = join(ROOT, 'dist') } = {}) {
       path: '/',
       title: `Pegbar: a hand-drawn animation studio for the browser`,
       description:
-        'Draw animation frame by frame on sheets, flip it on a light table, time it on an exposure sheet and film it with a rostrum camera. Free in the browser; Pro is £79 once.',
+        'Draw animation frame by frame on sheets, flip it on a light table, time it on an exposure sheet and export a film. Free in the browser; Pro is £79 once.',
       body: home(),
       jsonld: [homeLd()],
     }),
@@ -135,10 +135,19 @@ export function build({ out = join(ROOT, 'dist') } = {}) {
     `User-agent: *\nAllow: /\nDisallow: /app/\nSitemap: ${PRODUCT.url}/sitemap.xml\n`,
   );
 
-  return out;
+  // The studio is another directory's build. Mount it under the site prefix when it is there;
+  // an absent build is normal before the studio workstream lands, so it must not fail the site.
+  let app = false;
+  if (existsSync(appDist)) {
+    cpSync(appDist, join(out, 'app'), { recursive: true });
+    app = true;
+  }
+
+  return { out, app, appDist };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const out = build();
+  const { out, app, appDist } = build();
   console.log(`built ${out}`);
+  console.log(app ? `mounted the studio from ${appDist} at /app/` : `no studio build at ${appDist}; /app/ is not mounted`);
 }
