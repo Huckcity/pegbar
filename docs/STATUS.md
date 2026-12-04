@@ -61,7 +61,10 @@ Two defects the passes did not find were found by the release proofs and are fix
   piece 12; the likely shape is `Plane.palette: Option<PaletteId>` with `Film.palettes`.
 - **M2 items:** paper stock in exports (`RenderOpts.paper` is not composited), dirty-tile stroke
   invalidation, a session setter for the active scene, a contact-sheet PDF, PSD reading beyond
-  8-bit RGB, an APNG and WebP importer, a browser WebCodecs encoder shim. See `docs/WAVE2.md`.
+  8-bit RGB, an APNG and WebP importer, a browser WebCodecs encoder shim. From the release
+  cold-user pass: a text or lettering tool (a title had to be drawn stroke by stroke), inserting
+  a drawing before the current one, video export in the interface (the engine writes MP4 and
+  WebM), and a "New film" control. See `docs/WAVE2.md`.
 - **Known residual risk:** a refunded or disputed perpetual Pro key keeps verifying offline. The
   Worker revokes in D1 and stops re-issuing; whether Pro keys carry a finite expiry or an online
   check is Adam's decision.
