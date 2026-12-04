@@ -6,13 +6,14 @@
  * drawing and never enters the undo trail.
  */
 
+import { memo } from "react";
 import { colorToHex, hexToColor } from "./colour";
 import { capFor } from "./shortcuts";
-import { resetOnionSkin, setOnionSkin, toggleOnion, useStore } from "./store";
+import { resetOnionSkin, setOnionSkin, toggleOnion, useStoreSelector } from "./store";
 
-export function LightTablePanel() {
-  const state = useStore();
-  const skin = state.onionSkin;
+export const LightTablePanel = memo(function LightTablePanel() {
+  const onion = useStoreSelector((s) => s.onion);
+  const skin = useStoreSelector((s) => s.onionSkin);
 
   return (
     <section className="panel" aria-labelledby="light-title">
@@ -23,14 +24,17 @@ export function LightTablePanel() {
 
       <button
         type="button"
-        className={state.onion ? "button button--on button--wide" : "button button--wide"}
+        className={onion ? "button button--on button--wide" : "button button--wide"}
         data-testid="onion"
-        aria-pressed={state.onion}
+        aria-pressed={onion}
         onClick={toggleOnion}
       >
-        <span aria-hidden="true">{state.onion ? "◉" : "○"}</span>{" "}
-        {state.onion ? "Light table on" : "Light table off"}
+        <span aria-hidden="true">{onion ? "◉" : "○"}</span>{" "}
+        {onion ? "Light table on" : "Light table off"}
       </button>
+      <p className="panel__note">
+        Shows the sheets before and after this one through the paper, tinted and faint.
+      </p>
 
       <div className="two-up">
         <label className="inline-field">
@@ -109,4 +113,4 @@ export function LightTablePanel() {
       </button>
     </section>
   );
-}
+});

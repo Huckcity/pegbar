@@ -31,6 +31,7 @@ import type {
   Cue,
   CueKind,
   Entitlements,
+  ExportReport,
   ExposureView,
   Film,
   ImportOpts,
@@ -50,6 +51,8 @@ export interface State {
   film: Film | null;
   frame: number;
   playing: boolean;
+  /** The film's rate on the clock: 12, 24, 25 or 30 frames a second. */
+  fps: number;
   onion: boolean;
   /** The light table as the person has set it, over the film's own defaults. */
   onionSkin: OnionSkin;
@@ -69,6 +72,8 @@ export interface State {
   entitlements: Entitlements | null;
   licenceError: string | null;
   status: string;
+  /** True while the worker is writing an export; the interface stays usable. */
+  exporting: boolean;
   /** Bumped on every engine change, so the canvas knows to repaint. */
   revision: number;
   /** Bumped when drawings change, so thumbnails redraw without redrawing on every pointer move. */
@@ -159,6 +164,15 @@ let sessionCleared = false;
 /** The atlas of the sprite sheet just exported, for the second click or the atlas button. */
 let lastAtlas: string | null = null;
 let journalQueued = false;
+let exportCancel: (() => void) | null = null;
+let exportCancelled = false;
+
+class ExportCancelled extends Error {
+  constructor() {
+    super("Export cancelled");
+    this.name = "ExportCancelled";
+  }
+}
 const thumbnailCache = new Map<number, string>();
 const repainters = new Set<() => void>();
 let paintHandle: number | null = null;
@@ -169,6 +183,7 @@ const state: State = {
   film: null,
   frame: 0,
   playing: false,
+  fps: 24,
   onion: true,
   onionSkin: { ...ONION },
   tool: "pencil",
@@ -185,6 +200,7 @@ const state: State = {
   entitlements: null,
   licenceError: null,
   status: "Warming up the light table",
+  exporting: false,
   revision: 0,
   thumbRevision: 0,
   painting: false,
@@ -249,6 +265,15 @@ export function useStore(): State {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
+/** A slice of the state; a change outside it does not re-render the subscriber. */
+export function useStoreSelector<T>(select: (state: State) => T): T {
+  return useSyncExternalStore(
+    subscribe,
+    () => select(published),
+    () => select(published),
+  );
+}
+
 /** The state, for code outside React. */
 export function getState(): State {
   return published;
@@ -259,8 +284,13 @@ function messageOf(error: unknown): string {
 }
 
 function fail(error: unknown): void {
-  state.error = messageOf(error);
-  state.status = state.error;
+  const raw = messageOf(error);
+  const limit = /Free exports are limited to (\d+) lines; this one is (\d+)/.exec(raw);
+  state.error = limit
+    ? `Free exports are limited to ${limit[1]} pixels high; this one is ${limit[2]}. Choose Half or Quarter, or unlock Pro.`
+    : raw;
+  // The banner carries the detail once; the header says only that something stopped.
+  state.status = "Stopped: see the message below";
   emit();
 }
 
@@ -330,10 +360,11 @@ function autosaveFailed(error: unknown): void {
 
 function persistJournal(): void {
   if (!engine || !state.ready || journalQueued) return;
-  // The journal's serialisation is not on the path between a click and the interface showing
-  // it. Read it in a microtask, after React has committed the step; the write is queued anyway.
+  // The journal's serialisation sits behind the click-to-status path. Read it one short task
+  // later; the status and the canvas are already on screen, and the write is queued anyway.
   journalQueued = true;
-  queueMicrotask(() => {
+  state.autosave = "writing";
+  window.setTimeout(() => {
     journalQueued = false;
     if (!engine) return;
     if (sessionCleared) {
@@ -348,7 +379,7 @@ function persistJournal(): void {
     void ensureWriter()
       .enqueue(undefined, entries)
       .catch(autosaveFailed);
-  });
+  }, 100);
 }
 
 function updateHistory(): void {
@@ -390,14 +421,14 @@ function refreshFilm(): void {
  * A pixel change or a history change: no film serialisation. The document's shape is the same,
  * so the interface already has what it needs; only the canvas and the thumbnail change.
  */
-function refreshLight(): void {
+function refreshLight(options: { thumbs?: boolean } = {}): void {
   if (!engine) return;
   lastAtlas = null;
   state.atlasReady = false;
   if (state.frame < 0) state.frame = 0;
   updateHistory();
   engine.drainEvents();
-  state.thumbRevision += 1;
+  if (options.thumbs !== false) state.thumbRevision += 1;
   persistJournal();
   emit();
 }
@@ -503,6 +534,7 @@ export async function init(): Promise<void> {
     state.firstRun = !restored && !firstRunSeen();
     state.ready = true;
     state.onionSkin = { ...engine.film().settings.onion };
+    state.fps = Math.round(engine.film().fps.num / Math.max(1, engine.film().fps.den));
     if (restored) {
       state.scene = engine.film().settings.activeScene;
       state.plane = engine.film().settings.activePlane;
@@ -692,6 +724,8 @@ export function duplicateSheet(): void {
     const current = runAt(exposureRuns(plane), state.frame)?.drawing ?? null;
     const drawing = current === null ? engine_.newDrawing() : engine_.duplicateDrawing(current);
     engine_.insertFrames(scene.id, plane.id, at, 1, drawing);
+    // A duplicate is the next drawing on the sheet, not "A1 copy copy copy".
+    engine_.renumberDrawings(scene.id, plane.id);
     state.frame = at;
     state.status = "Sheet duplicated";
     markFirstRunSeen();
@@ -1039,7 +1073,7 @@ function playTick(now: number): void {
   const film = state.film;
   if (!film || !state.playing) return;
   const scene = activeScene(film);
-  const fps = film.fps.num / film.fps.den;
+  const fps = state.fps;
   const elapsed = (now - playStarted) / 1000;
   const length = Math.max(1, scene.length);
   const raw = Math.floor(elapsed * fps);
@@ -1084,9 +1118,14 @@ export function undo(): void {
     state.status = label ? `Undid ${label}` : "Nothing to undo";
     if (label === null) refreshLight();
     else if (label === "Draw") {
-      // A pixel edit does not change the document's shape; only the drawings' thumbnails.
+      // A pixel edit does not change the document's shape, and the thumbnail can catch up after
+      // the step is acknowledged; the canvas and the undo buttons update now.
       thumbnailCache.clear();
-      refreshLight();
+      refreshLight({ thumbs: false });
+      window.setTimeout(() => {
+        state.thumbRevision += 1;
+        emit();
+      }, 150);
     } else refreshFilm();
   });
 }
@@ -1098,7 +1137,11 @@ export function redo(): void {
     if (label === null) refreshLight();
     else if (label === "Draw") {
       thumbnailCache.clear();
-      refreshLight();
+      refreshLight({ thumbs: false });
+      window.setTimeout(() => {
+        state.thumbRevision += 1;
+        emit();
+      }, 150);
     } else refreshFilm();
   });
 }
@@ -1222,7 +1265,7 @@ export function applyLicence(key: string): void {
   } catch (error) {
     const message = messageOf(error);
     state.licenceError = message;
-    state.status = message;
+    state.status = "Licence key not accepted";
     emit();
   }
 }
@@ -1291,6 +1334,8 @@ export function openProject(bytes: Uint8Array): void {
     state.plane = null;
     markFirstRunSeen();
     state.onionSkin = { ...requireEngine().film().settings.onion };
+    const opened = requireEngine().film();
+    state.fps = Math.round(opened.fps.num / Math.max(1, opened.fps.den));
     state.status = warnings.length > 0 ? `Opened with ${warnings.length} warnings` : "Opened";
     // Opening a file is not a journal entry; write the whole opened film as the new session.
     sessionCleared = true;
@@ -1310,7 +1355,7 @@ function exportOpts(format: string, overrides: Record<string, unknown> = {}): Re
     range: null,
     width,
     height,
-    fps: null,
+    fps: { num: state.fps, den: 1 },
     loops: null,
     transparent: state.exportTransparent,
     quality: 90,
@@ -1334,29 +1379,125 @@ export function setExportFormat(format: State["exportFormat"]): void {
   emit();
 }
 
+/** Set the film's working rate: 12, 24, 25 or 30 frames a second. */
+export function setFps(fps: number): void {
+  state.fps = Math.min(60, Math.max(1, Math.round(fps)));
+  state.status = `${state.fps} frames a second`;
+  emit();
+}
+
 export function setExportTransparent(transparent: boolean): void {
   state.exportTransparent = transparent;
   state.status = transparent ? "Exports will have a transparent background" : "Exports will have a paper background";
   emit();
 }
 
-export function exportFilm(format: "gif" | "pngSequence" | "spriteSheet" | "pegbar"): void {
-  guard(() => {
-    const film = state.film;
-    if (!film) return;
-    // A sprite sheet's atlas is a second file. The first click writes the sheet and keeps its
-    // atlas; the next click writes the atlas, so the two files never race each other in the
-    // browser's download queue.
-    if (format === "spriteSheet" && lastAtlas) {
-      const atlas = lastAtlas;
-      lastAtlas = null;
-      state.atlasReady = false;
-      download(new TextEncoder().encode(atlas), `${fileStem(film)}.json`, "application/json");
-      state.status = "Atlas JSON downloaded";
-      emit();
+/** Export on a worker; the main thread stays live and Cancel terminates the worker. */
+function workerExport(
+  project: Uint8Array,
+  opts: Record<string, unknown>,
+): Promise<{ bytes: Uint8Array; report: ExportReport }> {
+  return new Promise((resolve, reject) => {
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./export-worker.ts", import.meta.url), { type: "module" });
+    } catch (error) {
+      reject(error);
       return;
     }
-    const { bytes, report } = requireEngine().export(exportOpts(format));
+    let settled = false;
+    const finish = (action: () => void) => {
+      if (settled) return;
+      settled = true;
+      exportCancel = null;
+      worker.terminate();
+      action();
+    };
+    worker.onmessage = (event: MessageEvent) => {
+      const data = event.data as {
+        ok: boolean;
+        bytes?: Uint8Array;
+        report?: ExportReport;
+        message?: string;
+        kind?: string;
+      };
+      if (data.ok && data.bytes && data.report) {
+        finish(() => resolve({ bytes: data.bytes!, report: data.report! }));
+      } else {
+        finish(() =>
+          reject(new EngineError(data.kind ?? "io", data.message ?? "the export failed")),
+        );
+      }
+    };
+    worker.onerror = (event) =>
+      finish(() => reject(new Error(event.message || "the export worker did not start")));
+    exportCancel = () => finish(() => reject(new ExportCancelled()));
+    worker.postMessage({ project, opts }, [project.buffer as ArrayBuffer]);
+  });
+}
+
+/** Stop the export worker and clear its bar. */
+export function cancelExport(): void {
+  exportCancelled = true;
+  if (exportCancel) {
+    exportCancel();
+    return;
+  }
+  if (state.exporting) {
+    state.exporting = false;
+    state.status = "Export cancelled";
+    emit();
+  }
+}
+
+export async function exportFilm(
+  format: "gif" | "pngSequence" | "spriteSheet" | "pegbar",
+): Promise<void> {
+  const film = state.film;
+  if (!film || state.exporting) return;
+  // A sprite sheet's atlas is a second file. The first click writes the sheet and keeps its
+  // atlas; the next click writes the atlas, so the two files never race each other in the
+  // browser's download queue.
+  if (format === "spriteSheet" && lastAtlas) {
+    const atlas = lastAtlas;
+    lastAtlas = null;
+    state.atlasReady = false;
+    download(new TextEncoder().encode(atlas), `${fileStem(film)}.json`, "application/json");
+    state.status = "Atlas JSON downloaded";
+    emit();
+    return;
+  }
+  const opts = exportOpts(format);
+  exportCancelled = false;
+  state.exporting = true;
+  state.error = null;
+  state.status = "Exporting…";
+  emit();
+  try {
+    // Let the bar and the header status reach the screen before the project is serialised.
+    await new Promise<void>((resolve) => setTimeout(resolve, 16));
+    if (exportCancelled) {
+      state.status = "Export cancelled";
+      return;
+    }
+    const project = requireEngine().save();
+    let outcome: { bytes: Uint8Array; report: ExportReport };
+    try {
+      outcome = await workerExport(project, opts);
+    } catch (error) {
+      if (error instanceof ExportCancelled) {
+        state.status = "Export cancelled";
+        return;
+      }
+      if (error instanceof EngineError) throw error;
+      // A browser that cannot start the worker must still be able to export.
+      outcome = requireEngine().export(opts);
+    }
+    const { bytes, report } = outcome;
+    if (exportCancelled) {
+      state.status = "Export cancelled";
+      return;
+    }
     const extension = format === "pngSequence" ? "zip" : format === "spriteSheet" ? "png" : format;
     download(bytes, `${fileStem(film)}.${extension}`, "application/octet-stream");
     if (format === "spriteSheet" && report.atlasJson) {
@@ -1366,8 +1507,12 @@ export function exportFilm(format: "gif" | "pngSequence" | "spriteSheet" | "pegb
     } else {
       state.status = `Exported ${report.frames} frames`;
     }
+  } catch (error) {
+    fail(error);
+  } finally {
+    state.exporting = false;
     emit();
-  });
+  }
 }
 
 /** Write the atlas of the sprite sheet last exported, without exporting the sheet again. */
@@ -1385,46 +1530,20 @@ export function importFile(bytes: Uint8Array, kind: ImportOpts["kind"], name: st
     if (!film) return;
     const engine_ = requireEngine();
     const scene = activeScene(film);
-    const start = state.frame;
-    const hold = 2;
-    const before = new Set(film.drawings.map((drawing) => drawing.id));
-    const planes = new Set(scene.planes.map((plane) => plane.id));
 
     const report = engine_.importInto(bytes, {
       kind,
       scene: scene.id,
       plane: null,
-      startFrame: start,
-      hold,
+      startFrame: state.frame,
+      hold: 2,
       channel: state.channel,
       name,
     });
 
-    // A sequence import is placed on a new plane. The importer clips each image to the scene
-    // length it found before the import, so a twelve-scan zip into a one-frame film would keep
-    // one exposure and throw the rest away. Grow the scene to the run the import describes and
-    // place every imported drawing at its hold; when the engine already did this, the calls are
-    // the same ones it made.
-    const importedKinds: ImportOpts["kind"][] = ["pngSequence", "image", "gif"];
-    const after = engine_.film();
-    const afterScene = after.scenes.find((candidate) => candidate.id === scene.id) ?? after.scenes[0];
-    const imported = after.drawings.filter((drawing) => !before.has(drawing.id));
-    if (afterScene && imported.length > 0 && importedKinds.includes(kind)) {
-      const frames = Number(report["frames"] ?? 0) || imported.length * hold;
-      const target = Math.max(afterScene.length, start + frames);
-      if (target > afterScene.length) engine_.setSceneLength(scene.id, target);
-      const targetPlane =
-        afterScene.planes.find((plane) => !planes.has(plane.id)) ??
-        afterScene.planes[afterScene.planes.length - 1];
-      if (targetPlane) {
-        imported.forEach((drawing, index) => {
-          engine_.setExposure(scene.id, targetPlane.id, start + index * hold, hold, drawing.id);
-        });
-      }
-    }
-
-    state.status = `Imported ${String(report["drawings"] ?? imported.length)} drawings`;
-    // The importer is not journalled; write the whole film so a reload keeps what came in.
+    state.status = `Imported ${String(report["drawings"] ?? 0)} drawings`;
+    // The import is one history op; write the whole film so a reload keeps it and Undo still
+    // removes the whole import in one step.
     sessionCleared = true;
     refreshFilm();
   });

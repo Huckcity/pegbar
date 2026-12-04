@@ -21,7 +21,7 @@ import {
   renumberDrawings,
   selectPlane,
   slipPlane,
-  useStore,
+  useStoreSelector,
 } from "./store";
 import type { CueKind, Film, Scene } from "./model";
 
@@ -118,9 +118,11 @@ const SheetRows = memo(function SheetRows({
   );
 });
 
-export function ExposureSheet() {
-  const state = useStore();
-  const film = state.film;
+export const ExposureSheet = memo(function ExposureSheet() {
+  const film = useStoreSelector((s) => s.film);
+  const frame = useStoreSelector((s) => s.frame);
+  const sceneId = useStoreSelector((s) => s.scene);
+  const planeId = useStoreSelector((s) => s.plane);
   const [holdText, setHoldText] = useState("2");
   const [cueKind, setCueKind] = useState<CueKind>("dialogue");
   const [cueText, setCueText] = useState("");
@@ -136,8 +138,8 @@ export function ExposureSheet() {
     );
   }
 
-  const scene = film.scenes.find((candidate) => candidate.id === state.scene) ?? film.scenes[0]!;
-  const active = scene.planes.find((plane) => plane.id === state.plane) ?? scene.planes[0]!;
+  const scene = film.scenes.find((candidate) => candidate.id === sceneId) ?? film.scenes[0]!;
+  const active = scene.planes.find((plane) => plane.id === planeId) ?? scene.planes[0]!;
   const activeIndex = scene.planes.findIndex((plane) => plane.id === active.id);
   const hasCues = scene.cues.length > 0;
 
@@ -188,7 +190,7 @@ export function ExposureSheet() {
               ))}
             </tr>
           </thead>
-          <SheetRows scene={scene} film={film} frame={state.frame} />
+          <SheetRows scene={scene} film={film} frame={frame} />
         </table>
       </div>
 
@@ -319,7 +321,7 @@ export function ExposureSheet() {
             </select>
           </label>
           <label className="inline-field inline-field--grow">
-            <span>At frame {state.frame + 1}</span>
+            <span>At frame {frame + 1}</span>
             <input
               type="text"
               value={cueText}
@@ -344,4 +346,4 @@ export function ExposureSheet() {
       </p>
     </section>
   );
-}
+});

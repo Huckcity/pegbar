@@ -6,9 +6,9 @@
  * reads. The strip is the fast way to flip: click a cell and the light table is on that frame.
  */
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { planeCells } from "./sheet";
-import { activePlane, activeScene, drawingName, gotoFrame, thumbnailUrl, useStore } from "./store";
+import { drawingName, gotoFrame, thumbnailUrl, useStoreSelector } from "./store";
 
 function FilmThumb({
   scene,
@@ -34,13 +34,16 @@ function FilmThumb({
   return <img className="strip__thumb" src={src} alt="" />;
 }
 
-export function SheetStrip() {
-  const state = useStore();
-  const film = state.film;
+export const SheetStrip = memo(function SheetStrip() {
+  const film = useStoreSelector((s) => s.film);
+  const frame = useStoreSelector((s) => s.frame);
+  const sceneId = useStoreSelector((s) => s.scene);
+  const planeId = useStoreSelector((s) => s.plane);
+  const thumbRevision = useStoreSelector((s) => s.thumbRevision);
   if (!film) return <div className="strip" data-testid="sheet-strip" aria-busy="true" />;
 
-  const scene = activeScene(film);
-  const plane = activePlane(film);
+  const scene = film.scenes.find((candidate) => candidate.id === sceneId) ?? film.scenes[0]!;
+  const plane = scene.planes.find((candidate) => candidate.id === planeId) ?? scene.planes[0]!;
   const cells = planeCells(plane, scene.length, (id) => drawingName(film, id));
 
   return (
@@ -55,9 +58,9 @@ export function SheetStrip() {
             key={cell.frame}
             type="button"
             role="option"
-            aria-selected={cell.frame === state.frame}
+            aria-selected={cell.frame === frame}
             aria-label={label}
-            className={cell.frame === state.frame ? "strip__cell strip__cell--current" : "strip__cell"}
+            className={cell.frame === frame ? "strip__cell strip__cell--current" : "strip__cell"}
             data-testid={`sheet-${cell.frame}`}
             onClick={() => gotoFrame(cell.frame)}
           >
@@ -67,7 +70,7 @@ export function SheetStrip() {
                 scene={scene.id}
                 frame={cell.frame}
                 drawing={cell.drawing}
-                revision={state.thumbRevision}
+                revision={thumbRevision}
               />
             ) : (
               <span
@@ -81,4 +84,4 @@ export function SheetStrip() {
       })}
     </div>
   );
-}
+});

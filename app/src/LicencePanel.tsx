@@ -6,9 +6,9 @@
  * pretending a key could work.
  */
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { LICENCE_PUBLIC_KEY_BYTES } from "./licence-key";
-import { applyLicence, clearLicence, useStore } from "./store";
+import { applyLicence, clearLicence, useStoreSelector } from "./store";
 
 const NO_PUBLIC_KEY = LICENCE_PUBLIC_KEY_BYTES.every((byte) => byte === 0);
 
@@ -17,10 +17,11 @@ function hostedSize(bytes: number): string {
   return `${Math.round(bytes / 1024 ** 2)} MB`;
 }
 
-export function LicencePanel() {
-  const state = useStore();
+export const LicencePanel = memo(function LicencePanel() {
+  const entitlements = useStoreSelector((s) => s.entitlements);
+  const licenceError = useStoreSelector((s) => s.licenceError);
   const [key, setKey] = useState("");
-  const tier = state.entitlements;
+  const tier = entitlements;
 
   return (
     <section className="panel" aria-labelledby="licence-title">
@@ -97,9 +98,9 @@ export function LicencePanel() {
         </div>
       </form>
 
-      {state.licenceError ? (
+      {licenceError ? (
         <p className="field__error" role="alert">
-          {state.licenceError}
+          {licenceError}
         </p>
       ) : null}
 
@@ -111,4 +112,4 @@ export function LicencePanel() {
       ) : null}
     </section>
   );
-}
+});

@@ -231,6 +231,44 @@ kbd {
   border-color: currentColor;
 }
 
+.export-bar {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.28rem 0.5rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: #2a2119;
+  color: var(--text);
+  font-size: 0.78rem;
+}
+
+.export-bar__pulse {
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: export-pulse 1s ease-in-out infinite;
+}
+
+.export-bar .button {
+  margin-left: auto;
+}
+
+@keyframes export-pulse {
+  50% {
+    opacity: 0.3;
+    transform: scale(0.72);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .export-bar__pulse {
+    animation: none;
+  }
+}
+
 .studio__error {
   display: flex;
   align-items: center;
@@ -1193,6 +1231,8 @@ input[type="color"] {
   align-items: baseline;
   gap: 0.6rem;
   margin-bottom: 0.2rem;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .strip-head h2 {
@@ -1210,14 +1250,56 @@ input[type="color"] {
   color: var(--dim);
 }
 
+.fps {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: auto;
+  font-size: 0.7rem;
+  color: var(--dim);
+}
+
+.fps select {
+  padding: 0.08rem 0.25rem;
+  font-size: 0.7rem;
+}
+
+.fps__time {
+  font-family: var(--mono);
+  color: var(--text);
+  white-space: nowrap;
+}
+
 .strip {
   display: flex;
   align-items: stretch;
   gap: 3px;
-  min-height: 4.7rem;
-  padding-bottom: 0.25rem;
+  height: 5.6rem;
+  min-height: 5.6rem;
+  max-height: 5.6rem;
+  padding-bottom: 0.55rem;
   overflow-x: auto;
   overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dim) var(--ink-2);
+}
+
+.strip::-webkit-scrollbar {
+  height: 9px;
+}
+
+.strip::-webkit-scrollbar-track {
+  background: var(--ink-2);
+  border-radius: 5px;
+}
+
+.strip::-webkit-scrollbar-thumb {
+  background: var(--dim);
+  border-radius: 5px;
+}
+
+.strip::-webkit-scrollbar-thumb:hover {
+  background: var(--text);
 }
 
 .strip__cell {
@@ -1229,7 +1311,8 @@ input[type="color"] {
   gap: 0.1rem;
   flex: 0 0 auto;
   width: 3.6rem;
-  min-height: 4.5rem;
+  height: 4.55rem;
+  overflow: hidden;
   padding: 0.16rem 0.15rem 0.2rem;
   border: 1px solid var(--line);
   border-radius: 3px;
@@ -1280,9 +1363,11 @@ input[type="color"] {
 }
 
 .strip__drawing {
+  display: block;
+  width: 100%;
   font-size: 0.6rem;
   color: inherit;
-  max-width: 100%;
+  text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1341,6 +1426,7 @@ input[type="color"] {
   font-family: var(--mono);
   font-size: 0.6rem;
   color: var(--dim);
+  white-space: nowrap;
 }
 
 .scenes__add,
