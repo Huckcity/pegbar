@@ -1,0 +1,24 @@
+# Rust
+/target
+/target-*
+**/*.rs.bk
+
+# Application
+/app/node_modules
+/app/dist
+/app/static/wasm
+/app/.vite
+/desktop/src-tauri/target
+/desktop/dist
+
+# Journey output: screenshots, exports, renders. Kept for looking at, never committed.
+/journeys/out
+/journeys/node_modules
+
+# Local secrets and machines
+.env
+.env.*
+*.pem
+*.key
+!.github/**/*.pub
+.DS_Store
