@@ -92,20 +92,33 @@ sound subsystem, the full ink and paint set. Release `v0.2.0`. Showcase pieces 9
 
 ### M3 — Publish and start from something
 
-Accounts, sync, share links that play on a phone, a gallery of films made in Pegbar, review
-comments pinned to a frame, templates and sample films to start from, and content packs for sale.
+Templates, sample films, brushes and packs to start from; a film published to a link that plays on
+a phone; a gallery of films made in Pegbar; captions beside a film.
 
-Ships: the hosted publish Worker with D1 and R2, the gallery, the template pages, the brush editor,
-the first content packs. Release `v0.3.0`. Showcase pieces 17 to 21.
+Ships: the films Worker with D1 and R2, the player and gallery pages, the template picker, the
+brush editor, the first content packs, captions as WebVTT. Release `v0.3.0`. Showcase pieces 17 to
+21.
 
-### M4 — Own it
+Publishing is link-based: a published film carries a share link and a manage link, and ownership
+is the manage key, so there is no sign-in to attack. Accounts and sync were planned here and moved
+to M4; `docs/WAVE3.md` says why.
+
+### M4 — Accounts, sync and review
+
+Sign-in with a one-time code by email, project files synced across devices, "my films", and review
+comments pinned to a frame.
+
+Ships: accounts and sessions, sync, the review pane, and the gallery's identity. Release
+`v0.4.0`. Showcase pieces 22 and 27.
+
+### M5 — Own it
 
 The desktop app with an offline licence key, scripting and plugins, the Studio tier, a page for
 people arriving from Toon Boom and Animate, batch rendering from the command line, and proof that
 a crash loses nothing.
 
 Ships: Tauri installers for Linux, macOS and Windows, the scripting API, Studio billing, the
-switching page, the CLI. Release `v1.0.0`. Showcase pieces 22 to 26.
+switching page, the CLI. Release `v1.0.0`. Showcase pieces 23 to 26.
 
 ## How it is built
 

@@ -5,19 +5,16 @@ from the next actions. Do not re-plan from scratch.
 
 ## Now
 
-- **Milestone:** M2, "Camera, sound and film", is released as `v0.2.0`. M1 "First film" is
-  `v0.1.0`.
-- **Phase:** every M2 workstream has landed and merged. Wave 2: `sound` (bounded playback,
-  recording behind a user gesture, MP3 and Ogg import, levels, lip-sync) and `sheet` (slip, merge,
-  split, move, scene cuts, sheet validation, drawing numbering). Studio's pass A: APNG, animated
-  WebP, layered PSD and OpenRaster in the export select, a Double (4K) size, PSD and ORA import,
-  the two camera centre sliders, and a contrast audit that measures 34 colour pairs at both sizes.
-  Studio's pass B: the sound panel, import through the engine's sniffing, playback on the audio
-  clock, a Record control that opens the microphone only from its own press, lip-sync per dialogue
-  cue with the viseme cues on the sheet, and the film title and active scene wired to the session
-  setters. Studio's pass C: MP4 with its sound, WebM with alpha, the reference plane and video
-  import. Then the cold-user fixes and the deployed site's policy fixes.
-- **Showcase:** all sixteen pieces are `good` in the real product, against the deployed build.
+- **Milestone:** M3, "Publish and start from something", in progress. M2 "Camera, sound and film"
+  is released as `v0.2.0` and M1 "First film" as `v0.1.0`.
+- **Phase:** wave 3 is dispatched: the films Worker (share links, the player page, the gallery),
+  the library content (four templates, sample films, two packs), and the studio's two halves (start
+  from something; share it). The briefs and the frozen contracts are `docs/WAVE3.md`.
+- **Plan change:** accounts and sync moved from M3 to M4, and M4's old content became M5. M3
+  publishing is link-based: a film carries a share link and a manage link, and ownership is the
+  manage key, so there is no sign-in to attack. `docs/WAVE3.md` says why.
+- **Showcase:** pieces 1 to 16 are `good` in the real product, against the deployed build. Pieces
+  17 to 21 are M3's and are not started.
 
 ## What is live
 

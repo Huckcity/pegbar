@@ -32,10 +32,11 @@ the released build and worth showing).
 | 20 | A two-minute explainer with voice-over and captions | M3 | `explainer` | not started |
 | 21 | A brush pack I made, exported, and opened in another project | M3 | `brushpack` | not started |
 | 22 | A film reviewed by someone else, with comments pinned to frames | M4 | `review` | not started |
-| 23 | A five-minute short assembled from six scenes in the desktop app and rendered in batch | M4 | `desktop` | not started |
-| 24 | A script that recolours every drawing in a film and renumbers the exposure sheet | M4 | `script` | not started |
-| 25 | A Toon Boom or Animate user's work brought in: layered PSD, PNG sequence and audio rebuilt as a Pegbar film | M4 | `switch` | not started |
-| 26 | A film that survives a crash: reopened after a forced quit with nothing lost | M4 | `crash` | not started |
+| 23 | A five-minute short assembled from six scenes in the desktop app and rendered in batch | M5 | `desktop` | not started |
+| 24 | A script that recolours every drawing in a film and renumbers the exposure sheet | M5 | `script` | not started |
+| 25 | A Toon Boom or Animate user's work brought in: layered PSD, PNG sequence and audio rebuilt as a Pegbar film | M5 | `switch` | not started |
+| 26 | A film that survives a crash: reopened after a forced quit with nothing lost | M5 | `crash` | not started |
+| 27 | A film started on one device and finished on another, with nothing lost | M4 | `sync` | not started |
 
 ## What "made" means
 
