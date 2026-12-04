@@ -3,6 +3,42 @@
 Each milestone is a tagged release. The pieces named here are made in that release's build by the
 journey rig and kept under `journeys/out/`; `docs/SHOWCASE.md` holds their current state.
 
+## v0.3.3 — A painted film plays at speed (4 Dec 2026)
+
+No new pieces. This release goes through what was still weak in `v0.3.2` and fixes it.
+
+- **A finished film plays at its frame rate.** A film with paint on every plane and a moving
+  camera showed about one frame in five: a 1080p frame of the library's Evening hills took
+  325 ms to render, Kite 135 ms. The compositor now samples a zoom-and-pan camera a row and a
+  column at a time straight into the frame, skips whatever sits behind solid paint, draws the
+  onion skin in one pass, and uses WebAssembly SIMD in the browser. The same frames take 9 ms,
+  and every one of 120 reference frames is the same bytes as before. Stepping a frame of
+  Evening hills with the onion skin on went from about 850 ms to about 35 ms in the browser.
+  The engine needs Chrome 91, Firefox 89 or Safari 16.4 and later.
+- **Playback is rendered at the size the light table shows it**, and the frame it stops on is
+  painted again in full. A still frame is still rendered at the film's own size.
+- **No more one-pixel gaps under a moving camera.** With a zoom, some frames had a transparent
+  column through a plane, which exported as a line. Every tile of a drawing now works out an
+  output pixel's place from the pixel itself, so exactly one tile draws it.
+- **Exports sit on the paper.** A film was drawn on cream and exported on white. Background in
+  the Export menu is now Paper (the light table's colour, the default), White or Transparent,
+  and a published film and its poster use the same choice.
+- **A film that opens short says so until it is dismissed.** When a file opens with a drawing or
+  a sound left out, a notice names it and says to keep the file; it was a status line that the
+  next click replaced. A film nearing the 2 GB of drawings that reopens whole gets the same
+  notice while there is still room to save and split it.
+- **Kite and Paper boat are redrawn**, to the standard of the four newer films: a child flying a
+  kite through two figures of eight on a hilltop, and a paper boat crossing a pond at first
+  light with a dragonfly that settles on it. Bouncing ball now ends on something: the ball rolls
+  into a tower of blocks and the top one falls. Evening hills and Lighthouse lose their sky
+  banding, the hills their smudge, and the beam runs out to a point.
+- **The feel budgets measure the studio.** New sheet and undo are timed in the page, from the
+  click to the frame that shows it (about 10 ms and 20 ms; the rig's own round trips had made
+  them read 75 and 57). Two new budgets hold a painted film with a camera move to 40 frames
+  shown in two seconds and 80 ms for its slowest frame step.
+- **The gallery follows the library.** The seeding script publishes a film again when its file
+  or the way a published film looks has changed.
+
 ## v0.3.2 — The line follows the pencil (4 Dec 2026)
 
 - **A line shows while it is being drawn.** On a drawing that already had a stroke, a new line

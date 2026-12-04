@@ -35,6 +35,8 @@ const BUDGETS = [
   { id: "new-sheet", label: "New sheet", limit: 80, unit: "ms" },
   { id: "undo", label: "Undo a stroke", limit: 60, unit: "ms" },
   { id: "playback", label: "Playback frames shown in two seconds", limit: 40, unit: "frames", floor: true },
+  { id: "film-playback", label: "A painted film with a camera move, frames in two seconds", limit: 40, unit: "frames", floor: true },
+  { id: "film-step", label: "One frame step of that film, onion skin on", limit: 80, unit: "ms" },
   { id: "export", label: "GIF export of 48 frames at 960x540", limit: 6000, unit: "ms" },
   { id: "download", label: "Application and engine, gzipped", limit: 3500, unit: "KB" },
 ];
@@ -224,6 +226,57 @@ async function main() {
   const exportBudget = BUDGETS.find((budget) => budget.id === "export");
   exportBudget.limit = Math.round((6000 * frames) / 48);
   exportBudget.label = `GIF export of ${frames} frames at 960x540`;
+
+  // A film with paint on every plane and a camera that moves: the library's Evening hills,
+  // five planes of gouache under a slow push. The pencil film above says nothing about what a
+  // finished film costs to show. Playback is counted the same way; a frame step is timed in the
+  // page from the click to the frame on the canvas, with the onion skin on as it is when paused.
+  await h.openProject(join(root, "library", "films", "evening-hills.pegbar"));
+  await h.gotoFrame(0);
+  await page.evaluate(() => {
+    window.__seen = new Set();
+    window.__seenDone = false;
+    const until = performance.now() + 2000;
+    const tick = () => {
+      window.__seen.add(window.__pegbar.state().frame);
+      if (performance.now() < until) requestAnimationFrame(tick);
+      else window.__seenDone = true;
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.getByTestId("play").click();
+  await page.waitForFunction(() => window.__seenDone === true, null, { timeout: 10_000 });
+  await page.getByTestId("play").click();
+  measured.set("film-playback", await page.evaluate(() => window.__seen.size));
+  await h.gotoFrame(100);
+  measured.set(
+    "film-step",
+    await page.evaluate(async () => {
+      // Wrapped on the light table's own context, where the held-pointer measure above put its
+      // wrapper: one on the prototype would sit behind that and never be called.
+      const context = document.querySelector('[data-testid="light-table"]').getContext("2d");
+      const original = context.putImageData;
+      const steps = [];
+      for (let index = 0; index < 12; index += 1) {
+        steps.push(
+          await new Promise((done, fail) => {
+            const started = performance.now();
+            const late = setTimeout(() => fail(new Error("a frame step never reached the canvas")), 5000);
+            context.putImageData = function (...args) {
+              const result = original.apply(this, args);
+              context.putImageData = original;
+              clearTimeout(late);
+              done(performance.now() - started);
+              return result;
+            };
+            document.querySelector('[data-testid="next-frame"]').click();
+          }),
+        );
+      }
+      // The slowest of twelve: a budget on the mean would hide the frame that stutters.
+      return Math.round(Math.max(...steps));
+    }),
+  );
 
   measured.set("download", await downloadSize());
 

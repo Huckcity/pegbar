@@ -2346,10 +2346,12 @@ function putPixels(
   if (canvas.height !== height) canvas.height = height;
   const context = canvas.getContext("2d");
   if (!context) return;
-  // `new Uint8ClampedArray(pixels)` copies in native code; ImageData takes it as is. The frame
-  // is opaque, so premultiplied and straight alpha are the same values.
-  const image = new ImageData(new Uint8ClampedArray(pixels), width, height);
-  context.putImageData(image, 0, 0);
+  // A view over the engine's own frame, not a copy of it: at 1080p the copy is 8 MB and several
+  // milliseconds of every frame, and `putImageData` reads the pixels before it returns, which is
+  // before the engine can render again. The frame is opaque, so premultiplied and straight alpha
+  // are the same values.
+  const view = new Uint8ClampedArray(pixels.buffer as ArrayBuffer, pixels.byteOffset, pixels.byteLength);
+  context.putImageData(new ImageData(view, width, height), 0, 0);
 }
 
 /**
