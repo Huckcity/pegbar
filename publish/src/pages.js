@@ -28,6 +28,9 @@ const STYLE = `
   button { margin-top: 14px; padding: 10px 18px; border: 0; border-radius: 6px;
     background: #1c2126; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
   button:hover { background: #333b42; }
+  a.button { display: inline-block; margin-top: 6px; padding: 10px 18px; border-radius: 6px;
+    background: #1c2126; color: #fff; font-weight: 600; text-decoration: none; }
+  a.button:hover { background: #333b42; }
   a { color: #9b3a2b; }
   ul { padding-left: 20px; }
   li { margin: 6px 0; }
@@ -67,40 +70,30 @@ function stripeLink(value) {
   }
 }
 
-/** The Worker's own small shop front. The product page can link straight to the payment links. */
+/**
+ * The Worker's own small shop front. The product page can link straight to the payment links.
+ *
+ * A plan is on sale when this deployment has a price for it. Studio unlocks nothing in the
+ * application yet, so production carries no Studio price and the page does not offer it.
+ */
 export function landingPage(env) {
   const pro = stripeLink(env.PAYMENT_LINK_PRO);
   const studio = stripeLink(env.PAYMENT_LINK_STUDIO);
-  const direct = pro || studio
-    ? `<div class="card">
-  <h2>Buy with a card</h2>
-  <p>The Stripe payment page takes the card and returns you here to show your key once.</p>
-  <ul>
-    ${pro ? `<li><a href="${htmlEscape(pro)}">Pegbar Pro, £79 once</a></li>` : ""}
-    ${studio ? `<li><a href="${htmlEscape(studio)}">Pegbar Studio, £12 per seat per month</a></li>` : ""}
-  </ul>
-</div>`
-    : "";
-  return {
-    title: "Buy Pegbar",
-    html: page(
-      "Buy Pegbar",
-      `<h1>Buy Pegbar</h1>
-<p class="lede">Pro is £79 once. Studio is £12 per seat per month. Every key is checked on your own machine.</p>
-${direct}
-<div class="card">
-  <h2>Pro <span class="pill">£79 once</span></h2>
-  <p>No watermark, 1080p and 4K export, sprite sheets, WebM with alpha, every brush and paper pack, scripting, and the desktop app.</p>
-  <form method="post" action="/api/checkout">
+  const studioOnSale = Boolean(String(env.STRIPE_PRICE_STUDIO || ""));
+  const proBuy = pro
+    ? `<p><a class="button" href="${htmlEscape(pro)}">Buy Pro, £9 once</a></p>
+  <p class="muted">The Stripe payment page takes the card and returns you here to show your key once.</p>`
+    : `<form method="post" action="/api/checkout">
     <input type="hidden" name="plan" value="pro">
     <label for="pro-email">Email for the receipt and the key</label>
     <input id="pro-email" name="email" type="email" required autocomplete="email" maxlength="254">
     <button type="submit">Buy Pro</button>
-  </form>
-</div>
-<div class="card">
+  </form>`;
+  const studioCard = studioOnSale
+    ? `<div class="card">
   <h2>Studio <span class="pill">£12 per seat / month</span></h2>
-  <p>Pro for every seat, a shared library, review links, 8K export, batch rendering and 100 GB per seat.</p>
+  <p>Pro for every seat, billed monthly until you cancel.</p>
+  ${studio ? `<p><a href="${htmlEscape(studio)}">Buy Studio on the Stripe payment page</a></p>` : ""}
   <form method="post" action="/api/checkout">
     <input type="hidden" name="plan" value="studio">
     <div class="row">
@@ -115,7 +108,20 @@ ${direct}
     </div>
     <button type="submit">Buy Studio</button>
   </form>
+</div>`
+    : "";
+  return {
+    title: "Buy Pegbar",
+    html: page(
+      "Buy Pegbar",
+      `<h1>Buy Pegbar</h1>
+<p class="lede">The whole studio is free. Pro is £9 once, with no subscription. The key is checked on your own machine.</p>
+<div class="card">
+  <h2>Pro <span class="pill">£9 once</span></h2>
+  <p>Exports with no Pegbar mark, up to 2160 pixels high. The free studio exports up to 720 pixels high with the mark.</p>
+  ${proBuy}
 </div>
+${studioCard}
 <p class="muted">Already bought? <a href="/licence">Get your key again</a>.</p>`,
     ),
   };

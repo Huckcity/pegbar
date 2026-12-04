@@ -807,7 +807,7 @@ export const JOBS = [
     term: 'sprite sheet maker',
     title: `Sprite sheet maker with a JSON atlas, in the browser | ${PRODUCT.name}`,
     description:
-      'Draw a run or walk cycle frame by frame in a browser tab, then export one PNG sprite sheet with a JSON atlas and a transparent background. Free to try; Pro is £79 once.',
+      'Draw a run or walk cycle frame by frame in a browser tab, then export one PNG sprite sheet with a JSON atlas and a transparent background. Free to try; Pro is £9 once.',
     image: '/made/run-sheet.png',
     body: spriteSheets,
   },
@@ -825,7 +825,7 @@ export const JOBS = [
     term: 'frame by frame animation software',
     title: `Frame-by-frame animation software for hand-drawn work | ${PRODUCT.name}`,
     description:
-      'Hand-drawn, frame-by-frame animation software in a browser tab: sheets, an onion-skin light table, an exposure sheet, planes, a camera and sound. Free to use; Pro is £79 once.',
+      'Hand-drawn, frame-by-frame animation software in a browser tab: sheets, an onion-skin light table, an exposure sheet, planes, a camera and sound. Free to use; Pro is £9 once.',
     image: '/made/walk.gif',
     body: frameByFrame,
   },

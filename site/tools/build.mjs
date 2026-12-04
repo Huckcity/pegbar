@@ -62,7 +62,7 @@ export function build({ out = join(ROOT, 'dist'), appDist = join(ROOT, '..', 'ap
       path: '/',
       title: `Pegbar: a hand-drawn animation studio for the browser`,
       description:
-        'Draw animation frame by frame on sheets, flip it on a light table, time it on an exposure sheet and export a film. Free in the browser; Pro is £79 once.',
+        'Draw animation frame by frame on sheets, flip it on a light table, time it on an exposure sheet and export a film. Free in the browser; Pro is £9 once.',
       body: home(),
       jsonld: [homeLd()],
     }),

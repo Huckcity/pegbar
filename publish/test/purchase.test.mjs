@@ -627,9 +627,33 @@ test("the health check proves database, Stripe, signing, email and prices", asyn
     origin: true,
     live_key_refused: true,
   });
+  // Studio is optional: a deployment that does not sell it is still healthy.
+  const proOnly = await makeWorld();
+  proOnly.env.STRIPE_PRICE_STUDIO = "";
+  assert.equal((await proOnly.send("/api/health")).status, 200);
   const broken = await makeWorld();
-  broken.env.STRIPE_PRICE_STUDIO = "";
+  broken.env.STRIPE_PRICE_PRO = "";
   const failing = await broken.send("/api/health");
   assert.equal(failing.status, 503);
   assert.equal(failing.json.ok, false);
+});
+
+test("the shop front offers Studio only when this deployment has a Studio price", async () => {
+  const world = await makeWorld();
+  const both = await world.send("/");
+  assert.ok(both.text.includes("Buy Pro, £9 once"));
+  assert.ok(both.text.includes("Buy Studio"));
+  const proOnly = await makeWorld();
+  proOnly.env.STRIPE_PRICE_STUDIO = "";
+  proOnly.env.PAYMENT_LINK_STUDIO = "";
+  const page = await proOnly.send("/");
+  assert.ok(page.text.includes("Buy Pro, £9 once"));
+  assert.ok(!page.text.includes("Studio <span"), "no Studio card");
+  assert.ok(!page.text.includes('value="studio"'), "no Studio form");
+  const refused = await proOnly.send("/api/checkout", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ plan: "studio", email: "a@example.com", seats: "1" }).toString(),
+  });
+  assert.equal(refused.status, 503, refused.text);
 });

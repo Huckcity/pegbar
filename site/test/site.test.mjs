@@ -49,7 +49,7 @@ test('every page is built with a title, canonical, one h1 and the language', () 
 test('the product page states every price and links Pro to Stripe', () => {
   const home = read('index.html');
   const text = visible(home);
-  for (const price of ['£0', '£79', '£12', '£9 to £19']) assert.ok(text.includes(price), `price ${price}`);
+  for (const price of ['£0', '£9', '£12', '£9 to £19']) assert.ok(text.includes(price), `price ${price}`);
   for (const tier of ['Free', 'Pro', 'Studio', 'Content packs']) assert.ok(text.includes(tier), `tier ${tier}`);
   for (const label of ['Included today', 'Planned', 'What is not here yet']) {
     assert.ok(text.includes(label), label);
@@ -199,7 +199,7 @@ test('the JSON-LD parses and the home graph carries the offers', () => {
   assert.ok(app, 'SoftwareApplication node');
   // Only what is on sale is an offer: Studio and paid packs are planned.
   const prices = app.offers.map((offer) => offer.price ?? offer.lowPrice).sort();
-  assert.deepEqual(prices, ['0', '79']);
+  assert.deepEqual(prices, ['0', '9']);
   assert.match(app.offers.find((offer) => offer.name === 'Free').description, /720 pixels high/);
   assert.match(app.offers.find((offer) => offer.name === 'Pro').description, /2160 pixels high/);
   for (const path of ['start/index.html', 'manual/index.html', 'switch/index.html', ...jobPages]) {
@@ -264,7 +264,7 @@ test('every job page answers its search with a title, a description, steps, a re
     assert.ok(buttons.some((href) => href.startsWith('/app/')), `${file} has a button into the studio`);
 
     // What is free and what Pro costs are on the page, from the same prices as the price table.
-    assert.ok(text.includes('£0') && text.includes('£79'), `${file} states the prices`);
+    assert.ok(text.includes('£0') && text.includes('£9'), `${file} states the prices`);
     assert.ok(text.includes('720 pixels high'), `${file} states the free export limit`);
     assert.ok(text.includes('What Pegbar does not do'), `${file} says what it does not do`);
 
@@ -355,7 +355,7 @@ test('the switching page answers the Adobe Animate alternative search and names 
   const text = visible(source);
   assert.match(source, /<title>[^<]*Adobe Animate alternative[^<]*<\/title>/);
   assert.match(visible(source.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)[1]), /Adobe Animate/);
-  for (const price of ['US$22.99', '£207', '£926', '£79']) assert.ok(text.includes(price), price);
+  for (const price of ['US$22.99', '£207', '£926', '£9']) assert.ok(text.includes(price), price);
   assert.ok(text.includes('Import sequence'));
   assert.ok(!text.includes('Import PNG'), 'the studio has no Import PNG button');
   assert.ok(!/Hold 1|Hold 2/.test(text), 'the studio has no Hold 1 or Hold 2 button');

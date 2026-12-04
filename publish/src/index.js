@@ -466,7 +466,8 @@ async function health(env, now, ip) {
     webhook_secret: Boolean(env.STRIPE_WEBHOOK_SECRET),
     signing: false,
     email: Boolean(env.EMAIL),
-    prices: Boolean(env.STRIPE_PRICE_PRO && env.STRIPE_PRICE_STUDIO),
+    // Pro is the plan on sale; a Studio price is optional until Studio unlocks something.
+    prices: Boolean(env.STRIPE_PRICE_PRO),
     origin: Boolean(env.PUBLIC_ORIGIN),
     live_key_refused: !(isLiveStripeKey(env.STRIPE_SECRET_KEY) && String(env.LIVEMODE) !== "true"),
   };

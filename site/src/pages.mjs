@@ -135,7 +135,7 @@ export function homeLd() {
         offers: [
           // Only what can be had today is an offer. Studio and paid packs are not on sale.
           { '@type': 'Offer', name: 'Free', price: '0', priceCurrency: 'GBP', description: `The whole studio in the browser. Exports are up to ${FREE_LINES} pixels high with a small Pegbar mark.` },
-          { '@type': 'Offer', name: 'Pro', price: '79', priceCurrency: 'GBP', description: `One payment. Exports have no mark and go up to ${PRO_LINES} pixels high.` },
+          { '@type': 'Offer', name: 'Pro', price: '9', priceCurrency: 'GBP', description: `One payment. Exports have no mark and go up to ${PRO_LINES} pixels high.` },
         ],
       },
     ],
@@ -610,22 +610,19 @@ export function terms() {
   <p>${PRODUCT.name} is provided by ${LEGAL_SELLER}. Contact ${support}.</p>
 
   <h2>The service</h2>
-  <p>Pegbar is a hand-drawn animation studio that runs in a web browser and, with a Pro licence, as a desktop application. The service is provided on a best-efforts basis and is not a substitute for your own professional judgement. Check exports before you rely on them.</p>
+  <p>Pegbar is a hand-drawn animation studio that runs in a web browser. The service is provided on a best-efforts basis and is not a substitute for your own professional judgement. Check exports before you rely on them.</p>
 
   <h2>Your work</h2>
   <p>You own the drawings, films and project files you make with Pegbar. We do not claim a licence to your work. When you publish a share link, you give us permission to store and serve that film to anyone with the link.</p>
 
   <h2>Prices and payment</h2>
-  <p>Free costs ${PRODUCT.prices.free}. Pro costs ${PRODUCT.prices.pro} once. Studio costs ${PRODUCT.prices.studio} per seat per month. Content packs cost ${PRODUCT.prices.packs} each. Prices are in pounds sterling. Payments are handled by Stripe, Inc. We never see your card details.</p>
+  <p>Free costs ${PRODUCT.prices.free}. Pro costs ${PRODUCT.prices.pro} once, with no subscription. Prices are in pounds sterling. Payments are handled by Stripe, Inc. We never see your card details.</p>
 
   <h2>Pro licence</h2>
-  <p>A Pro licence is issued as an offline key. The app checks it on your machine, so the desktop application works without a connection. Keep the key private; anyone with the key can use the licence.</p>
-
-  <h2>Studio subscription</h2>
-  <p>Studio is billed per seat each month in advance through Stripe until you cancel. Cancel any time from the billing portal or by writing to ${support}. Studio stays on to the end of the paid month.</p>
+  <p>A Pro licence is issued as an offline key. The studio checks it on your machine, so it keeps working without a connection. Keep the key private; anyone with the key can use the licence.</p>
 
   <h2>Refunds</h2>
-  <p>We refund the current month in full if you cancel within 14 days of a charge, and pro-rata for any month where the service was unavailable for more than 48 hours due to our fault. Failed payments are retried for 7 days with notice; after that the account becomes read-only until payment succeeds. A Pro licence is refunded in full within 14 days of purchase. Content packs are digital content delivered at once; once you download a pack, the right to cancel it is lost.</p>
+  <p>We refund the current month in full if you cancel within 14 days of a charge, and pro-rata for any month where the service was unavailable for more than 48 hours due to our fault. Failed payments are retried for 7 days with notice; after that the account becomes read-only until payment succeeds. A Pro licence is refunded in full within 14 days of purchase.</p>
 
   <h2>Retention and cancellation</h2>
   <p>We keep service records while your account is open. When you cancel and ask us to delete them, we remove them within 30 days. Backups age out within 7 days. You can export your films at any time before deletion.</p>

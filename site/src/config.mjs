@@ -19,13 +19,13 @@ export const PRODUCT = {
   // The sandbox payment link from the publish workstream. It is Stripe-hosted, so the buy button
   // works with nothing running on our side. Replace it with the live link when Adam approves
   // live Stripe objects.
-  proLink: 'https://buy.stripe.com/test_5kQ3cx2TL5V2apc42k9Zm1z',
+  proLink: 'https://buy.stripe.com/test_28E28t8e5cjqapcaqI9Zm1B',
   analyticsToken: '06995c55049c44a690db2415803dc9a5',
   errEndpoint: 'https://lookout.adam-p-gibbons.workers.dev/err',
   effective: '2026-09-28',
   prices: {
     free: '£0',
-    pro: '£79',
+    pro: '£9',
     studio: '£12',
     packs: '£9 to £19',
   },
