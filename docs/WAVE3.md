@@ -102,12 +102,13 @@ came from the library, a file or another project.
 
 ### 4. Templates and the library mount
 
-`library/manifest.json` gains `packs: [{ id, name, path, version, licence, blurb, price }]`.
-Templates keep their entry shape (`id`, `name`, `path`, `frames`, `fps`, `width`, `height`,
-`blurb`). The app's build copies `library/{manifest.json,brushes,palettes,papers,templates,packs}`
-into `app/dist/library/`, so the studio fetches `./library/...` relative to its own base and the
-site serves it at `/app/library/...` with no site change. The starter library ships with the
-studio; packs are fetched from the same place.
+`library/manifest.json` gains `packs: [{ id, name, path, version, licence, blurb, price }]` and
+`films: [{ id, name, path, frames, fps, width, height, durationMs, blurb }]`. Templates keep their
+entry shape (`id`, `name`, `path`, `frames`, `fps`, `width`, `height`, `blurb`). The app's build
+copies `library/{manifest.json,brushes,palettes,papers,templates,packs,films}` into
+`app/dist/library/`, so the studio fetches `./library/...` relative to its own base and the site
+serves it at `/app/library/...` with no site change. The starter library ships with the studio;
+packs are fetched from the same place.
 
 ### 5. Test ids the journeys use
 

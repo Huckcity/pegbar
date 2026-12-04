@@ -485,7 +485,7 @@ the new scene has to re-pick an active plane, and undoing the cut has to restore
 
 ## library
 
-### 1. Mount `films/`, and the shape of a `films` entry — needed for M3 pieces 17–19 — blocks C1
+### 1. Mount `films/`, and the shape of a `films` entry — accepted
 
 The studio can only open the two sample films if they are served beside the manifest. §4's copy
 list is `library/{manifest.json,brushes,palettes,papers,templates,packs}`; `films/` is missing, so
