@@ -339,6 +339,12 @@ async function recoveryAndShots(browser, url, errors) {
     await page.getByLabel("Cue text").fill("“We go on the bell.”");
     await page.getByRole("button", { name: "Add cue" }).click();
     await page.getByTestId("add-plane").click();
+    const afterPlane = await state(page);
+    assert.notEqual(
+      afterPlane.plane,
+      afterPlane.film.scenes[0].planes[0].id,
+      "add-plane made the new plane active for drawing",
+    );
     await page.getByTestId("add-scene").click();
     await page.getByTestId("scene-0").click();
     await page.getByTestId("camera-key").click();
@@ -350,9 +356,6 @@ async function recoveryAndShots(browser, url, errors) {
     assert.match(sheetText, /We go on the bell/, "the dialogue cue is written in the sheet");
     const sheetColumns = await page.locator(".sheet__plane").count();
     assert(sheetColumns >= 2, "the new plane has a column in the exposure sheet");
-    const activePlane = (await state(page)).plane;
-    const firstPlane = (await state(page)).film.scenes[0].planes[0].id;
-    assert.notEqual(activePlane, firstPlane, "add-plane made the new plane active for drawing");
 
     // -------------------------------------------------------------- 1280 screenshots
     await noHorizontalOverflow(page, "1280");

@@ -7,7 +7,7 @@
  * is why a hold, a slip and a renumber live here rather than in a layer list.
  */
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { cueLetter, holdCount, sheetRows } from "./sheet";
 import {
   addCue,
@@ -23,11 +23,100 @@ import {
   slipPlane,
   useStore,
 } from "./store";
-import type { CueKind } from "./model";
+import type { CueKind, Film, Scene } from "./model";
 
 function planeLetter(index: number): string {
   return String.fromCharCode(65 + (index % 26));
 }
+
+/**
+ * The rows are the expensive part of the sheet, and a pixel change does not touch them. The
+ * film object is replaced only by a structural change, so an undo or a stroke leaves this memo
+ * alone while the status and the canvas update.
+ */
+const SheetRows = memo(function SheetRows({
+  scene,
+  film,
+  frame,
+}: {
+  scene: Scene;
+  film: Film;
+  frame: number;
+}) {
+  const rows = sheetRows(scene, film);
+  return (
+    <tbody>
+      {rows.map((row) => {
+        const current = row.frame === frame;
+        return (
+          <tr key={row.frame} className={current ? "sheet__row sheet__row--current" : "sheet__row"}>
+            <th scope="row" className="sheet__frame-cell">
+              <button
+                type="button"
+                className="sheet__frame"
+                aria-current={current ? "true" : undefined}
+                aria-label={`Go to frame ${row.frame + 1}`}
+                onClick={() => gotoFrame(row.frame)}
+              >
+                {current ? <span aria-hidden="true">▶</span> : null}
+                {row.frame + 1}
+              </button>
+            </th>
+            <td className="sheet__cue-cell">
+              {row.cues.map((cue) => (
+                <span className="cue" key={cue.id}>
+                  <span className="cue__letter" aria-hidden="true">
+                    {cueLetter(cue.kind)}
+                  </span>
+                  <span className="cue__text">{cue.text}</span>
+                  <button
+                    type="button"
+                    className="cue__remove"
+                    aria-label={`Remove cue: ${cue.text}`}
+                    onClick={() => removeCue(cue.id)}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </td>
+            {row.cells.map((cell, index) => {
+              const plane = scene.planes[index]!;
+              const label =
+                cell.drawing === null
+                  ? `Frame ${row.frame + 1}, ${plane.name}: empty`
+                  : cell.held
+                    ? `Frame ${row.frame + 1}, ${plane.name}: ${cell.name} held from frame ${cell.runStart + 1}`
+                    : `Frame ${row.frame + 1}, ${plane.name}: drawing ${cell.name}`;
+              return (
+                <td key={plane.id} className="sheet__cell">
+                  <button
+                    type="button"
+                    className={
+                      cell.drawing === null
+                        ? "sheet__drawing sheet__drawing--empty"
+                        : cell.held
+                          ? "sheet__drawing sheet__drawing--held"
+                          : "sheet__drawing"
+                    }
+                    aria-label={label}
+                    title={label}
+                    onClick={() => {
+                      selectPlane(plane.id);
+                      gotoFrame(row.frame);
+                    }}
+                  >
+                    {cell.drawing === null ? "·" : cell.held ? "‖" : cell.name}
+                  </button>
+                </td>
+              );
+            })}
+          </tr>
+        );
+      })}
+    </tbody>
+  );
+});
 
 export function ExposureSheet() {
   const state = useStore();
@@ -48,7 +137,6 @@ export function ExposureSheet() {
   }
 
   const scene = film.scenes.find((candidate) => candidate.id === state.scene) ?? film.scenes[0]!;
-  const rows = sheetRows(scene, film);
   const active = scene.planes.find((plane) => plane.id === state.plane) ?? scene.planes[0]!;
   const activeIndex = scene.planes.findIndex((plane) => plane.id === active.id);
   const hasCues = scene.cues.length > 0;
@@ -100,76 +188,7 @@ export function ExposureSheet() {
               ))}
             </tr>
           </thead>
-          <tbody>
-            {rows.map((row) => {
-              const current = row.frame === state.frame;
-              return (
-                <tr key={row.frame} className={current ? "sheet__row sheet__row--current" : "sheet__row"}>
-                  <th scope="row" className="sheet__frame-cell">
-                    <button
-                      type="button"
-                      className="sheet__frame"
-                      aria-current={current ? "true" : undefined}
-                      aria-label={`Go to frame ${row.frame + 1}`}
-                      onClick={() => gotoFrame(row.frame)}
-                    >
-                      {current ? <span aria-hidden="true">▶</span> : null}
-                      {row.frame + 1}
-                    </button>
-                  </th>
-                  <td className="sheet__cue-cell">
-                    {row.cues.map((cue) => (
-                      <span className="cue" key={cue.id}>
-                        <span className="cue__letter" aria-hidden="true">
-                          {cueLetter(cue.kind)}
-                        </span>
-                        <span className="cue__text">{cue.text}</span>
-                        <button
-                          type="button"
-                          className="cue__remove"
-                          aria-label={`Remove cue: ${cue.text}`}
-                          onClick={() => removeCue(cue.id)}
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
-                  </td>
-                  {row.cells.map((cell, index) => {
-                    const plane = scene.planes[index]!;
-                    const label =
-                      cell.drawing === null
-                        ? `Frame ${row.frame + 1}, ${plane.name}: empty`
-                        : cell.held
-                          ? `Frame ${row.frame + 1}, ${plane.name}: ${cell.name} held from frame ${cell.runStart + 1}`
-                          : `Frame ${row.frame + 1}, ${plane.name}: drawing ${cell.name}`;
-                    return (
-                      <td key={plane.id} className="sheet__cell">
-                        <button
-                          type="button"
-                          className={
-                            cell.drawing === null
-                              ? "sheet__drawing sheet__drawing--empty"
-                              : cell.held
-                                ? "sheet__drawing sheet__drawing--held"
-                                : "sheet__drawing"
-                          }
-                          aria-label={label}
-                          title={label}
-                          onClick={() => {
-                            selectPlane(plane.id);
-                            gotoFrame(row.frame);
-                          }}
-                        >
-                          {cell.drawing === null ? "·" : cell.held ? "‖" : cell.name}
-                        </button>
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
-          </tbody>
+          <SheetRows scene={scene} film={film} frame={state.frame} />
         </table>
       </div>
 

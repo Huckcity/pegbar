@@ -244,6 +244,7 @@ export function Tools() {
           <input
             type="checkbox"
             data-testid="export-transparent"
+            aria-label="Transparent background"
             checked={state.exportTransparent}
             onChange={(event) => setExportTransparent(event.target.checked)}
           />

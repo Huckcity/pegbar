@@ -24,7 +24,10 @@ function FilmThumb({
   const [src, setSrc] = useState("");
 
   useEffect(() => {
-    setSrc(thumbnailUrl(scene, frame, drawing));
+    // Thumbnails are an aid, not the step being acknowledged: fill them on the next frame so a
+    // stroke or an undo shows its status before a dozen small composites run.
+    const handle = requestAnimationFrame(() => setSrc(thumbnailUrl(scene, frame, drawing)));
+    return () => cancelAnimationFrame(handle);
   }, [scene, frame, drawing, revision]);
 
   if (!src) return <span className="strip__thumb strip__thumb--empty" aria-hidden="true" />;
