@@ -10,7 +10,7 @@ the released build and worth showing).
 
 | # | Piece | Milestone | Journey | State |
 |---|---|---|---|---|
-| 1 | A bouncing ball drawn on twos that loops without a seam | M1 | `ball` | not started |
+| 1 | A bouncing ball drawn on twos that loops without a seam | M1 | `ball` | good |
 | 2 | A pencil test of a walk cycle: eight drawings, onion skin on, played at 12 frames a second | M1 | `walk` | not started |
 | 3 | A coloured three-second looping sticker with a transparent background, exported as a GIF | M1 | `sticker` | not started |
 | 4 | A hand-lettered title card that writes itself on over two seconds | M1 | `title` | not started |

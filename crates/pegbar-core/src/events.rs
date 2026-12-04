@@ -1,10 +1,13 @@
 //! What changed, for anything that needs to redraw.
 
+use serde::Serialize;
+
 use crate::ids::{DrawingId, PlaneId, SceneId};
 use crate::model::Channel;
 
 /// A change the application should react to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Event {
     /// Pixels changed in a raster.
     RasterDirty {

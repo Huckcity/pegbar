@@ -3,11 +3,12 @@
 pub use crate::error::{PegbarError, Result};
 pub use crate::events::{Event, EventBus};
 pub use crate::geom::{Anchor, Color, Point, Rect, Size, Transform};
-pub use crate::history::History;
+pub use crate::history::{History, JournalEntry};
 pub use crate::ids::{
     BrushId, ClipId, CueId, DrawingId, FilmId, PaletteId, PaperId, PlaneId, SceneId, SoundId,
     StrokeId, TextureId, TipImageId, TrackId,
 };
+pub use crate::licence::{Entitlements, Licence, Tier};
 pub use crate::model::{
     Blend, Brush, BrushMode, CameraKey, CameraPose, CameraTrack, Channel, ChannelSet, Cue, CueKind,
     Drawing, Ease, Exposure, Field, Film, FilmMeta, FilmSettings, Fps, Issue, OnionSkin, Palette,

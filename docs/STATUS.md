@@ -6,21 +6,35 @@ from the next actions. Do not re-plan from scratch.
 ## Now
 
 - **Milestone:** M1, "First film". Gate: end of day 1, 4 Dec 2026.
-- **Phase:** spine. The contract is frozen and committed; the walking skeleton is next.
-- **Showcase:** 0 of 26 pieces started. M1 owns pieces 1 to 8.
+- **Phase:** spine complete; wave 1 is next.
+- **Showcase:** piece 1 (the bouncing ball) is the first journey. Pieces 2 to 8 are unstarted.
 
 ## What works
 
-- `crates/pegbar-core`: the document model (`Film`, scenes, planes, exposures, drawings, camera,
-  sound, cues, brushes, palettes), the undo vocabulary (`Op`, `Cx`, `History` with a journal), the
-  event bus, licences and entitlements, and the public API of every subsystem as traits. 35 tests,
-  clippy clean, formatted.
-- `docs/PICK.md`: demand, incumbents' sourced prices, duplicates, name, language.
+The walking skeleton, end to end, in a real browser:
+
+- **Engines** (Rust, 148 tests, clippy clean): `paper` (canvas, brushes, selection stub),
+  `sheet` (exposure sheet, planes, scenes, renumbering, playback clock), `camera` (multiplane
+  compositor, camera keys, easing, onion skin, guides, peg bar, frame cache), `ink` (flood fill
+  with gap closing, recolour, palette, colour picking), `sound` (tracks, clips, cues, mixing,
+  lip-sync), `files` (the `.pegbar` container, GIF, PNG sequence, sprite sheet with atlas, WAV,
+  PNG and project imports, the free-tier mark), and `session` (one open film with every engine
+  attached, undo history with a crash-recovery journal, entitlements enforced on export).
+- **Browser boundary:** `pegbar-wasm` builds for `wasm32-unknown-unknown` (1.6 MB, 499 KB
+  gzipped) and exposes the session to the application.
+- **Application:** `app/` (React, TypeScript, Vite) draws on the light table with real pointer
+  events, flips frames, plays, undoes, saves, opens and exports. It builds to about 580 KB
+  gzipped with the engine.
+- **Command line:** `pegbar new|info|list|validate|export` drives the same session without a
+  browser.
+- **Journey rig:** `journeys/run.mjs` serves the built application, drives it with Playwright
+  (muted), saves screenshots and downloads under `journeys/out/<piece>/`, and updates each
+  piece's state in `docs/SHOWCASE.md`.
 
 ## What each workstream is doing
 
-See `docs/WORKSTREAMS.md`. Every stream is at "spine": the orchestrator is writing the crude
-version of each so the whole path works end to end before any subsystem goes deep.
+See `docs/WORKSTREAMS.md`. Every stream has a crude but real implementation on the walking
+skeleton's path; wave 1 deepens them.
 
 ## Open merges
 
@@ -28,12 +42,10 @@ None.
 
 ## Next three actions
 
-1. Build the walking skeleton: crude `paper`, `sheet`, `camera`, `ink`, `sound`, `files`,
-   `pegbar-wasm`, `pegbar-cli`, and a minimal `app/` that can draw on a sheet, add sheets, flip,
-   play, save, reopen and export a GIF.
-2. Build `journeys/run`: Playwright drives the real app through piece 1, saves screenshots and the
-   export, and updates `docs/SHOWCASE.md`.
-3. Fan out wave 1 on the skeleton: paper, sheet, files, studio, ink, library, publish.
+1. Fan out wave 1 on the skeleton: `paper`, `sheet`, `files`, `studio`, `ink`, `library`,
+   `publish`. Each gets its own worktree and its own directory.
+2. Write the remaining M1 journeys (pieces 2 to 8) against the deepened engines.
+3. Ship M1: product page, licence Worker, sandbox purchase, public repository, tag `v0.1.0`.
 
 ## Approvals Adam owes
 

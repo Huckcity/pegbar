@@ -1,0 +1,18 @@
+[package]
+name = "pegbar-sheet"
+description = "Pegbar's exposure sheet: timing, planes, scenes and the drawing index."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+name = "sheet"
+path = "src/lib.rs"
+
+[dependencies]
+pegbar-core.workspace = true
+
+[dev-dependencies]
+pegbar-core = { workspace = true, features = ["testing"] }

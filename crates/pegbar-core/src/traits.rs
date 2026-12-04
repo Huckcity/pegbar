@@ -173,7 +173,12 @@ pub trait SelectionTool: Send {
 pub trait SheetOps {
     /// Create a blank drawing of the field's size, add it to the film, and give it an empty
     /// raster on the film's active channel so it can be drawn on straight away.
-    fn new_drawing(&mut self, film: &mut Film, name: Option<String>) -> Result<(DrawingId, Op)>;
+    fn new_drawing(
+        &mut self,
+        film: &mut Film,
+        rasters: &mut dyn RasterStore,
+        name: Option<String>,
+    ) -> Result<(DrawingId, Op)>;
     /// Create a channel's raster on a drawing if it does not exist yet. Returns an empty
     /// compound op when the channel already exists.
     fn ensure_channel(
@@ -997,6 +1002,9 @@ pub struct ExportReport {
     pub frames: u32,
     /// Bytes written.
     pub bytes: u64,
+    /// The sprite sheet's atlas, as JSON, when the export made one. The caller writes it beside
+    /// the sheet.
+    pub atlas_json: Option<String>,
     /// Anything the caller should know, in plain sentences.
     pub notes: Vec<String>,
 }
@@ -1019,7 +1027,7 @@ pub trait Exporter: Send {
         &mut self,
         film: &Film,
         rasters: &dyn RasterStore,
-        sound: &dyn SoundEngine,
+        sound: &mut dyn SoundEngine,
         opts: &ExportOpts,
         sink: &mut dyn ByteSink,
     ) -> Result<ExportReport>;

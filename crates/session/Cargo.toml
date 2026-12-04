@@ -1,0 +1,27 @@
+[package]
+name = "pegbar-session"
+description = "One open film with every engine attached: what the browser and the command line both drive."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+name = "session"
+path = "src/lib.rs"
+
+[dependencies]
+pegbar-core.workspace = true
+pegbar-paper = { path = "../paper" }
+pegbar-sheet = { path = "../sheet" }
+pegbar-camera = { path = "../camera" }
+pegbar-ink = { path = "../ink" }
+pegbar-sound = { path = "../sound" }
+pegbar-files = { path = "../files" }
+
+[dev-dependencies]
+pegbar-core = { workspace = true, features = ["testing"] }
+png = "0.17"
+base64.workspace = true
+ed25519-dalek.workspace = true

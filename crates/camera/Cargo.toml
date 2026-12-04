@@ -1,0 +1,20 @@
+[package]
+name = "pegbar-camera"
+description = "Pegbar's rostrum camera: multiplane compositing, camera keys and editor overlays."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+name = "camera"
+path = "src/lib.rs"
+
+[dependencies]
+pegbar-core.workspace = true
+
+[dev-dependencies]
+pegbar-core = { workspace = true, features = ["testing"] }
+pegbar-paper = { path = "../paper" }
+pegbar-sheet = { path = "../sheet" }

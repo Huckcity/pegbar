@@ -1,0 +1,27 @@
+[package]
+name = "pegbar-files"
+description = "Pegbar's files: the project container, exports and imports."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+name = "files"
+path = "src/lib.rs"
+
+[dependencies]
+pegbar-core.workspace = true
+pegbar-paper = { path = "../paper" }
+pegbar-camera = { path = "../camera" }
+serde.workspace = true
+serde_json.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+png = "0.17"
+gif = "0.13"
+color_quant = "1"
+
+[dev-dependencies]
+pegbar-core = { workspace = true, features = ["testing"] }
+pegbar-sound = { path = "../sound" }

@@ -1,0 +1,260 @@
+/*
+ * The studio's shell. Warm dark around a paper field: the drawing is the brightest thing on the
+ * screen, and everything else stays out of its way. The identity pass in the studio workstream
+ * replaces this with the product's own look; the structure stays.
+ */
+
+:root {
+  --ink: #1d1b18;
+  --ink-soft: #2a2724;
+  --ink-line: #3a3632;
+  --paper: #f3efe6;
+  --paper-edge: #ded8cb;
+  --text: #ece7dd;
+  --text-dim: #a59f93;
+  --accent: #d9773f;
+  --accent-ink: #1d1b18;
+  --danger: #c8563f;
+  --radius: 6px;
+  --font: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--ink);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.studio {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  height: 100%;
+  min-height: 0;
+}
+
+.studio__head {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid var(--ink-line);
+}
+
+.studio__head h1 {
+  margin: 0;
+  font-size: 1.1rem;
+  letter-spacing: 0.02em;
+}
+
+.studio__status {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+}
+
+.studio__error {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.9rem;
+}
+
+.studio__body {
+  display: grid;
+  grid-template-columns: 15rem 1fr;
+  min-height: 0;
+}
+
+.tools {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  padding: 0.9rem;
+  border-right: 1px solid var(--ink-line);
+  overflow-y: auto;
+}
+
+.tools__group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.tools__group h2 {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.tools__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.tools__field {
+  display: grid;
+  grid-template-columns: 3.4rem 1fr auto;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+}
+
+.tools__field output {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--text-dim);
+  min-width: 1.6rem;
+  text-align: right;
+}
+
+.tools__tier {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.78rem;
+}
+
+.button {
+  appearance: none;
+  border: 1px solid var(--ink-line);
+  background: var(--ink-soft);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 0.32rem 0.6rem;
+  font: inherit;
+  font-size: 0.83rem;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--text-dim);
+}
+
+.button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.button--on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.table {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 1rem;
+  min-height: 0;
+  min-width: 0;
+}
+
+.table__paper {
+  max-width: 100%;
+  max-height: calc(100% - 2rem);
+  aspect-ratio: 16 / 9;
+  background: var(--paper);
+  border: 1px solid var(--paper-edge);
+  border-radius: 2px;
+  box-shadow: 0 1px 0 #fff inset, 0 8px 24px rgb(0 0 0 / 45%);
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.table__caption {
+  margin: 0;
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+}
+
+.strip {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0.5rem 0.9rem;
+  border-top: 1px solid var(--ink-line);
+  overflow-x: auto;
+}
+
+.strip__cell {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  min-width: 2.4rem;
+  padding: 0.25rem 0.2rem;
+  border: 1px solid var(--ink-line);
+  border-radius: 3px;
+  background: var(--ink-soft);
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.strip__cell--current {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.strip__drawing {
+  font-size: 0.68rem;
+  color: inherit;
+}
+
+.strip__length {
+  align-self: center;
+  margin-left: 0.6rem;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .studio__body {
+    grid-template-columns: 1fr;
+  }
+
+  .tools {
+    border-right: 0;
+    border-bottom: 1px solid var(--ink-line);
+    flex-direction: row;
+    flex-wrap: wrap;
+    overflow-x: auto;
+  }
+
+  .table__paper {
+    max-height: 60vh;
+  }
+}

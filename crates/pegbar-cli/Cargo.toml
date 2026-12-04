@@ -1,0 +1,18 @@
+[package]
+name = "pegbar-cli"
+description = "Pegbar on the command line: inspect, validate and export a project without a browser."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "pegbar"
+path = "src/main.rs"
+
+[dependencies]
+pegbar-core.workspace = true
+pegbar-session = { path = "../session" }
+clap = { version = "4", features = ["derive"] }
+serde_json.workspace = true

@@ -1,0 +1,75 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  rust:
+    name: rust on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: format
+        run: cargo fmt --all -- --check
+      - name: lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test
+        run: cargo test --workspace
+
+  browser:
+    name: application and journeys
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: install wasm-bindgen
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: build the engine for the browser
+        run: ./scripts/build-wasm.sh release
+      - name: install the application
+        working-directory: app
+        run: npm ci || npm install
+      - name: typecheck and build the application
+        working-directory: app
+        run: npm run build
+      - name: install the journey rig
+        working-directory: journeys
+        run: npm ci || npm install
+      - name: install a browser for the journeys
+        working-directory: journeys
+        run: npx playwright install --with-deps chromium
+      - name: run the journeys
+        working-directory: journeys
+        run: node run.mjs
+      - name: keep what the journeys made
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journey-output
+          path: journeys/out
+          if-no-files-found: ignore

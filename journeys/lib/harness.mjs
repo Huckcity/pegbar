@@ -1,0 +1,191 @@
+/**
+ * What a journey is given: the page, and the few helpers that make driving it read like a person
+ * at the light table.
+ *
+ * Everything a journey does goes through the page: real pointer events for drawing, real key
+ * presses for shortcuts, real clicks for tools. `state()` only reads what the application
+ * already exposes, so a journey can assert on the result of what it did.
+ */
+
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export class Harness {
+  /**
+   * @param {import("playwright").Page} page
+   * @param {string} outDir where this journey's output goes
+   * @param {string} baseUrl
+   */
+  constructor(page, outDir, baseUrl) {
+    this.page = page;
+    this.outDir = outDir;
+    this.baseUrl = baseUrl;
+    this.log = [];
+  }
+
+  /** Open the application and wait until the engine is ready. */
+  async open(path = "/") {
+    await this.page.goto(this.baseUrl + path.replace(/^\//, ""), { waitUntil: "load" });
+    await this.page.waitForFunction(() => window.__pegbar?.state().ready === true, null, {
+      timeout: 30_000,
+    });
+    await this.page.waitForSelector('[data-testid="light-table"]');
+  }
+
+  /** What the application says about itself. */
+  state() {
+    return this.page.evaluate(() => window.__pegbar.state());
+  }
+
+  /** The film, as the application holds it. */
+  film() {
+    return this.page.evaluate(() => window.__pegbar.state().film);
+  }
+
+  /** The status line's text. */
+  async status() {
+    return (await this.page.getByTestId("status").textContent()) ?? "";
+  }
+
+  note(text) {
+    this.log.push(text);
+  }
+
+  /** Save a screenshot of the page. */
+  async shot(name, options = {}) {
+    await mkdir(this.outDir, { recursive: true });
+    const path = join(this.outDir, `${name}.png`);
+    await this.page.screenshot({ path, ...options });
+    return path;
+  }
+
+  /** Save a screenshot of one element. */
+  async shotOf(testId, name) {
+    await mkdir(this.outDir, { recursive: true });
+    const path = join(this.outDir, `${name}.png`);
+    await this.page.getByTestId(testId).screenshot({ path });
+    return path;
+  }
+
+  /** Run `action`, wait for the download it starts, and save the file. */
+  async download(action, name, timeout = 180_000) {
+    await mkdir(this.outDir, { recursive: true });
+    const [download] = await Promise.all([
+      this.page.waitForEvent("download", { timeout }),
+      action(),
+    ]);
+    const path = join(this.outDir, name);
+    await download.saveAs(path);
+    return path;
+  }
+
+  /** Write a file into this journey's output folder. */
+  async write(name, contents) {
+    await mkdir(this.outDir, { recursive: true });
+    const path = join(this.outDir, name);
+    await writeFile(path, contents);
+    return path;
+  }
+
+  /** The light table's box on screen, and the scale from film pixels to screen pixels. */
+  async tableBox() {
+    const box = await this.page.getByTestId("light-table").boundingBox();
+    if (!box) throw new Error("the light table is not on the page");
+    const film = await this.film();
+    return { box, scale: box.width / film.field.w };
+  }
+
+  /** Film pixels to screen pixels. */
+  async toScreen(x, y) {
+    const { box, scale } = await this.tableBox();
+    return [box.x + x * scale, box.y + y * scale];
+  }
+
+  /**
+   * Draw a stroke through points in film pixels, with the real mouse.
+   *
+   * @param {[number, number][]} points
+   */
+  async stroke(points, { steps = 3 } = {}) {
+    if (points.length === 0) return;
+    const [startX, startY] = await this.toScreen(points[0][0], points[0][1]);
+    await this.page.mouse.move(startX, startY);
+    await this.page.mouse.down();
+    for (const [x, y] of points.slice(1)) {
+      const [sx, sy] = await this.toScreen(x, y);
+      await this.page.mouse.move(sx, sy, { steps });
+    }
+    await this.page.mouse.up();
+  }
+
+  /** Click once at a point in film pixels, with the real mouse. */
+  async clickFilm(x, y) {
+    const [sx, sy] = await this.toScreen(x, y);
+    await this.page.mouse.click(sx, sy);
+  }
+
+  /** Press a tool or a control by its test id. */
+  async press(testId) {
+    await this.page.getByTestId(testId).click();
+  }
+
+  /**
+   * Move a range slider to about `value` by clicking its track, the way a person does. A range
+   * input cannot be typed into, and its exact value does not matter to a journey.
+   */
+  async setSlider(testId, value, min = 1, max = 120) {
+    const box = await this.page.getByTestId(testId).boundingBox();
+    if (!box) throw new Error(`no slider ${testId}`);
+    const fraction = Math.min(Math.max((value - min) / (max - min), 0), 1);
+    await this.page.mouse.click(box.x + box.width * fraction, box.y + box.height / 2);
+  }
+
+  /** Press a key. */
+  async key(key) {
+    await this.page.keyboard.press(key);
+  }
+
+  /** Go to a frame and wait until the light table has painted it. */
+  async gotoFrame(frame) {
+    await this.page.getByTestId(`sheet-${frame}`).click();
+    await this.page.waitForFunction(
+      (expected) =>
+        document.querySelector('[data-testid="caption"]')?.textContent?.includes(`Frame ${expected} `) ??
+        false,
+      frame + 1,
+      { timeout: 10_000 },
+    );
+  }
+
+  /** A circle in film pixels, as points for a stroke. */
+  static circle(cx, cy, rx, ry = rx, count = 40) {
+    const points = [];
+    for (let i = 0; i <= count; i += 1) {
+      const angle = (i / count) * Math.PI * 2;
+      points.push([cx + Math.cos(angle) * rx, cy + Math.sin(angle) * ry]);
+    }
+    return points;
+  }
+
+  /** A straight line in film pixels. */
+  static line(x0, y0, x1, y1, count = 8) {
+    const points = [];
+    for (let i = 0; i <= count; i += 1) {
+      const t = i / count;
+      points.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]);
+    }
+    return points;
+  }
+}
+
+/** Throw unless `condition` holds. */
+export function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+/** Throw unless `left` equals `right`. */
+export function checkEqual(left, right, message) {
+  if (left !== right) {
+    throw new Error(`${message}: expected ${JSON.stringify(right)}, got ${JSON.stringify(left)}`);
+  }
+}

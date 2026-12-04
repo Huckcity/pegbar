@@ -1,0 +1,15 @@
+[package]
+name = "pegbar-paper"
+description = "Pegbar's canvas and brushes: pixels, strokes, selection."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+name = "paper"
+path = "src/lib.rs"
+
+[dependencies]
+pegbar-core.workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "pegbar-sound"
+description = "Pegbar's sound: tracks, clips, cues, mixing and lip-sync."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+name = "sound"
+path = "src/lib.rs"
+
+[dependencies]
+pegbar-core.workspace = true
+
+[dev-dependencies]
+pegbar-core = { workspace = true, features = ["testing"] }

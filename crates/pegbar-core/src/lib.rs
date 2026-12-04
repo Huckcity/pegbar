@@ -21,6 +21,8 @@ pub mod licence;
 pub mod model;
 pub mod ops;
 pub mod prelude;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod traits;
 pub mod version;
 

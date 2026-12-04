@@ -1,0 +1,391 @@
+//! The `.pegbar` project container.
+
+use std::io::{Cursor, Read, Write};
+
+use pegbar_core::prelude::*;
+use serde::{Deserialize, Serialize};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+use crate::{Buffer, Files};
+
+/// The container layout version.
+pub const CONTAINER_VERSION: u32 = 1;
+
+/// The manifest of the sounds in a project file.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SoundEntry {
+    id: u64,
+    sample_rate: u32,
+    channels: u16,
+    frames: u64,
+}
+
+/// A film read from a project file, before it is merged into an open film.
+#[derive(Debug)]
+pub struct LoadedFilm {
+    /// The document.
+    pub film: Film,
+    /// Every drawing's pixels.
+    pub rasters: paper::Store,
+    /// Every sound, decoded.
+    pub sounds: Vec<(SoundId, AudioBuffer)>,
+    /// Anything the caller should know.
+    pub warnings: Vec<String>,
+}
+
+fn options() -> SimpleFileOptions {
+    SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)
+}
+
+fn write_entry(zip: &mut ZipWriter<Cursor<Vec<u8>>>, name: &str, bytes: &[u8]) -> Result<()> {
+    zip.start_file(name, options())
+        .map_err(|e| PegbarError::io(format!("could not start {name}: {e}")))?;
+    zip.write_all(bytes)
+        .map_err(|e| PegbarError::io(format!("could not write {name}: {e}")))
+}
+
+/// Every sound id a film references.
+fn used_sounds(film: &Film) -> Vec<SoundId> {
+    let mut ids: Vec<SoundId> = film
+        .sound
+        .tracks
+        .iter()
+        .flat_map(|t| t.clips.iter().map(|c| c.sound))
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+impl Files {
+    /// Read a project file into a film, a concrete raster store and its sounds. The session
+    /// uses this; [`ProjectIo::load`] boxes the store for callers that only have the trait.
+    pub fn load_film(&mut self, bytes: &[u8]) -> Result<LoadedFilm> {
+        self.read_container(bytes)
+    }
+
+    /// Write the whole project into a zip in memory.
+    pub(crate) fn container(
+        &self,
+        film: &Film,
+        rasters: &dyn RasterStore,
+        sound: &dyn SoundEngine,
+    ) -> Result<Vec<u8>> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let manifest = serde_json::to_vec_pretty(film)
+            .map_err(|e| PegbarError::internal(format!("film does not serialise: {e}")))?;
+        write_entry(&mut zip, "film.json", &manifest)?;
+
+        for drawing in &film.drawings {
+            for channel in Channel::ALL {
+                let Some(raster) = rasters.raster(drawing.id, channel) else {
+                    continue;
+                };
+                let mut pixels = vec![0u8; raster.size().area() as usize * 4];
+                raster.read_rect(raster.size().as_rect(), &mut pixels)?;
+                write_entry(
+                    &mut zip,
+                    &format!("drawings/{}/{}.rgba", drawing.id, channel.name()),
+                    &pixels,
+                )?;
+            }
+        }
+
+        let mut entries = Vec::new();
+        for id in used_sounds(film) {
+            let Some(pcm) = sound.pcm(id) else {
+                continue;
+            };
+            let mut bytes = Vec::with_capacity(pcm.data.len() * 4);
+            for sample in &pcm.data {
+                bytes.extend_from_slice(&sample.to_le_bytes());
+            }
+            write_entry(&mut zip, &format!("sound/{}.f32", id), &bytes)?;
+            entries.push(SoundEntry {
+                id: id.0,
+                sample_rate: pcm.sample_rate,
+                channels: pcm.channels,
+                frames: pcm.frames(),
+            });
+        }
+        let sounds = serde_json::to_vec(&entries)
+            .map_err(|e| PegbarError::internal(format!("sounds do not serialise: {e}")))?;
+        write_entry(&mut zip, "sounds.json", &sounds)?;
+
+        let zip = zip
+            .finish()
+            .map_err(|e| PegbarError::io(format!("could not finish the project file: {e}")))?;
+        Ok(zip.into_inner())
+    }
+
+    /// Read a project file into a film, a raster store and its sounds.
+    pub(crate) fn read_container(&self, bytes: &[u8]) -> Result<LoadedFilm> {
+        let mut archive = ZipArchive::new(Cursor::new(bytes))
+            .map_err(|e| PegbarError::format(format!("this is not a Pegbar project: {e}")))?;
+        let mut warnings = Vec::new();
+
+        let mut manifest = Vec::new();
+        archive
+            .by_name("film.json")
+            .map_err(|_| PegbarError::format("this project file has no film.json"))?
+            .read_to_end(&mut manifest)
+            .map_err(|e| PegbarError::io(format!("could not read film.json: {e}")))?;
+        let mut film: Film = serde_json::from_slice(&manifest)
+            .map_err(|e| PegbarError::format(format!("film.json is damaged: {e}")))?;
+        pegbar_core::version::migrate(&mut film)?;
+
+        let mut rasters = paper::Store::new();
+        for drawing in &film.drawings {
+            for channel in Channel::ALL {
+                let name = format!("drawings/{}/{}.rgba", drawing.id, channel.name());
+                let Ok(mut entry) = archive.by_name(&name) else {
+                    continue;
+                };
+                let mut pixels = Vec::new();
+                entry
+                    .read_to_end(&mut pixels)
+                    .map_err(|e| PegbarError::io(format!("could not read {name}: {e}")))?;
+                let want = drawing.size.area() as usize * 4;
+                if pixels.len() != want {
+                    warnings.push(format!(
+                        "drawing {} {} is {} bytes and should be {}; it was left out",
+                        drawing.name,
+                        channel.name(),
+                        pixels.len(),
+                        want
+                    ));
+                    continue;
+                }
+                rasters.create(drawing.id, channel, drawing.size)?;
+                rasters
+                    .canvas_mut(drawing.id, channel)
+                    .ok_or_else(|| PegbarError::internal("raster vanished"))?
+                    .write_rect(drawing.size.as_rect(), &pixels)?;
+            }
+        }
+
+        let mut sounds = Vec::new();
+        let entries: Vec<SoundEntry> = match archive.by_name("sounds.json") {
+            Ok(mut entry) => {
+                let mut raw = Vec::new();
+                entry
+                    .read_to_end(&mut raw)
+                    .map_err(|e| PegbarError::io(format!("could not read sounds.json: {e}")))?;
+                serde_json::from_slice(&raw)
+                    .map_err(|e| PegbarError::format(format!("sounds.json is damaged: {e}")))?
+            }
+            Err(_) => Vec::new(),
+        };
+        for entry in entries {
+            let Ok(mut file) = archive.by_name(&format!("sound/{}.f32", entry.id)) else {
+                warnings.push(format!("sound {} is listed but missing", entry.id));
+                continue;
+            };
+            let mut raw = Vec::new();
+            file.read_to_end(&mut raw)
+                .map_err(|e| PegbarError::io(format!("could not read sound {}: {e}", entry.id)))?;
+            let want = entry.frames as usize * entry.channels.max(1) as usize * 4;
+            if raw.len() != want {
+                warnings.push(format!(
+                    "sound {} is {} bytes and should be {}; it was left out",
+                    entry.id,
+                    raw.len(),
+                    want
+                ));
+                continue;
+            }
+            let data = raw
+                .chunks_exact(4)
+                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .collect();
+            sounds.push((
+                SoundId(entry.id),
+                AudioBuffer {
+                    sample_rate: entry.sample_rate,
+                    channels: entry.channels,
+                    data,
+                },
+            ));
+        }
+
+        Ok(LoadedFilm {
+            film,
+            rasters,
+            sounds,
+            warnings,
+        })
+    }
+}
+
+impl ProjectIo for Files {
+    fn save(
+        &mut self,
+        film: &Film,
+        rasters: &dyn RasterStore,
+        sound: &dyn SoundEngine,
+        sink: &mut dyn ByteSink,
+    ) -> Result<SaveReport> {
+        let bytes = self.container(film, rasters, sound)?;
+        let drawings = film.drawings.len() as u32;
+        let sounds = used_sounds(film).len() as u32;
+        sink.write(&bytes)?;
+        sink.finish()?;
+        Ok(SaveReport {
+            bytes: bytes.len() as u64,
+            drawings,
+            sounds,
+        })
+    }
+
+    fn load(&mut self, bytes: &[u8]) -> Result<LoadedProject> {
+        let loaded = self.read_container(bytes)?;
+        Ok(LoadedProject {
+            film: loaded.film,
+            rasters: Box::new(loaded.rasters),
+            sounds: loaded.sounds,
+            warnings: loaded.warnings,
+        })
+    }
+}
+
+/// Write a project to a buffer, for tests and for the command line.
+pub fn save_to_buffer(
+    files: &mut Files,
+    film: &Film,
+    rasters: &dyn RasterStore,
+    sound: &dyn SoundEngine,
+) -> Result<Vec<u8>> {
+    let mut buffer = Buffer::new();
+    files.save(film, rasters, sound, &mut buffer)?;
+    Ok(buffer.take())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{silence, world, SCENE};
+
+    #[test]
+    fn a_project_round_trips_pixels_and_structure() {
+        let (film, store) = world();
+        let mut files = Files::new();
+        let bytes = save_to_buffer(&mut files, &film, &store, &silence()).expect("save");
+        assert!(bytes.starts_with(b"PK"), "a zip");
+
+        let loaded = files.load(&bytes).expect("load");
+        assert_eq!(loaded.film, film);
+        let id = film.drawings[0].id;
+        let original = store
+            .canvas(id, Channel::Pencil)
+            .expect("canvas")
+            .pixels()
+            .to_vec();
+        let back = loaded.rasters.raster(id, Channel::Pencil).expect("raster");
+        let mut pixels = vec![0u8; original.len()];
+        back.read_rect(Size::new(48, 48).as_rect(), &mut pixels)
+            .expect("read");
+        assert_eq!(pixels, original, "the pixels came back exactly");
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    }
+
+    #[test]
+    fn a_project_round_trips_its_sounds() {
+        let (mut film, store) = world();
+        let mut mixer = sound::Mixer::default();
+        let pcm = AudioBuffer {
+            sample_rate: 8_000,
+            channels: 2,
+            data: (0..1_600).map(|i| (i as f32 / 100.0).sin()).collect(),
+        };
+        mixer.load(SoundId(1), pcm.clone()).expect("load");
+        let (track, _) = mixer
+            .add_track(&mut film, "Voice".to_string())
+            .expect("track");
+        mixer
+            .add_clip(
+                &mut film,
+                track,
+                SoundClip {
+                    id: ClipId(1),
+                    sound: SoundId(1),
+                    start_frame: 0,
+                    offset_s: 0.0,
+                    len_s: 0.1,
+                    gain: 1.0,
+                    fade_in_s: 0.0,
+                    fade_out_s: 0.0,
+                },
+            )
+            .expect("clip");
+
+        let mut files = Files::new();
+        let bytes = save_to_buffer(&mut files, &film, &store, &mixer).expect("save");
+        let loaded = files.load(&bytes).expect("load");
+        assert_eq!(loaded.sounds.len(), 1);
+        assert_eq!(loaded.sounds[0].0, SoundId(1));
+        assert_eq!(loaded.sounds[0].1.data, pcm.data, "samples are exact");
+        assert_eq!(loaded.film.sound.tracks.len(), 1);
+    }
+
+    #[test]
+    fn garbage_is_a_format_error_and_never_a_panic() {
+        let mut files = Files::new();
+        for bytes in [
+            b"".to_vec(),
+            b"not a zip at all".to_vec(),
+            vec![0u8; 4096],
+            b"PK\x03\x04 but truncated".to_vec(),
+        ] {
+            assert!(
+                files.load(&bytes).is_err(),
+                "{:?}",
+                &bytes[..bytes.len().min(8)]
+            );
+        }
+    }
+
+    #[test]
+    fn a_zip_without_a_film_is_refused() {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        write_entry(&mut zip, "readme.txt", b"hello").expect("write");
+        let bytes = zip.finish().expect("finish").into_inner();
+        let error = Files::new().load(&bytes).expect_err("no film.json");
+        assert!(matches!(error, PegbarError::Format(_)), "{error:?}");
+    }
+
+    #[test]
+    fn a_short_drawing_is_reported_and_left_out() {
+        let (film, store) = world();
+        let mut files = Files::new();
+        let mut bytes = save_to_buffer(&mut files, &film, &store, &silence()).expect("save");
+        // Rebuild the zip with a truncated drawing so the reader has to cope.
+        let mut archive = ZipArchive::new(Cursor::new(&bytes)).expect("zip");
+        let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).expect("entry");
+            let name = entry.name().to_string();
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).expect("read");
+            if name.ends_with(".rgba") {
+                data.truncate(data.len() / 2);
+            }
+            write_entry(&mut out, &name, &data).expect("write");
+        }
+        bytes = out.finish().expect("finish").into_inner();
+        let loaded = files.load(&bytes).expect("load");
+        assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+        assert!(loaded.rasters.drawing_ids().is_empty());
+        let _ = SCENE;
+    }
+
+    #[test]
+    fn a_newer_container_version_is_refused() {
+        let (mut film, store) = world();
+        film.format = pegbar_core::FORMAT_VERSION + 1;
+        let mut files = Files::new();
+        let bytes = save_to_buffer(&mut files, &film, &store, &silence()).expect("save");
+        assert!(files.load(&bytes).is_err());
+    }
+}

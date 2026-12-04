@@ -367,6 +367,55 @@ impl Plane {
         self.exposures = merge_runs(out);
     }
 
+    /// Insert `len` frames at `start`, showing `drawing` on them. Everything at or after `start`
+    /// moves later. The plane's total length grows by `len`.
+    pub fn insert(&mut self, start: u32, len: u32, drawing: Option<DrawingId>) {
+        if len == 0 {
+            return;
+        }
+        let mut out = Vec::with_capacity(self.exposures.len() + 2);
+        for e in self.exposures.drain(..) {
+            if e.end() <= start {
+                out.push(e);
+            } else if e.start >= start {
+                out.push(Exposure::new(e.start + len, e.len, e.drawing));
+            } else {
+                out.push(Exposure::new(e.start, start - e.start, e.drawing));
+                out.push(Exposure::new(start + len, e.end() - start, e.drawing));
+            }
+        }
+        out.push(Exposure::new(start, len, drawing));
+        out.sort_by_key(|e| e.start);
+        self.exposures = merge_runs(out);
+    }
+
+    /// Remove `len` frames from `start`. Everything after moves earlier and the plane's total
+    /// length shrinks by `len`.
+    pub fn remove_range(&mut self, start: u32, len: u32) {
+        if len == 0 {
+            return;
+        }
+        let end = start.saturating_add(len);
+        let mut out = Vec::with_capacity(self.exposures.len());
+        for e in self.exposures.drain(..) {
+            let e_end = e.end();
+            if e_end <= start {
+                out.push(e);
+            } else if e.start >= end {
+                out.push(Exposure::new(e.start - len, e.len, e.drawing));
+            } else {
+                if e.start < start {
+                    out.push(Exposure::new(e.start, start - e.start, e.drawing));
+                }
+                if e_end > end {
+                    out.push(Exposure::new(start, e_end - end, e.drawing));
+                }
+            }
+        }
+        out.sort_by_key(|e| e.start);
+        self.exposures = merge_runs(out);
+    }
+
     /// Every distinct drawing this plane shows, in order of first appearance.
     pub fn drawings(&self) -> Vec<DrawingId> {
         let mut seen = Vec::new();
@@ -679,6 +728,39 @@ impl Scene {
     /// The plane with this id, mutably.
     pub fn plane_mut(&mut self, id: PlaneId) -> Option<&mut Plane> {
         self.planes.iter_mut().find(|p| p.id == id)
+    }
+
+    /// Move camera keys and cues at or after `at` by `by` frames, dropping any that fall before
+    /// frame 0. Used when frames are inserted or removed.
+    pub fn shift_marks(&mut self, at: u32, by: i32) {
+        let moved = |frame: u32| -> Option<u32> {
+            let next = i64::from(frame) + i64::from(by);
+            (next >= 0).then_some(next as u32)
+        };
+        let mut keys: Vec<CameraKey> = Vec::with_capacity(self.camera.keys.len());
+        for key in &self.camera.keys {
+            if key.frame < at {
+                keys.push(*key);
+            } else if let Some(frame) = moved(key.frame) {
+                keys.push(CameraKey { frame, ..*key });
+            }
+        }
+        keys.sort_by_key(|k| k.frame);
+        self.camera.keys = keys;
+
+        let mut cues: Vec<Cue> = Vec::with_capacity(self.cues.len());
+        for cue in &self.cues {
+            if cue.frame < at {
+                cues.push(cue.clone());
+            } else if let Some(frame) = moved(cue.frame) {
+                cues.push(Cue {
+                    frame,
+                    ..cue.clone()
+                });
+            }
+        }
+        cues.sort_by_key(|c| c.frame);
+        self.cues = cues;
     }
 
     /// Change the scene's length, keeping every plane covering it and dropping what falls off
@@ -1507,6 +1589,103 @@ mod tests {
                 Exposure::new(4, 4, Some(DrawingId(1))),
                 Exposure::new(8, 2, None),
             ]
+        );
+    }
+
+    #[test]
+    fn remove_range_moves_later_runs_earlier() {
+        let mut p = plane();
+        p.splice(8, 4, Some(DrawingId(1)));
+        p.splice(16, 4, Some(DrawingId(2)));
+        p.remove_range(4, 3);
+        // Both runs moved three frames earlier; the run that spanned the cut kept its tail.
+        assert_eq!(p.drawing_at(5), Some(DrawingId(1)));
+        assert_eq!(p.drawing_at(8), Some(DrawingId(1)));
+        assert_eq!(p.drawing_at(9), None);
+        assert_eq!(p.drawing_at(13), Some(DrawingId(2)));
+        assert_eq!(p.drawing_at(16), Some(DrawingId(2)));
+        assert_eq!(p.exposures.last().map(|e| e.end()), Some(21));
+    }
+
+    #[test]
+    fn insert_and_remove_range_move_the_runs() {
+        let mut p = plane();
+        p.splice(0, 24, Some(DrawingId(1)));
+        p.insert(10, 4, Some(DrawingId(2)));
+        assert_eq!(
+            p.exposures,
+            vec![
+                Exposure::new(0, 10, Some(DrawingId(1))),
+                Exposure::new(10, 4, Some(DrawingId(2))),
+                Exposure::new(14, 14, Some(DrawingId(1))),
+            ]
+        );
+        assert_eq!(p.exposures.last().map(|e| e.end()), Some(28));
+
+        p.remove_range(10, 4);
+        assert_eq!(p.exposures, vec![Exposure::new(0, 24, Some(DrawingId(1)))]);
+    }
+
+    #[test]
+    fn insert_inside_a_run_splits_it_and_remove_inside_a_run_shortens_it() {
+        let mut p = plane();
+        p.splice(0, 24, Some(DrawingId(5)));
+        p.insert(6, 2, None);
+        assert_eq!(p.drawing_at(5), Some(DrawingId(5)));
+        assert_eq!(p.drawing_at(6), None);
+        assert_eq!(p.drawing_at(8), Some(DrawingId(5)));
+        p.remove_range(6, 2);
+        assert_eq!(p.exposures, vec![Exposure::new(0, 24, Some(DrawingId(5)))]);
+    }
+
+    #[test]
+    fn shift_marks_moves_keys_and_cues_after_the_cut() {
+        let mut scene = Scene::new(SceneId(1), "S", 24, Field::hd());
+        scene.camera.keys.push(CameraKey {
+            frame: 12,
+            ..CameraKey::home(12, Field::hd())
+        });
+        scene.cues.push(Cue {
+            id: CueId(1),
+            frame: 4,
+            kind: CueKind::Note,
+            text: "before".to_string(),
+            viseme: None,
+        });
+        scene.cues.push(Cue {
+            id: CueId(2),
+            frame: 12,
+            kind: CueKind::Note,
+            text: "after".to_string(),
+            viseme: None,
+        });
+        scene.shift_marks(10, 4);
+        assert_eq!(
+            scene
+                .camera
+                .keys
+                .iter()
+                .map(|k| k.frame)
+                .collect::<Vec<_>>(),
+            vec![0, 16]
+        );
+        assert_eq!(
+            scene.cues.iter().map(|c| c.frame).collect::<Vec<_>>(),
+            vec![4, 16]
+        );
+        scene.shift_marks(10, -20);
+        assert_eq!(
+            scene
+                .camera
+                .keys
+                .iter()
+                .map(|k| k.frame)
+                .collect::<Vec<_>>(),
+            vec![0]
+        );
+        assert_eq!(
+            scene.cues.iter().map(|c| c.frame).collect::<Vec<_>>(),
+            vec![4]
         );
     }
 

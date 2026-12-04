@@ -1,0 +1,14 @@
+{
+  "name": "pegbar-journeys",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Drives the real Pegbar application through the showcase pieces and saves what it made.",
+  "scripts": {
+    "run": "node run.mjs",
+    "check": "node --check run.mjs && node --check lib/harness.mjs && node --check lib/server.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.65.2"
+  }
+}

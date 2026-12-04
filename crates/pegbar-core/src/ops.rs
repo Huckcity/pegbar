@@ -311,6 +311,99 @@ impl Op {
         self.write(cx, Direction::Backward)
     }
 
+    /// The events this op's change implies.
+    ///
+    /// A subsystem that applies its change directly, rather than through [`Op::apply`], queues
+    /// these so the application still learns what changed. [`Op::apply`] and [`Op::revert`] queue
+    /// the same events.
+    pub fn events(&self) -> Vec<Event> {
+        match self {
+            Op::RasterPatch(patch) => vec![Event::RasterDirty {
+                drawing: patch.drawing,
+                channel: patch.channel,
+            }],
+            Op::RasterCreate {
+                drawing, channel, ..
+            }
+            | Op::RasterRemove {
+                drawing, channel, ..
+            }
+            | Op::RasterResize {
+                drawing, channel, ..
+            } => vec![Event::RasterDirty {
+                drawing: *drawing,
+                channel: *channel,
+            }],
+            Op::RasterClone { to, channel, .. } => vec![Event::RasterDirty {
+                drawing: *to,
+                channel: *channel,
+            }],
+            Op::Drawing { before, after } => before
+                .as_ref()
+                .or(after.as_ref())
+                .map(|d| Event::DrawingChanged { drawing: d.id })
+                .into_iter()
+                .collect(),
+            Op::DrawingMeta { drawing, .. } => vec![Event::DrawingChanged { drawing: *drawing }],
+            Op::Plane {
+                scene,
+                before,
+                after,
+                ..
+            } => {
+                let plane = after.as_ref().or(before.as_ref()).map(|p| p.id);
+                let mut out = Vec::with_capacity(2);
+                if let Some(plane) = plane {
+                    out.push(Event::PlaneChanged {
+                        scene: *scene,
+                        plane,
+                    });
+                }
+                out.push(Event::SceneChanged { scene: *scene });
+                out
+            }
+            Op::Scene { before, after, .. } => {
+                let mut out = vec![Event::SceneOrderChanged];
+                if let Some(scene) = after.as_ref().or(before.as_ref()) {
+                    out.push(Event::SceneChanged { scene: scene.id });
+                }
+                out
+            }
+            Op::SceneOrder { .. } => vec![Event::SceneOrderChanged],
+            Op::Camera { scene, .. } => vec![Event::CameraChanged { scene: *scene }],
+            Op::Cues { scene, .. } => vec![Event::SceneChanged { scene: *scene }],
+            Op::Palette { .. } => vec![Event::PaletteChanged],
+            Op::Sound { .. } => vec![Event::SoundChanged],
+            Op::Settings { .. } => vec![Event::SettingsChanged],
+            Op::Meta { .. } => vec![Event::MetaChanged],
+            Op::Field { .. } => vec![Event::FieldChanged],
+            Op::Compound(ops) => ops.iter().flat_map(Op::events).collect(),
+        }
+    }
+
+    /// What a compositor's cache must drop for this op's change, or `None` when rendering is
+    /// unaffected.
+    pub fn invalidation(&self) -> Option<Invalidate> {
+        match self {
+            Op::RasterPatch(patch) => Some(Invalidate::Drawing(patch.drawing)),
+            Op::RasterCreate { drawing, .. }
+            | Op::RasterRemove { drawing, .. }
+            | Op::RasterResize { drawing, .. } => Some(Invalidate::Drawing(*drawing)),
+            Op::RasterClone { to, .. } => Some(Invalidate::Drawing(*to)),
+            Op::Drawing { .. } | Op::DrawingMeta { .. } => Some(Invalidate::All),
+            Op::Plane { scene, .. } | Op::Cues { scene, .. } => Some(Invalidate::Scene(*scene)),
+            Op::Scene { before, after, .. } => after
+                .as_ref()
+                .or(before.as_ref())
+                .map(|s| Invalidate::Scene(s.id))
+                .or(Some(Invalidate::All)),
+            Op::SceneOrder { .. } | Op::Field { .. } => Some(Invalidate::All),
+            Op::Camera { scene, .. } => Some(Invalidate::Camera(*scene)),
+            Op::Palette { .. } | Op::Sound { .. } | Op::Settings { .. } | Op::Meta { .. } => None,
+            Op::Compound(ops) => ops.iter().find_map(Op::invalidation),
+        }
+    }
+
     /// Roughly how many bytes this op holds, for the history's memory budget.
     pub fn memory_bytes(&self) -> usize {
         match self {
@@ -662,7 +755,7 @@ pub fn plane_offset(plane: &Plane, drawing: &Drawing) -> Point {
 mod tests {
     use super::*;
     use crate::geom::Color;
-    use crate::ids::{PlaneId, SoundId};
+    use crate::ids::{PaletteId, PlaneId, SoundId};
     use crate::model::{Exposure, Fps, PlaneKind};
     use crate::traits::{
         CacheStats, Frame, FrameSink, Invalidate, RasterStore, RenderOpts, RenderReport,
@@ -1133,6 +1226,86 @@ mod tests {
         let mut patch = RasterPatch::new(DrawingId(1), Channel::Pencil);
         assert!(patch.push(Rect::new(0, 0, 2, 2), &[0; 8], &[0; 8]).is_err());
         assert!(patch.is_empty());
+    }
+
+    #[test]
+    fn applying_an_op_queues_the_events_it_promises() {
+        let (mut film, mut rasters, mut comp, mut sound, mut events) = world();
+        let id = DrawingId(1);
+        rasters
+            .create(id, Channel::Pencil, Size::new(8, 8))
+            .expect("create");
+        film.drawings.push(Drawing::new(id, "A1", Size::new(8, 8)));
+        let mut patch = RasterPatch::new(id, Channel::Pencil);
+        patch
+            .push(Rect::new(0, 0, 2, 2), &[0; 16], &[255; 16])
+            .expect("push");
+        let ops = vec![
+            Op::RasterPatch(patch),
+            Op::DrawingMeta {
+                drawing: id,
+                before: DrawingMeta::default(),
+                after: DrawingMeta {
+                    name: "A2".to_string(),
+                    ..DrawingMeta::default()
+                },
+            },
+            Op::Camera {
+                scene: film.scenes[0].id,
+                before: film.scenes[0].camera.clone(),
+                after: film.scenes[0].camera.clone(),
+            },
+            Op::Palette {
+                before: film.palette.clone(),
+                after: film.palette.clone(),
+            },
+        ];
+        for op in &ops {
+            events.drain();
+            let promised = op.events();
+            let mut cx = Cx {
+                film: &mut film,
+                rasters: &mut rasters,
+                compositor: &mut comp,
+                sound: &mut sound,
+                events: &mut events,
+            };
+            op.apply(&mut cx).expect("apply");
+            assert_eq!(events.drain(), promised, "{op:?}");
+        }
+    }
+
+    #[test]
+    fn an_op_says_what_the_cache_must_drop() {
+        let patch = RasterPatch::new(DrawingId(4), Channel::Ink);
+        assert_eq!(
+            Op::RasterPatch(patch).invalidation(),
+            Some(Invalidate::Drawing(DrawingId(4)))
+        );
+        assert_eq!(
+            Op::Palette {
+                before: Palette::new(PaletteId(1), "a"),
+                after: Palette::new(PaletteId(1), "b"),
+            }
+            .invalidation(),
+            None,
+            "a palette does not change what is rendered"
+        );
+        let compound = Op::Compound(vec![
+            Op::Palette {
+                before: Palette::new(PaletteId(1), "a"),
+                after: Palette::new(PaletteId(1), "b"),
+            },
+            Op::RasterCreate {
+                drawing: DrawingId(2),
+                channel: Channel::Paint,
+                size: Size::new(1, 1),
+            },
+        ]);
+        assert_eq!(
+            compound.invalidation(),
+            Some(Invalidate::Drawing(DrawingId(2)))
+        );
     }
 
     #[test]
