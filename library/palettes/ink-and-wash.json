@@ -1,0 +1,14 @@
+{
+  "id": 6,
+  "name": "Ink and wash",
+  "swatches": [
+    { "name": "Paper", "color": { "r": 244, "g": 239, "b": 228, "a": 255 } },
+    { "name": "Ink black", "color": { "r": 20, "g": 18, "b": 16, "a": 255 } },
+    { "name": "Warm grey", "color": { "r": 138, "g": 129, "b": 120, "a": 255 } },
+    { "name": "Cool grey", "color": { "r": 126, "g": 138, "b": 144, "a": 255 } },
+    { "name": "Sepia", "color": { "r": 107, "g": 79, "b": 58, "a": 255 } },
+    { "name": "Indigo", "color": { "r": 51, "g": 74, "b": 107, "a": 255 } },
+    { "name": "Ochre", "color": { "r": 192, "g": 138, "b": 62, "a": 255 } },
+    { "name": "Wash red", "color": { "r": 163, "g": 78, "b": 66, "a": 255 } }
+  ]
+}
