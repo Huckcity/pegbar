@@ -5,19 +5,19 @@ from the next actions. Do not re-plan from scratch.
 
 ## Now
 
-- **Milestone:** M2, "Camera, sound and film", in progress. M1 "First film" is released as
+- **Milestone:** M2, "Camera, sound and film", is released as `v0.2.0`. M1 "First film" is
   `v0.1.0`.
-- **Phase:** wave 2 has landed and merged: `sound` (bounded playback, recording behind a user
-  gesture, MP3 and Ogg import, levels, lip-sync) and `sheet` (slip, merge, split, move, scene cuts,
-  sheet validation, drawing numbering). Studio's pass A is merged: APNG, animated WebP, layered
-  PSD and OpenRaster in the export select, a Double (4K) size, PSD and ORA import, the two camera
-  centre sliders, and a contrast audit that measures 34 colour pairs at both sizes. Studio's pass
-  B is merged: the sound panel, import through the engine's sniffing, playback on the audio clock,
-  a Record control that opens the microphone only from its own press, lip-sync per dialogue cue
-  with the viseme cues on the sheet, and the film title and active scene wired to the session
-  setters. Studio's pass C, video, is in flight.
-- **Showcase:** pieces 1 to 9, 11, 12, 13 and 15 are `good` in the real product. Pieces 10, 14 and
-  16 wait on pass C.
+- **Phase:** every M2 workstream has landed and merged. Wave 2: `sound` (bounded playback,
+  recording behind a user gesture, MP3 and Ogg import, levels, lip-sync) and `sheet` (slip, merge,
+  split, move, scene cuts, sheet validation, drawing numbering). Studio's pass A: APNG, animated
+  WebP, layered PSD and OpenRaster in the export select, a Double (4K) size, PSD and ORA import,
+  the two camera centre sliders, and a contrast audit that measures 34 colour pairs at both sizes.
+  Studio's pass B: the sound panel, import through the engine's sniffing, playback on the audio
+  clock, a Record control that opens the microphone only from its own press, lip-sync per dialogue
+  cue with the viseme cues on the sheet, and the film title and active scene wired to the session
+  setters. Studio's pass C: MP4 with its sound, WebM with alpha, the reference plane and video
+  import. Then the cold-user fixes and the deployed site's policy fixes.
+- **Showcase:** all sixteen pieces are `good` in the real product, against the deployed build.
 
 ## What is live
 
@@ -32,39 +32,35 @@ from the next actions. Do not re-plan from scratch.
 
 ## What the checks say, against the deployed build
 
-- `PEGBAR_URL=<origin>/app/ node journeys/run.mjs`: 8 good, 0 rough, 0 failed.
-- `PEGBAR_URL=<origin>/app/ node journeys/feel.mjs`: every budget holds (cold start 715 ms over the
-  network, pointer 15 ms, new sheet 55 ms, undo 37 ms, playback 46 frames in two seconds, GIF
-  export 1.4 s, download 699 KB).
-- `PEGBAR_URL=<origin>/app/ PEGBAR_LICENCE_KEY=… node journeys/licence-proof.mjs`: the studio
+The deployed build is `v0.2.0`; these are the numbers the release was cut on.
+
+- `PEGBAR_URL=<origin>/app/ node journeys/run.mjs`: 16 good, 0 rough, 0 failed.
+- `PEGBAR_URL=<origin>/app/ node journeys/feel.mjs`: every budget holds (cold start 759 ms over the
+  network, pointer 26 ms, new sheet 54 ms, undo 49 ms, playback 44 frames in two seconds, GIF
+  export 1.4 s, download 935 KB).
+- `PEGBAR_URL=<origin>/app/ node journeys/licence-proof.mjs publish/.sandbox/pro.key`: the studio
   starts free, the key unlocks Pro, a full-size GIF exports with no mark, and Pro survives a
   reload.
+- **The deployed site itself.** Piece 14 imports its video there and a fake-device take lands on
+  the scratch track. Both were dead on the deployed build until the studio's CSP gained
+  `media-src 'self' blob:` and the Worker stopped sending `microphone=()` to `/app/`; the local
+  server sends no headers, so only the deployed proof shows it.
+- `npm run verify` in `app/`: recovery, full save, shortcuts, panels, contrast (34 pairs at
+  1280×900 and 380×800, none failing), sound import, waveform, levels, playback, a fake-device
+  take, lip-sync, the title and active scene surviving a reload, APNG, WebP, PSD and OpenRaster,
+  WebM with alpha, MP4 with H.264 and AAC or Opus, a video on a reference plane kept out of the
+  export, the export progress and Cancel, and no horizontal overflow at either size.
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and
   `cargo test --workspace` are green, and CI is green on `main`.
 - `node library/tools/check.mjs --strict`: 16 brushes, 4 papers, 6 palettes, 3 templates.
-
-## What the checks say, against the current build
-
-The deployed build is `v0.1.0`; everything since is proven locally until M2 is cut.
-
-- `node journeys/run.mjs`: 9 good, 0 rough, 0 failed, of 9, after the engine work of wave 2 and the
-  boundary additions, so nothing in the released eight regressed.
-- Pieces 11, 12, 13 and 15 pass on their own: the line "Hello there" becomes eight mouth shapes
-  with a drawing on each cue's frame; the cut-out pan moves the background 412 px across the
-  frame; the boil exports 24 PNG frames at 3840×2160 with a Pro key and its loop seam is within
-  1.6× the median step; the PSD round trip opens with both planes and the picture matching to
-  0.225%.
-- `npm run verify` in `app/` is green on the merged engine: recovery, shortcuts, contrast, the
-  sound import, waveform, levels, playback, a fake-device take, lip-sync, the title and active
-  scene surviving a reload, the four formats and the PSD round trip.
 - The audio decoder is fuzzed (`crates/sound/fuzz`, target `audio`). It found two crashes in
   Symphonia 0.5.5: an MP3 whose LAME tag underflows a subtraction in the demuxer, and a 39-byte
   file whose ID3v2 frame header claims 3.9 GB, which the tag reader allocated. Both are fixed in
   Symphonia 0.6.1, which the decoder now uses; the target then ran 526,434 executions in three
   minutes with no crash.
-- The rig now launches a browser per piece: `browser: "chrome"` for a piece that needs H.264 or
-  AAC, which Playwright's bundled Chromium lacks, and `mic: true` for a piece that records, which
-  gets a synthetic microphone. Every launch stays muted.
+- The rig launches a browser per piece: `browser: "chrome"` for a piece that needs H.264 or AAC,
+  which Playwright's bundled Chromium lacks, and `mic: true` for a piece that records, which gets a
+  synthetic microphone. Every launch stays muted.
 - Fixtures: `journeys/fixtures/rotoscope.webm` (VP9, 24 frames at 12 fps) for the rotoscope, and
   `journeys/fixtures/bed.mp3` (sixty seconds, mono) for the short's sound track.
 - The 4K piece needs a licence: set `PEGBAR_LICENCE_KEY`, or keep the sandbox key at
@@ -108,7 +104,7 @@ Written down rather than fixed:
 - A PNG sequence carries no frame-rate manifest, so the rate lives only in the studio.
 - The light table's ghost of the neighbouring sheets can be mistaken for the current drawing.
 
-Two defects the passes did not find were found by the release proofs and are fixed:
+Four defects the passes did not find were found by the release proofs and are fixed:
 
 - **The deployed studio never started.** `_headers` adds the site-wide Content-Security-Policy to
   every path and cannot remove it from one, and a browser enforces every policy it is given, so
@@ -116,12 +112,18 @@ Two defects the passes did not find were found by the release proofs and are fix
 - **A Pro export never arrived.** The export runs in a worker whose session starts on the free
   tier, so a full-size export was refused there. The studio passes the key to the worker and
   remembers it in the browser.
+- **A video could not be imported on the deployed site.** The studio's policy had no `media-src`,
+  so it fell back to `default-src 'self'` and refused the blob element a reference plane is drawn
+  from. Piece 14 failed on workers.dev while passing locally.
+- **The microphone was refused on the deployed site.** The Worker sent
+  `Permissions-Policy: microphone=()` on every path, the studio's included, so Record could never
+  reach a device. The studio's own paths now allow it and the rest of the site stays shut.
 
 ## Open work
 
-- **Released:** `v0.1.0`, "First film", at
-  `https://github.com/Huckcity/pegbar/releases/tag/v0.1.0`, repository public, with the eight
-  pieces' films attached as assets. Cut on the build proven above.
+- **Released:** `v0.1.0`, "First film", and `v0.2.0`, "Camera, sound and film", at
+  `https://github.com/Huckcity/pegbar/releases/tag/v0.2.0`, repository public, with the eight new
+  pieces' films attached as assets. Both cut on the build proven above.
 - **Deferred contract:** a palette per plane (Ink's proposal 2), which piece 12 turned out not to
   need; the likely shape is still `Plane.palette: Option<PaletteId>` with `Film.palettes`, and it
   waits for a piece that recolours planes.
@@ -130,19 +132,19 @@ Two defects the passes did not find were found by the release proofs and are fix
   browser WebCodecs encoder shim. From the release cold-user pass: a text or lettering tool (a
   title had to be drawn stroke by stroke), inserting a drawing before the current one, and a "New
   film" control. See `docs/WAVE2.md`.
+- **Written down, not fixed:** the six gaps the M2 cold-user pass named, listed above.
 - **Known residual risk:** a refunded or disputed perpetual Pro key keeps verifying offline. The
   Worker revokes in D1 and stops re-issuing; whether Pro keys carry a finite expiry or an online
   check is Adam's decision.
 
 ## Next three actions
 
-1. When Studio's pass C lands, review and merge it, then move `journeys/drafts/short.mjs`,
-   `roto.mjs` and `webm.mjs` into `journeys/pieces` and prove pieces 10, 14 and 16 against it. The
-   drafts already drive the film and sound halves that exist; only the export formats are new.
-   MP4's audio track is Opus here, because neither browser on this machine has an AAC encoder.
-2. Run a cold-user pass against the local build with every M2 feature in it, fix what it finds,
-   then cut M2: deploy, run every journey and the feel budgets against the deployed build, write
-   the release notes, tag `v0.2.0` and attach the films.
+1. Write the M3 showcase pieces 17 to 21 and the M3 contracts, then dispatch the wave: the hosted
+   publish Worker with D1 and R2 (accounts, sync, share links that play on a phone, the gallery,
+   review comments pinned to a frame) and the library's templates, sample films, brush editor and
+   first content packs. The charter's M3 is "Publish and start from something", release `v0.3.0`.
+2. Keep the release train: deploy, run every journey and the feel budgets against the deployed
+   build, write the release notes, tag, attach the films.
 3. When Adam answers the approvals below, buy the domain, create the live Stripe objects and
    switch the licence Worker to live mode.
 

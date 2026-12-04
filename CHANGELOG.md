@@ -3,7 +3,7 @@
 Each milestone is a tagged release. The pieces named here are made in that release's build by the
 journey rig and kept under `journeys/out/`; `docs/SHOWCASE.md` holds their current state.
 
-## Unreleased
+## v0.2.0 — Camera, sound and film (4 Dec 2026)
 
 M2, "Camera, sound and film". The camera moves, sound goes under a film, and a film exports in
 the formats a person actually needs.
@@ -44,6 +44,35 @@ Eight more pieces, made in the real product by the journey rig:
   numbering scheme that travels with the project file.
 - **Contrast.** An audit measures 34 colour pairs at 1280×900 and 380×800 and fails under 4.5:1 for
   text or 3:1 for focus rings. Every pair passes.
+
+### What is not in it yet
+
+Accounts, the gallery, the desktop application and scripting, as the charter's M3 and M4 bring
+them. Four gaps a first-time user named are written down in `docs/STATUS.md` rather than fixed
+here: splitting a held frame into its own drawing, trimming a clip on the sound timeline, removing
+a line's mouth shapes along with the line, and a frame-rate manifest inside a PNG sequence.
+
+### What was proven for this release
+
+- **The pieces.** `journeys/run.mjs` makes all sixteen in the real product, against the deployed
+  build: 16 good, 0 rough, 0 failed.
+- **The feel budgets.** `journeys/feel.mjs` against the deployed build: cold start 759 ms over the
+  network, pointer down to pixels 26 ms, new sheet 54 ms, undo 49 ms, playback 44 frames in two
+  seconds, a 61-frame GIF export in 1.4 s, 935 KB for the application and the engine.
+- **The paid tier.** `journeys/licence-proof.mjs` against the deployed build: the studio starts
+  on the free tier, the key unlocks Pro, a full-size GIF exports with no mark, and Pro survives a
+  reload.
+- **A first-time user.** A cold-user pass made a ten-second film with a camera move, music, a
+  lip-synced line and an export, and reported eighteen moments of friction. What was fixed and
+  what is written down is in `docs/STATUS.md`.
+- **The deployed site.** Two policy defects that only the deployed build shows, because the local
+  server sends no headers: the studio's CSP refused the blob video a reference plane is drawn
+  from, and the Worker refused the microphone on the studio's own paths. Both are fixed, and both
+  are proven on the deployed build: piece 14 passes there, and a fake-device take lands.
+- **The parsers.** The audio decoder's fuzz target found two crashes in Symphonia 0.5.5, both
+  fixed by moving to 0.6.1; the target then ran 526,434 executions in three minutes with no crash.
+- **The video codecs.** Neither browser on the build machine has an AAC encoder, so the MP4
+  carries Opus there; the export panel says which it chose.
 
 ## v0.1.0 — First film (4 Dec 2026)
 
