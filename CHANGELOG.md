@@ -5,7 +5,25 @@ journey rig and kept under `journeys/out/`; `docs/SHOWCASE.md` holds their curre
 
 ## Unreleased
 
-Nothing yet.
+M2, "Camera, sound and film", is in progress. The engine half is merged and proven; the
+interface passes that expose sound and video are landing now.
+
+- **The camera's moves.** Two camera centre sliders in field pixels, so a pan can be keyed, and a
+  scene with no keys starts at the middle of the field at 100% rather than on a black corner.
+- **More export formats.** APNG, animated WebP, a layered PSD and OpenRaster in the export select,
+  and a Double (4K) size the free tier refuses and Pro allows.
+- **Import.** A layered PSD or OpenRaster opens with its planes, and MP3 and Ogg Vorbis decode for
+  a sound track.
+- **Sound, in the engine.** Bounded chunked playback that follows the frames, recording behind a
+  user gesture onto a scratch track, a mix meter with peak and RMS, and lip-sync that turns a line
+  of dialogue into mouth shapes on the exposure sheet. The panel that drives them is next.
+- **The exposure sheet's timing.** Slip, merge, split and move a run, cut a scene, and a drawing
+  numbering scheme that travels with the project file.
+- **Contrast.** An audit measures 34 colour pairs at 1280×900 and 380×800 and fails under 4.5:1 for
+  text or 3:1 for focus rings. Every pair passes.
+- **Four more pieces**, made in the real product: 9 a thirty-second title sequence with a camera
+  push-in over three planes, 12 a paper cut-out scene with a camera pan, 13 a looping pattern that
+  boils exported at 4K, 15 a layered PSD that opens with its planes intact.
 
 ## v0.1.0 — First film (4 Dec 2026)
 
