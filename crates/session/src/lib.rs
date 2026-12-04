@@ -275,6 +275,21 @@ impl Session {
         Ok(())
     }
 
+    /// Change the film's frame rate. The rate is part of the document, so it is saved with the
+    /// project and undone in one step.
+    pub fn set_fps(&mut self, fps: Fps) -> Result<()> {
+        if self.film.fps == fps {
+            return Ok(());
+        }
+        let op = Op::Fps {
+            before: self.film.fps,
+            after: fps,
+        };
+        self.film.fps = fps;
+        self.record(op);
+        Ok(())
+    }
+
     /// Change a scene's length.
     pub fn set_scene_length(&mut self, scene: SceneId, length: u32) -> Result<()> {
         let op = self.sheet.set_scene_length(&mut self.film, scene, length)?;
@@ -908,6 +923,25 @@ mod tests {
                 .expect("extend");
         }
         session.stroke_end(stroke).expect("end");
+    }
+
+    #[test]
+    fn the_frame_rate_is_part_of_the_document_and_undoes() {
+        let mut session = session();
+        let before = session.film().fps;
+        session.set_fps(Fps::new(25, 1)).expect("fps");
+        assert_eq!(session.film().fps, Fps::new(25, 1));
+        assert_eq!(
+            session.undo().expect("undo").as_deref(),
+            Some("Change frame rate")
+        );
+        assert_eq!(session.film().fps, before);
+        session.redo().expect("redo");
+        assert_eq!(session.film().fps, Fps::new(25, 1));
+        // Setting the rate it already has records nothing.
+        let depth = session.undo_depth();
+        session.set_fps(Fps::new(25, 1)).expect("fps again");
+        assert_eq!(session.undo_depth(), depth);
     }
 
     #[test]

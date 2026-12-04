@@ -404,6 +404,13 @@ impl WasmSession {
         to_js(&self.inner.exposures(scene(scene_id), plane(plane_id)))
     }
 
+    /// Change the film's frame rate.
+    #[wasm_bindgen(js_name = setFps)]
+    pub fn set_fps(&mut self, fps: JsValue) -> Result<(), JsValue> {
+        let fps: Fps = from_js(fps)?;
+        self.inner.set_fps(fps).map_err(err)
+    }
+
     // ------------------------------------------------------------ ink
 
     /// Flood a region with a colour.

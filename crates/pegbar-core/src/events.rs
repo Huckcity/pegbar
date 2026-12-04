@@ -50,6 +50,8 @@ pub enum Event {
     MetaChanged,
     /// The field changed.
     FieldChanged,
+    /// The film's frame rate changed.
+    FpsChanged,
     /// The undo history changed.
     HistoryChanged,
 }

@@ -1381,8 +1381,11 @@ export function setExportFormat(format: State["exportFormat"]): void {
 
 /** Set the film's working rate: 12, 24, 25 or 30 frames a second. */
 export function setFps(fps: number): void {
-  state.fps = Math.min(60, Math.max(1, Math.round(fps)));
-  state.status = `${state.fps} frames a second`;
+  const rate = Math.min(60, Math.max(1, Math.round(fps)));
+  state.fps = rate;
+  // The rate belongs to the document, so a saved project reopens at the rate it was made with.
+  if (engine) engine.setFps({ num: rate, den: 1 });
+  state.status = `${rate} frames a second`;
   emit();
 }
 

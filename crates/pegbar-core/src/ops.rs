@@ -12,8 +12,8 @@ use crate::events::{Event, EventBus};
 use crate::geom::{Anchor, Point, Rect, Size};
 use crate::ids::{DrawingId, SceneId};
 use crate::model::{
-    CameraTrack, Channel, Cue, Drawing, DrawingMeta, Field, Film, FilmMeta, FilmSettings, Palette,
-    Plane, Scene, Sound,
+    CameraTrack, Channel, Cue, Drawing, DrawingMeta, Field, Film, FilmMeta, FilmSettings, Fps,
+    Palette, Plane, Scene, Sound,
 };
 use crate::traits::{Compositor, Invalidate, RasterStore, SoundEngine};
 
@@ -273,6 +273,13 @@ pub enum Op {
         /// The field after.
         after: Field,
     },
+    /// The frame rate changed. No pixel changes, so nothing the compositor holds is stale.
+    Fps {
+        /// The frame rate before.
+        before: Fps,
+        /// The frame rate after.
+        after: Fps,
+    },
     /// Several ops applied as one undo step. Reverting runs them backwards.
     Compound(Vec<Op>),
 }
@@ -297,6 +304,7 @@ impl Op {
             Op::Settings { .. } => "Change settings",
             Op::Meta { .. } => "Rename film",
             Op::Field { .. } => "Change field",
+            Op::Fps { .. } => "Change frame rate",
             Op::Compound(ops) => ops.first().map_or("Change", |op| op.label()),
         }
     }
@@ -377,6 +385,7 @@ impl Op {
             Op::Settings { .. } => vec![Event::SettingsChanged],
             Op::Meta { .. } => vec![Event::MetaChanged],
             Op::Field { .. } => vec![Event::FieldChanged],
+            Op::Fps { .. } => vec![Event::FpsChanged],
             Op::Compound(ops) => ops.iter().flat_map(Op::events).collect(),
         }
     }
@@ -400,6 +409,8 @@ impl Op {
             Op::SceneOrder { .. } | Op::Field { .. } => Some(Invalidate::All),
             Op::Camera { scene, .. } => Some(Invalidate::Camera(*scene)),
             Op::Palette { .. } | Op::Sound { .. } | Op::Settings { .. } | Op::Meta { .. } => None,
+            // No pixel changes, so nothing the compositor holds is stale.
+            Op::Fps { .. } => None,
             Op::Compound(ops) => ops.iter().find_map(Op::invalidation),
         }
     }
@@ -412,6 +423,7 @@ impl Op {
             Op::RasterRemove { pixels, .. } => pixels.len() + 64,
             Op::RasterResize { before, after, .. } => before.len() + after.len() + 64,
             Op::RasterClone { .. } => 64,
+            Op::Fps { .. } => 48,
             Op::Drawing { before, after } => {
                 128 + before.as_ref().map_or(0, |d| d.name.len() + d.notes.len())
                     + after.as_ref().map_or(0, |d| d.name.len() + d.notes.len())
@@ -701,6 +713,13 @@ impl Op {
                 };
                 cx.events.push(Event::FieldChanged);
                 cx.compositor.invalidate(&Invalidate::All);
+            }
+            Op::Fps { before, after } => {
+                cx.film.fps = match dir {
+                    Direction::Forward => *after,
+                    Direction::Backward => *before,
+                };
+                cx.events.push(Event::FpsChanged);
             }
             Op::Compound(ops) => match dir {
                 Direction::Forward => {

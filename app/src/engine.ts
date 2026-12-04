@@ -226,6 +226,10 @@ export class Engine {
     return wrap(() => this.session.exposures(scene, plane) as ExposureView[]);
   }
 
+  setFps(fps: { num: number; den: number }): void {
+    wrap(() => this.session.setFps(fps));
+  }
+
   // ink
   fill(target: RasterTarget, at: Point, color: Color, opts: FillOpts): void {
     wrap(() => this.session.fill(target, at, color, opts));
