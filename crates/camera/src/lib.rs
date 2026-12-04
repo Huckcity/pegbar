@@ -522,7 +522,11 @@ mod tests {
         );
         // A pixel both sheets cover: the one being worked on is on top, so it is black and opaque.
         let over = (26 * 64 + 26) * 4;
-        assert_eq!(frame.rgba[over + 3], 255, "the current drawing covers the ghost");
+        assert_eq!(
+            frame.rgba[over + 3],
+            255,
+            "the current drawing covers the ghost"
+        );
         assert!(
             frame.rgba[over] < 40 && frame.rgba[over + 2] < 40,
             "the current drawing's own colour shows: {:?}",
