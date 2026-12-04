@@ -6,8 +6,9 @@ from the next actions. Do not re-plan from scratch.
 ## Now
 
 - **Milestone:** M1, "First film". Gate: end of day 1, 4 Dec 2026.
-- **Phase:** wave 1 is landing. Merged: `paper`, `camera`, `library`. Still running: `ink`,
-  `files`, `studio`, `site`, `publish`, and a cold-user pass.
+- **Phase:** wave 1 is landing. Merged: `paper`, `camera`, `library`, `site`, `ink`. Still running:
+  `files`, `studio`, `publish`, a site follow-up (honest tier copy, the `/app/` mount) and a
+  cold-user pass.
 - **Showcase:** piece 1 (the bouncing ball) is `good`. Pieces 2 to 8 have journeys written and
   waiting for the interface's controls.
 
@@ -53,19 +54,26 @@ interface workstream has been told not to regress these numbers.
 
 ## Open merges and contract work
 
-- **`contract/ink` branch** (`ff5397b`): Ink's approved proposals are applied to
-  `crates/pegbar-core/src/traits.rs` — `FillStyle` on `FillOpts`, `FillRun` with `Ink::fill_run`,
-  and `Ink::recolour_near`. Main deliberately stays on the old traits so it keeps compiling; the
-  branch merges once `ink` implements the two methods. Then wire `session` and `pegbar-wasm` to
-  `fill_run` and `recolour_near`.
+- **Contract, applied and wired.** Ink's proposals 1, 3 and 4 are on main: `FillStyle` on
+  `FillOpts`, `FillRun` with `Ink::fill_run`, and `Ink::recolour_near`. `Session::fill_run` and
+  `Session::recolour_near` record their ops, and the wasm boundary exposes `fillRun` and
+  `recolourNear`. The studio workstream has been told to paint a run with the paint bucket.
 - **Deferred contract:** a palette per plane (Ink's proposal 2) is for the milestone that needs
   piece 12; the likely shape is `Plane.palette: Option<PaletteId>` with `Film.palettes`.
+- **The studio is mounted at `/app/` on the site's Worker.** `app/vite.config.ts` sets
+  `base: "./"` so the build works at a root and under a prefix; journey 1 passes against
+  `http://127.0.0.1:8123/app/`. The site follow-up now in flight adds the copy of `app/dist` into
+  `site/dist/app` and a `/app/*` policy in `site/static/_headers` that allows WebAssembly.
 - **Main's CI is red until `files` merges.** `crates/files` fails
   `cargo clippy --workspace --all-targets -- -D warnings` from the spine commit: `add_drawing`
   takes 9 arguments, and four test helpers (`PLANE`, `stroked`, `alpha_at`, `render`) are dead.
   The `files` workstream owns that crate and has the list.
+- **A public quick tunnel may be up.** The publish workstream exposes a loopback Stripe proxy
+  through `cloudflared` to prove the sandbox purchase. The proxy is token-guarded, allowlisted and
+  rate-limited, and it must be torn down when the proof is done; check
+  `o2ctl services ls` for `pegbar-proxy` and `pegbar-tunnel` before ending a session.
 - **`RenderOpts.paper` is not composited yet** (camera's note): paper stock in exports is an M2
-  item.
+  item, as is dirty-tile stroke invalidation.
 - Wave 1's worktrees are `~/unpane/streams/sjg7qk/worktrees/<name>` on branches `wave1/<name>`.
 
 ## What each workstream is doing
