@@ -64,12 +64,11 @@ Pegbar is on its own domain and Pro is on sale, since 4 Dec 2026.
   sandbox key does not. The paid path (a paid session mints a key and mails it) was proved in the
   sandbox at £9 with the same code, and has not seen a real payment.
 - **Mail:** `support@` and `hello@pegbar.app` forward through Cloudflare Email Routing to the
-  estate's Gmail inbox, and a test message is shown as forwarded in Cloudflare's activity log.
-  The ALGD mailbox at Fastmail turns away forwards from a domain registered in the last day or
-  so ("451 pegbar.app is blacklisted - RLR633"; a four-day-old estate domain is accepted), so
-  the rules move to `adam@algd.store` once it accepts one (`Huckcity/ops#23`). Licence mail
-  is sent from `licence@pegbar.algd.store`, with replies going to the ALGD mailbox; for the
-  same first day a receiver that scores new domains may file it as junk, and the claim page
+  ALGD mailbox (`adam@algd.store`, Fastmail); a test to each arrived there on 6 Dec 2026. For its
+  first two days Fastmail turned the new domain's forwards away ("451 pegbar.app is
+  blacklisted - RLR633"), so they went to the estate's Gmail inbox meanwhile. Licence mail
+  is sent from `licence@pegbar.algd.store`, with replies going to the ALGD mailbox; in the
+  domain's first days a receiver that scores new domains may file it as junk, and the claim page
   shows the key either way. `_dmarc.pegbar.app` is `p=reject`, since nothing sends from the
   domain itself.
 - **Search:** `sc-domain:pegbar.app` is verified in Search Console and its sitemap (14 pages) is
